@@ -1,6 +1,6 @@
 # Project requirements
 
-- The authoritative project root is `D:/Programming/GitHub/OpenRedFaction`; `Installed_Game/` contains read-only original game inputs.
+- The authoritative project root is `C:/Programming/GitHub/OpenRedFaction`; `Installed_Game/` contains read-only original game inputs.
 
 - Read and maintain `TO-DO.MD`; keep one-sentence open milestones at the top and mark review dependencies with `USER`.
 - Xbox is primary: stock 64 MiB only, NXDK, C/C++, PS2-level visual parity, single-player first.
