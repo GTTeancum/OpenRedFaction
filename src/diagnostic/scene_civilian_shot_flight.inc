@@ -5,7 +5,7 @@
  * This is a bounded consumer of the existing civilian flight owner, not a
  * synthetic damage notification or a new perception/target/persistence bank.
  * Include after scene_medic_flight.inc. Armed hearing and its alert count are
- * independent. Radius remains the existing16-unit port hearing policy. */
+ * independent. Radius 40 (425830), room-limited as in 408280. */
 static uint32_t scene_civilian_noise_owner(const campaign_npc_body *o)
 {
     uint32_t slot,cls,flags;
@@ -38,7 +38,7 @@ static int scene_civilian_hear_player_shot(scene_stream *stream,const float posi
     float radius,uint32_t frame,uint32_t source,uint64_t epoch)
 {
     scene_medic_flight_threat_view threat={0};scene_npc_reload_player_receipt player;
-    int32_t now;float radius_squared;int status;
+    int32_t now;int status;
     if(!stream||!position||!isfinite(radius)||radius<=0||radius>100)return RF_RANGE;
     for(uint32_t j=0;j<3;j++)if(!isfinite(position[j]))return RF_RANGE;
     if(!frame||scene_medic_flight_restoring||campaign_cutscene_runtime.active||
@@ -55,17 +55,18 @@ static int scene_civilian_hear_player_shot(scene_stream *stream,const float posi
     status=scene_medic_player_eye(frame,threat.eye);
     if(status==RF_NOT_FOUND)return RF_OK;if(status)return status;
     threat.model_radius=campaign_player_geometry.model_radius;
-    radius_squared=radius*radius;now=scene_medic_now(frame);
+    now=scene_medic_now(frame);
     for(uint32_t i=0;i<campaign_npc_body_count;i++){
         campaign_npc_body *o=campaign_npc_bodies+i;uint32_t supported,handle;
-        uint64_t lifetime;float distance=0,seconds;
+        uint64_t lifetime;float distance=0,seconds,heard;
         if(!scene_civilian_noise_owner(o))continue;
+        if(!scene_hearing_admits(o,scene_hearing_player_room(),1,radius,&heard))continue; /* 408280 room limits */
         /*4083fc compares the actor's published origin with the actual noise
          * origin. No sight cone/clear-ray requirement is added to hearing. */
         for(uint32_t j=0;j<3;j++){
             float delta=o->published[j]-position[j];distance+=delta*delta;
         }
-        if(!isfinite(distance)||distance>radius_squared)continue;
+        if(!isfinite(distance)||distance>heard*heard)continue;
         /* Capability admission, not a visible-only gate. The existing flight
          * visibility/navigation owns later obstructed-threat behavior. */
         supported=0;status=scene_medic_flight_visibility_admit(stream,o,&threat,&supported);

@@ -8,6 +8,7 @@ SRCS = $(PROJECT_ROOT)/src/core/audio.c $(PROJECT_ROOT)/src/core/music.c $(PROJE
 SHADER_OBJS = $(PROJECT_ROOT)/src/platform/xbox/particle_vertex.inl $(PROJECT_ROOT)/src/platform/xbox/particle_fragment.inl $(PROJECT_ROOT)/src/platform/xbox/preview_vertex.inl $(PROJECT_ROOT)/src/platform/xbox/preview_fragment.inl
 SHADER_OBJS += $(PROJECT_ROOT)/src/platform/xbox/movie_fragment.inl $(PROJECT_ROOT)/src/platform/xbox/solid_fragment.inl $(PROJECT_ROOT)/src/platform/xbox/world_vertex.inl $(PROJECT_ROOT)/src/platform/xbox/skinned_vertex.inl $(PROJECT_ROOT)/src/platform/xbox/rigid_vertex.inl
 SRCS += $(PROJECT_ROOT)/src/core/geomod.c
+SRCS += $(PROJECT_ROOT)/src/platform/xbox/fast_mem.c
 SRCS += $(PROJECT_ROOT)/src/core/geomod_notify.c
 SRCS += $(PROJECT_ROOT)/src/core/geomod_solid_clip.c
 SRCS += $(PROJECT_ROOT)/src/core/geomod_campaign_wall.c

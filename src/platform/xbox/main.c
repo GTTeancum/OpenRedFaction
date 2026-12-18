@@ -331,7 +331,9 @@ static int player_frontend_audio_admit(void)
 }
 static int player_frontend_audio_begin(uint32_t *owned)
 {
-    const char *overlay="D:\\ps2mainmenu.vpp";DWORD attributes,error;int status,idle;
+    /* PS2 menu sounds live in the locally built PS2 pack under the PC menu
+     * sound names (tools/build_ps2_menu_pack.py); absent pack = PC sounds. */
+    const char *overlay="D:\\ps2menu.vpp";DWORD attributes,error;int status,idle;
     rf_xbox_menu_audio_config config={"D:\\audio.vpp","D:\\music.vpp",NULL,"music1.wav",1};
     if(!owned)return RF_RANGE;*owned=0;
     /* Same presence rule as the visual owner. An I/O error or present invalid
@@ -1034,6 +1036,9 @@ static int player_mp_stats(uint32_t *choice)
  * queued, times the sound ran dry, audio frames buffered at the start,
  * pictures read ahead at most. */
 uint32_t rf_xbox_movie_diagnostic[12];
+/* Measurement only (D:\\moviebench.flag present): each movie's counters,
+ * logo/intro/ending, plus [3][0]=1 once all three have played. */
+uint32_t rf_xbox_movie_bench[4][12];
 #define MOVIE_AHEAD 16u
 #define MOVIE_BLOCK 4096u
 typedef struct player_movie_state {
@@ -3092,7 +3097,16 @@ int main(void)
         player_options_restore();
         /* 1b1000 stage 1: the THQ logo at start-up, before the menus. A
          * movie failure is reported but never keeps the game from starting. */
+        /* Measurement only: D:\\moviebench.flag plays all three movies and
+         * records each one's counters (rf_xbox_movie_bench). */
+        {FILE *bench_flag=fopen("D:\\moviebench.flag","rb");
+         if(bench_flag){fclose(bench_flag);
+        {static const char *const bench[3]={"D:\\movies\\thqlogo.pss","D:\\movies\\intro.pss","D:\\movies\\ending.pss"};uint32_t b;
+         for(b=0;b<3;b++){(void)player_movie(bench[b],2);memcpy(rf_xbox_movie_bench[b],rf_xbox_movie_diagnostic,sizeof(rf_xbox_movie_diagnostic));}
+         rf_xbox_movie_bench[3][0]=1;}
+         }else
         (void)player_movie("D:\\movies\\thqlogo.pss",0);
+        }
         for(;;){
             char saved_level[64]={0};uint32_t dashboard_exit=0;
             /* A failed load/teardown stays visibly failed. Never relabel it as

@@ -44,6 +44,68 @@ static uint32_t scene_ai_flame_source_live(uint32_t slot,uint32_t handle,int32_t
     o=scene_ai_melee_npc_live(slot,handle);
     return o && o->view.weapons[0]==weapon && o->inventory.owned[weapon];
 }
+/* Visible NPC flame stream. Original: 41a870 creates the shooter's stream once
+ * and 41ac60 re-aims it every frame at the held weapon's muzzle (41b5a0) while
+ * the NPC keeps firing. The port's damage pulses come at combat cadence, so a
+ * stream updated only on pulse frames was released four frames later (the
+ * idle sweep) and showed at most a single puff. Each accepted pulse now holds
+ * the shooter's stream for SCENE_AI_FLAME_HOLD frames, re-aimed every frame
+ * from the muzzle along the pulse's aim. Cosmetic only: damage, fuel and the
+ * eye-origin contact volume are unchanged. Host-side table, fixed size. */
+#define SCENE_AI_FLAME_HOLDS 8u
+#define SCENE_AI_FLAME_HOLD 20u
+typedef struct scene_ai_flame_hold {uint32_t source,slot,until;int32_t weapon;float direction[3];} scene_ai_flame_hold;
+static scene_ai_flame_hold scene_ai_flame_holds[SCENE_AI_FLAME_HOLDS];
+uint32_t rf_scene_ai_flame_hold[4]; /* held stream updates, muzzle origins, eye fallbacks, table full */
+static void scene_ai_flame_visual_origin(const campaign_npc_body *owner,int32_t weapon,float origin[3])
+{
+    float basis[9],muzzle[3];uint32_t j;
+    if(!rf_scene_npc_muzzle(owner->registration.handle,weapon,0,-1,muzzle,basis) &&
+       isfinite(muzzle[0]) && isfinite(muzzle[1]) && isfinite(muzzle[2])){
+        memcpy(origin,muzzle,12);++rf_scene_ai_flame_hold[1];return;}
+    for(j=0;j<3;j++)origin[j]=owner->eye_position[j];++rf_scene_ai_flame_hold[2];
+}
+static void scene_ai_flame_hold_start(uint32_t slot,uint32_t source,int32_t weapon,uint32_t frame,const float direction[3])
+{
+    uint32_t i,free_slot=SCENE_AI_FLAME_HOLDS;
+    for(i=0;i<SCENE_AI_FLAME_HOLDS;i++){
+        if(scene_ai_flame_holds[i].source==source)break;
+        if(!scene_ai_flame_holds[i].source && free_slot==SCENE_AI_FLAME_HOLDS)free_slot=i;
+    }
+    if(i==SCENE_AI_FLAME_HOLDS)i=free_slot;
+    if(i>=SCENE_AI_FLAME_HOLDS){++rf_scene_ai_flame_hold[3];return;}
+    scene_ai_flame_holds[i].source=source;scene_ai_flame_holds[i].slot=slot;scene_ai_flame_holds[i].weapon=weapon;
+    scene_ai_flame_holds[i].until=frame+SCENE_AI_FLAME_HOLD;memcpy(scene_ai_flame_holds[i].direction,direction,12);
+}
+/* Once per frame after the NPC combat pass. */
+static int scene_ai_flame_holds_tick(scene_stream *stream,uint32_t frame)
+{
+    uint32_t i;int status;float origin[3];
+    if(!frame){memset(scene_ai_flame_holds,0,sizeof(scene_ai_flame_holds));memset(rf_scene_ai_flame_hold,0,sizeof(rf_scene_ai_flame_hold));return RF_OK;}
+    for(i=0;i<SCENE_AI_FLAME_HOLDS;i++){
+        scene_ai_flame_hold *h=scene_ai_flame_holds+i;campaign_npc_body *o;uint32_t shooter;
+        if(!h->source)continue;
+        shooter=1+(h->source&0x7fffu);
+        o=scene_ai_melee_npc_live(h->slot,h->source);
+        /* A restored or rewound clock (frame below the hold start) also ends it. */
+        if(!o || o->view.weapons[0]!=h->weapon || frame>h->until || h->until-frame>SCENE_AI_FLAME_HOLD){
+            memset(h,0,sizeof(*h));
+            status=scene_flame_visual_tick(stream,frame,shooter,o?o->eye_position:(const float[3]){0,0,0},(const float[3]){0,0,1},0,0);
+            if(status)return status;continue;}
+        scene_ai_flame_visual_origin(o,h->weapon,origin);
+        status=scene_flame_visual_tick(stream,frame,shooter,origin,h->direction,SCENE_FLAME_RANGE,1);if(status)return status;
+        ++rf_scene_ai_flame_hold[0];
+        {   /* 406f40: while the weapon's continuous fire is on (entity46c,
+             * 41a830), keep the fire clip from 427f30 playing: fire_crouch (4)
+             * when crouched (810 0x400) in Attack, else fire_stand (2). */
+            int32_t action=(o->view.action_520==3&&(o->view.flags_810&0x400u))?4:2;int active=0;
+            status=scene_npc_ready_action(h->slot,action,0,&active);
+            if(!status&&!active)status=scene_npc_ready_action(h->slot,action,1,&active);
+            if(status&&status!=RF_NOT_FOUND)return status;
+        }
+    }
+    return RF_OK;
+}
 static int scene_ai_flame_fire(scene_stream *stream,uint32_t slot,uint32_t frame,
     const float target[3],uint32_t once,uint32_t mode)
 {
@@ -95,12 +157,14 @@ static int scene_ai_flame_fire(scene_stream *stream,uint32_t slot,uint32_t frame
     if(!scene_ai_flame_source_live(slot,source,weapon,epoch))return RF_OK;
     /* Reuse the already bounded shared particle pool. Source-aware sweep
      * prevents the shooter truncating its own jet at its body sphere. */
-    {scene_ai_projectile_query visual={stream,source};rf_weapon_flight_contact hit;
-     float ray[3],visible=SCENE_FLAME_RANGE;uint32_t liquid=0,matched=0;
-     for(uint32_t j=0;j<3;j++)ray[j]=direction[j]*SCENE_FLAME_RANGE;
-     status=scene_ai_projectile_sweep(&visual,origin,ray,.01f,4u,&hit,&liquid,&matched);if(status)return status;
-     if(matched)visible*=hit.hit.fraction;
-     status=scene_flame_visual_tick(stream,frame,1+(source&0x7fffu),origin,direction,visible,1);if(status)return status;}
+    /* Visible stream from the held weapon's muzzle toward the same target,
+     * kept alive and re-aimed every frame by scene_ai_flame_holds_tick. */
+    {float muzzle[3],aim[3];double aim_length=0;uint32_t j;
+     scene_ai_flame_visual_origin(owner,weapon,muzzle);
+     for(j=0;j<3;j++){aim[j]=target[j]-muzzle[j];aim_length+=(double)aim[j]*aim[j];}
+     if(isfinite(aim_length) && aim_length>1e-6){aim_length=sqrt(aim_length);for(j=0;j<3;j++)aim[j]=(float)(aim[j]/aim_length);}
+     else memcpy(aim,direction,12);
+     scene_ai_flame_hold_start(slot,source,weapon,frame,aim);}
     if(!scene_ai_flame_source_live(slot,source,weapon,epoch))return RF_OK;
     {uint32_t host_contact;float host_amount;
      status=scene_driller_flame_pulse(stream,frame,origin,direction,&request,&host_contact,&host_amount);if(status)return status;}

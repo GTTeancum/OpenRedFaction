@@ -17,7 +17,7 @@ def run():
     source=ROOT/'artifacts/analysis/rf_b8fb9ab4c9bf/4e6d60.c.txt'
     text=source.read_text();assert SHA in text
     text=text[:text.index('s_bit_driller_double')]
-    words=[list(map(lambda x:int(x,16),m)) for m in re.findall(r'FUN_00409fe0\(local_\w+,(0x[0-9a-f]+),(0x[0-9a-f]+),(0x[0-9a-f]+)\)',text)]
+    words=[list(map(lambda x:int(x,16),m)) for m in re.findall(r'FUN_00409fe0\((?:local_\w+,)?(0x[0-9a-f]+),(0x[0-9a-f]+),(0x[0-9a-f]+)\)',text)]
     f=lambda w:struct.unpack('<f',struct.pack('<I',w))[0]
     vertices=[[f(w) for w in row] for row in words];assert len(vertices)==10
     faces=[];uv=[]

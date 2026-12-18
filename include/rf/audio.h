@@ -221,6 +221,13 @@ int rf_entity_damage_sound_groups_read(const void *text,uint32_t bytes,const cha
 int rf_entity_persona_groups_read(const void *entity_text,uint32_t entity_bytes,
     const char *class_name,const void *persona_text,uint32_t persona_bytes,
     const rf_foley_owner *owner,uint32_t medic,int32_t groups[3]);
+/* entity.tbl $StartleSnd (41c681, class168) for the 403a80 startle line. */
+int rf_entity_startle_sound_group_read(const void *text,uint32_t bytes,const char *class_name,
+    const rf_foley_owner *owner,int32_t *group);
+/* personas.tbl $Alert / $Under Alert groups for the 403bb0 spotted shout. */
+int rf_entity_persona_alert_groups_read(const void *entity_text,uint32_t entity_bytes,
+    const char *class_name,const void *persona_text,uint32_t persona_bytes,
+    const rf_foley_owner *owner,int32_t groups[2]);
 int rf_entity_use_sound_group_read(const void *entity_text,uint32_t entity_bytes,
     const char *class_name,const void *persona_text,uint32_t persona_bytes,
     const rf_foley_owner *owner,int32_t *group);

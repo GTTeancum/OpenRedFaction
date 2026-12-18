@@ -32,7 +32,7 @@ def extract(name):
     end = text.index("s_bit_driller_single" if name == "double" else "s_Holey_APC", begin + 1)
     text = text[begin:end]
     words = [[int(w, 16) for w in row] for row in re.findall(
-        r"FUN_00409fe0\(local_\w+,(0x[0-9a-f]+),(0x[0-9a-f]+),(0x[0-9a-f]+)\)", text)]
+        r"FUN_00409fe0\((?:local_\w+,)?(0x[0-9a-f]+),(0x[0-9a-f]+),(0x[0-9a-f]+)\)", text)]
     faces, uv = [], []
     for block in text.split("FUN_004cfab0(local_3c);")[1:]:
         rows = re.findall(r"uVar6 = (0x[0-9a-f]+);\s*uVar3 = (0x[0-9a-f]+);\s*puVar4 = .*?"

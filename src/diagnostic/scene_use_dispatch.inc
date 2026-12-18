@@ -145,6 +145,9 @@ static int scene_use_prepare(scene_stream *stream,uint32_t frame,const rf_motion
                 r->physics.state.position,r->physics.state.orientation,eye,basis[2],&best);if(status)return status;
         }
     }
+    /* 4a1660: a carried corpse drops first; 4897d0 corpse candidates compete
+     * with the targets scored above. */
+    {uint32_t handled=0;status=scene_corpse_carry_use(stream,eye,basis[2],&best,&handled);if(status)return status;if(handled)return RF_OK;}
     if(scene_use_edge.selected!=UINT32_MAX){
         /*4a1660 consumes SP medic6/AI-response9 even on handler refusal.
          * Vehicle1/turret4 admission failure and switch2/command3 instead

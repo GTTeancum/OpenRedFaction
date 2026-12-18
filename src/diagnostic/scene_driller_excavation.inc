@@ -16,9 +16,135 @@ uint32_t rf_scene_drill_trace[32];
 uint32_t rf_scene_drill_tunnel[4];
 /* Last refused drill contact: frame,centerXYZ,contact room,terrain room,refusal
  * (1 not authored/room, 2 radius, 3 hardness region, 4 repeat spot, 5 outside
- * every editable source, 6 cutter refused), hardness. */
+ * every editable source, 6 cutter refused, 7 previous bite still publishing), hardness. */
 uint32_t rf_scene_drill_refusal[8];
 #define DRILL_REFUSED(reason) (rf_scene_drill_refusal[6]=(reason),RF_NOT_FOUND)
+/* Accepted-bite timing (ms, paced profile clock only), one entry per frame the
+ * last bite used: carve, surface, relight+commit, debris; [4] unused; [5] its
+ * largest single-frame part; [6] the largest such part seen; [7] bites timed. */
+uint32_t rf_scene_drill_times[8];
+static uint32_t scene_drill_clock(void){return profile_active && profile_clock?profile_clock():0;}
+/* Staged bites: deferred, dropped (publication refused), completed, flushed
+ * early (another edit or a load needed the terrain first). */
+uint32_t rf_scene_drill_deferred[4];
+extern uint32_t rf_scene_drill_state[10];
+/* A bite is carved in the frame it lands, then published over the next three
+ * frames so no single frame carries the whole cost:
+ *   frame+1  surface/collision bank staged (active bank still drawn and used)
+ *   frame+2  relit, published, core committed, tunnel/history bookkeeping
+ *   frame+3  debris and detached-piece wake-up
+ * Until frame+2 the world keeps the previous shape for one or two frames.
+ * Any new terrain transaction or checkpoint load completes a held bite first
+ * (scene_terrain_edit_flush_hook); scene close discards it. Further Driller
+ * contacts are refused while one is in flight (bites are seconds apart). */
+typedef struct scene_bite_pending {
+    uint32_t stage,frame,merged,before,prior[4],start,times[4];scene_stream *s;
+    rf_weapon_flight_contact contact;float adjusted[3],basis[9],radius,kernels_before[4][3];
+    rf_geomod_shallow_history record;uint16_t packed[3];
+    rf_geomod_terrain_view view;rf_preview_surface_lightmap *bindings;
+    rf_geomod_terrain *saved_terrain;uint32_t saved_serial,faces_before,ahead_before;float nose[3];
+} scene_bite_pending;
+static scene_bite_pending scene_bite;
+/* Does a bite actually open the wall? One row per bite (ring of 8, newest at
+ * index count%8): bite frame, published faces before and after, clear
+ * distance ahead of the Driller nose before the carve and after publication
+ * (cm, along the bite direction, 0xffffffff = nothing within 30 m) and the
+ * bite centre (float bits). [64] counts rows written. */
+uint32_t rf_scene_drill_punch[65];
+static uint32_t scene_drill_clear_ahead(scene_stream *s,const float origin[3],const float forward[3])
+{
+    rf_geometry_world_hit hit;uint32_t matched=0,k;float delta[3];
+    if(!s || !s->collision)return UINT32_MAX-1;
+    for(k=0;k<3;k++)delta[k]=forward[k]*30.f;
+    if(rf_geometry_collision_world_ray(s->collision,0x460,origin,delta,1,&hit,&matched))return UINT32_MAX-1;
+    return matched?(uint32_t)(hit.hit.fraction*3000.f+.5f):UINT32_MAX;
+}
+static uint32_t scene_drill_faces(const scene_stream *s)
+{return s && s->terrain_publication?rf_scene_terrain_publication[0]:0;}
+static uint32_t scene_drill_tunnel_kernels(const scene_stream *s,float kernels[4][3]);
+static void scene_bite_swap(scene_bite_pending *b,int in)
+{
+    scene_stream *s=b->s;scene_terrain_edit_deferred *d=&scene_terrain_edit_deferral;
+    if(in){b->saved_terrain=s->terrain;b->saved_serial=s->terrain_publication_serial;s->terrain=d->candidate;s->terrain_publication_serial=d->next;}
+    else{s->terrain=b->saved_terrain;s->terrain_publication_serial=b->saved_serial;}
+}
+static void scene_bite_commit(scene_bite_pending *b)
+{
+    scene_stream *s=b->s;float kernels_after[4][3];uint32_t after,i;
+    /* The tunnel continues on every source whose last cutter this bite made. */
+    after=scene_drill_tunnel_kernels(s,kernels_after);s->drill_tunnel_mask=0;
+    for(i=0;i<4;i++)if(((after>>i)&1u) && (!((b->before>>i)&1u) || memcmp(kernels_after[i],b->kernels_before[i],sizeof(kernels_after[i])))) {
+        memcpy(s->drill_tunnel_kernel[i],kernels_after[i],sizeof(kernels_after[i]));s->drill_tunnel_mask|=1u<<i;
+    }
+    memcpy(s->drill_tunnel_center,b->adjusted,12);memcpy(s->drill_tunnel_forward,b->basis+6,12);
+    s->drill_tunnel_serial=s->terrain_publication_serial;++rf_scene_drill_tunnel[b->merged?1:0];rf_scene_drill_tunnel[2]=s->drill_tunnel_mask;
+    if(s->terrain_history_count<128) {
+        s->terrain_history[s->terrain_history_count]=b->record;
+        memcpy(s->terrain_requested[s->terrain_history_count],b->packed,sizeof(b->packed));s->terrain_history_count++;
+    }
+}
+static int scene_bite_debris(scene_bite_pending *b)
+{
+    scene_stream *s=b->s;uint32_t woken=0;
+    int status=scene_debris_prepare(s,&b->contact,b->radius);
+    if(!status)status=scene_debris_spawn(s);
+    if(!status)status=scene_debris_postedit(s,b->adjusted,b->radius,b->frame);
+    if(!status)status=scene_detached_sources_notify(s,b->prior,b->adjusted,b->radius,&woken);
+    return status;
+}
+static void scene_bite_times(scene_bite_pending *b)
+{
+    uint32_t i,worst=0;
+    for(i=0;i<4;i++){rf_scene_drill_times[i]=b->times[i];if(b->times[i]>worst)worst=b->times[i];}
+    rf_scene_drill_times[5]=worst;
+    if(b->start){if(worst>rf_scene_drill_times[6])rf_scene_drill_times[6]=worst;++rf_scene_drill_times[7];}
+}
+static void scene_bite_drop(scene_bite_pending *b)
+{++rf_scene_drill_deferred[1];b->stage=0;}
+/* Advance a staged bite one step (all: run every remaining step now). */
+static void scene_bite_step(scene_stream *s,uint32_t all)
+{
+    scene_bite_pending *b=&scene_bite;scene_terrain_edit_deferred *d=&scene_terrain_edit_deferral;
+    uint32_t t;int status;
+    if(!b->stage || b->s!=s)return;
+    if(b->stage==1) {
+        t=scene_drill_clock();
+        if(!d->active){scene_bite_drop(b);return;}
+        scene_bite_swap(b,1);status=scene_terrain_authored_bind_begin(s,&b->view,&b->bindings);scene_bite_swap(b,0);
+        b->times[1]=scene_drill_clock()-t;
+        if(status){scene_terrain_edit_deferred_finish(status);scene_bite_drop(b);return;}
+        b->stage=2;if(!all)return;
+    }
+    if(b->stage==2) {
+        t=scene_drill_clock();
+        scene_bite_swap(b,1);status=scene_terrain_authored_bind_end(s,&b->view,b->bindings);scene_bite_swap(b,0);
+        scene_terrain_edit_deferred_finish(status);
+        if(status){scene_bite_drop(b);return;}
+        scene_authored_source_cut_report(s);scene_bite_commit(b);
+        {uint32_t *row=rf_scene_drill_punch+(rf_scene_drill_punch[64]%8)*8;
+         row[2]=scene_drill_faces(s);row[4]=scene_drill_clear_ahead(s,b->nose,b->basis+6);
+         memcpy(row+5,b->adjusted,12); /* bite centre */
+         ++rf_scene_drill_punch[64];
+         printf("DRILL_PUNCH frame%u faces %u->%u ahead_cm %u->%u\n",row[0],row[1],row[2],row[3],row[4]);}
+        b->times[2]=scene_drill_clock()-t;
+        b->stage=3;if(!all)return;
+    }
+    if(b->stage==3) {
+        t=scene_drill_clock();status=scene_bite_debris(b);b->times[3]=scene_drill_clock()-t;
+        rf_scene_drill_state[6]=(uint32_t)status;scene_bite_times(b);++rf_scene_drill_deferred[2];b->stage=0;
+    }
+}
+static void scene_bite_flush(void)
+{if(scene_bite.stage){++rf_scene_drill_deferred[3];scene_bite_step(scene_bite.s,1);}}
+/* Scene close: drop a held bite without publishing it. */
+static void scene_bite_discard(scene_stream *s)
+{
+    if(scene_bite.s==s && scene_bite.stage) {
+        if(scene_bite.stage==2)scene_terrain_publication_abort(s);
+        scene_terrain_edit_deferred_finish(RF_RANGE);
+    }
+    if(scene_bite.s==s)memset(&scene_bite,0,sizeof(scene_bite));
+}
 static int scene_driller_excavation_overlap(const scene_stream *s,const rf_geomod_template *shape,
     const float center[3],const float basis[9],float scale,const rf_geomod_shallow_limit *limits,uint32_t limit_count)
 {
@@ -78,12 +204,14 @@ static int scene_driller_excavate(scene_stream *s,uint32_t frame,rf_geomod_templ
     const rf_weapon_flight_contact *contact,const float center[3],const float basis[9],float requested_radius,uint32_t flags,uint32_t *accepted,int *postwork_status)
 {
     rf_geomod_region_result region;rf_geomod_shallow_limit limits[2];
-    rf_geomod_shallow_history record={0};rf_geomod_template *saved;
-    uint32_t count=0,prior[4],serial,i,k,woken=0,before,after,merged;uint16_t packed[3];
-    float adjusted[3],radius,requested_scale,kernels_before[4][3],kernels_after[4][3];int status;
+    rf_geomod_template *saved;
+    uint32_t count=0,prior[4],serial,i,k,before,merged;uint16_t packed[3];
+    float adjusted[3],radius,requested_scale,kernels_before[4][3];int status;
     if(!accepted || !postwork_status)return RF_RANGE;
     *accepted=0;*postwork_status=RF_OK;
     if(!s || !shape || !contact || !center || !basis)return RF_RANGE;
+    scene_terrain_edit_flush_hook=scene_bite_flush;
+    if(scene_bite.stage)return DRILL_REFUSED(7); /* Previous bite still publishing. */
     rf_scene_drill_refusal[0]=frame;memcpy(rf_scene_drill_refusal+1,center,12);
     rf_scene_drill_refusal[4]=contact->room;rf_scene_drill_refusal[5]=s->terrain_collision.room;rf_scene_drill_refusal[7]=0;
     if(!s->terrain || !s->terrain_authored || !s->terrain_template)return DRILL_REFUSED(1);
@@ -131,10 +259,19 @@ static int scene_driller_excavate(scene_stream *s,uint32_t frame,rf_geomod_templ
      s->terrain_merge_request=s->drill_tunnel_mask && s->drill_tunnel_serial==serial &&
         distance<(double)(1.5f*radius)*(1.5f*radius) && heading>.8;}
     before=scene_drill_tunnel_kernels(s,kernels_before);
+    uint32_t clock_start=scene_drill_clock();
+    /* Single-source rooms publish the bite over the next frames (see
+     * scene_bite_step); a multi-source room still publishes it now. */
+    /* Punch-through probe: start 1.5 m back from the contact along the bite. */
+    float nose[3];uint32_t ahead0,faces0=scene_drill_faces(s);
+    for(k=0;k<3;k++)nose[k]=center[k]-basis[6+k]*1.5f;
+    ahead0=scene_drill_clear_ahead(s,nose,basis+6);
+    scene_terrain_edit_defer_request=s->terrain_source_count<=1;
     status=scene_terrain_authored_template_edit(s,adjusted,basis,region.hardness.scale,limits,count);
+    scene_terrain_edit_defer_request=0;
     merged=s->terrain_merge_request;s->terrain_merge_request=0;
     s->terrain_template=saved; /* Restore before any error/cosmetic work. */
-    {uint32_t *row=rf_scene_drill_trace+(status?16:0);
+    {uint32_t *row=rf_scene_drill_trace+(status && status!=SCENE_TERRAIN_EDIT_DEFERRED?16:0);
      memcpy(row,center,12);memcpy(row+3,adjusted,12);memcpy(row+6,basis,36);row[15]=shape->face_count;}
     if(status==RF_FORMAT || status==RF_RANGE) {
         /* The transaction discards its candidate on rejection, so a cutter
@@ -143,24 +280,24 @@ static int scene_driller_excavate(scene_stream *s,uint32_t frame,rf_geomod_templ
         memcpy(rf_scene_drill_reject+3,adjusted,12);memcpy(rf_scene_drill_reject+6,&region.hardness.scale,4);
         rf_scene_drill_reject[7]=count;return DRILL_REFUSED(6);
     }
-    if(status)return status;
-    if(s->terrain_publication_serial==serial)return RF_FORMAT;
-    *accepted=1; /* Publication is committed even if later effects fail. */
-    /* The tunnel continues on every source whose last cutter this bite made. */
-    after=scene_drill_tunnel_kernels(s,kernels_after);s->drill_tunnel_mask=0;
-    for(i=0;i<4;i++)if(((after>>i)&1u) && (!((before>>i)&1u) || memcmp(kernels_after[i],kernels_before[i],sizeof(kernels_after[i])))) {
-        memcpy(s->drill_tunnel_kernel[i],kernels_after[i],sizeof(kernels_after[i]));s->drill_tunnel_mask|=1u<<i;
+    if(status && status!=SCENE_TERRAIN_EDIT_DEFERRED)return status;
+    {
+        scene_bite_pending *b=&scene_bite;
+        memset(b,0,sizeof(*b));b->s=s;b->frame=frame;b->contact=*contact;b->merged=merged;b->before=before;
+        memcpy(b->kernels_before,kernels_before,sizeof(kernels_before));memcpy(b->prior,prior,sizeof(prior));
+        memcpy(b->adjusted,adjusted,12);memcpy(b->basis,basis,36);b->radius=radius;memcpy(b->packed,packed,sizeof(packed));
+        memcpy(b->record.center,adjusted,12);b->record.scale=region.hardness.scale;
+        for(i=0;i<region.limit_count;i++)for(k=0;k<3;k++)b->record.vectors[i][k]=region.limits[i].normal[k]*region.limits[i].depth;
+        memcpy(b->nose,nose,12);b->faces_before=faces0;b->ahead_before=ahead0;
+        b->start=clock_start;b->times[0]=scene_drill_clock()-clock_start;
+        {uint32_t *row=rf_scene_drill_punch+(rf_scene_drill_punch[64]%8)*8;
+         memset(row,0,32);row[0]=frame;row[1]=b->faces_before;row[3]=b->ahead_before;}
+        *accepted=1; /* The bite is carved; publication follows. */
+        if(status==SCENE_TERRAIN_EDIT_DEFERRED){b->stage=1;++rf_scene_drill_deferred[0];return RF_OK;}
+        if(s->terrain_publication_serial==serial)return RF_FORMAT;
+        b->stage=3;scene_bite_commit(b);
+        *postwork_status=scene_bite_debris(b);b->times[3]=scene_drill_clock()-clock_start-b->times[0];scene_bite_times(b);b->stage=0;
     }
-    memcpy(s->drill_tunnel_center,adjusted,12);memcpy(s->drill_tunnel_forward,basis+6,12);
-    s->drill_tunnel_serial=s->terrain_publication_serial;++rf_scene_drill_tunnel[merged?1:0];rf_scene_drill_tunnel[2]=s->drill_tunnel_mask;
-    memcpy(record.center,adjusted,12);record.scale=region.hardness.scale;
-    for(i=0;i<region.limit_count;i++)for(k=0;k<3;k++)record.vectors[i][k]=region.limits[i].normal[k]*region.limits[i].depth;
-    s->terrain_history[s->terrain_history_count]=record;
-    memcpy(s->terrain_requested[s->terrain_history_count],packed,sizeof(packed));s->terrain_history_count++;
-    status=scene_debris_prepare(s,contact,radius);
-    if(!status)status=scene_debris_spawn(s);
-    if(!status)status=scene_debris_postedit(s,adjusted,radius,frame);
-    if(!status)status=scene_detached_sources_notify(s,prior,adjusted,radius,&woken);
-    *postwork_status=status;return RF_OK; /* Never relabel a committed cut as failed. */
+    return RF_OK; /* Never relabel a committed cut as failed. */
 }
 #endif

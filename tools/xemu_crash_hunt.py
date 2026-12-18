@@ -147,6 +147,7 @@ def main():
     parser.add_argument('--target', choices=('xemu','hardware'), default='xemu',
                         help='hardware stages the disc folder on an Xbox debug kit over xbdm')
     parser.add_argument('--xbox-host', default='10.0.0.231', help='Debug-kit address for --target hardware')
+    parser.add_argument('--xbox-folder', default='F:'+chr(92)+'RFCrash', help='Harness-owned top-level console folder (E: or F:) for --target hardware')
     parser.add_argument('--paced', action='store_true',
                         help='Consume replay input on the live 60 Hz frame clock with presentation skipping')
     parser.add_argument('--experiment', type=int, choices=range(256), default=0,
@@ -171,6 +172,7 @@ def main():
     parser.add_argument('--frontend-shot', type=float, metavar='SECONDS', help='boot to the front end (no level) and capture it after SECONDS (xemu)')
     parser.add_argument('--split-test', action='store_true', help='two-player stage 3a: a second human with fixed test input')
     parser.add_argument('--shot-on-fade', action='store_true', help='multiplayer: capture while a fading dropped item is drawn (after --shot-after)')
+    parser.add_argument('--shot-on-rocket', action='store_true', help='capture while a player rocket body is in flight (game holds the frame; after --shot-after)')
     parser.add_argument('--shot-on-lean', action='store_true', help='multiplayer: capture when the aimed-at bot leans its upper body (after --shot-after)')
     parser.add_argument('--shot-on-actor', action='store_true',
                         help='with --screenshots: capture once the aim input lines up on a visible character (needs --aim)')
@@ -537,9 +539,9 @@ def main():
             (disc / 'player-swap-test.flag').write_bytes(b'')
         if args.split_test:
             (disc / 'split-test.flag').write_bytes(b'')
-        if args.shot_on_fade or args.shot_on_lean:
-            # Game-side hold: 1 = a fading drop drawn, 2 = a visible bot leaning.
-            (disc / 'crash-hold.flag').write_bytes(bytes([1 if args.shot_on_fade else 2]))
+        if args.shot_on_fade or args.shot_on_lean or args.shot_on_rocket:
+            # Game-side hold: 1 = a fading drop drawn, 2 = a visible bot leaning, 3 = a player rocket in flight.
+            (disc / 'crash-hold.flag').write_bytes(bytes([1 if args.shot_on_fade else 2 if args.shot_on_lean else 3]))
         if args.aim_actor is not None:
             (disc / 'crash-aim-actor.bin').write_bytes(struct.pack('<I',args.aim_actor))
         if args.aim_point:
@@ -561,7 +563,7 @@ def main():
         result['xbox_audio_backend'] = not args.no_audio
         if args.target == 'hardware':
             import xbox_hw
-            remote = 'E:' + chr(92) + 'RFCrash' + chr(92)
+            remote = args.xbox_folder.rstrip(chr(92)) + chr(92)
             try:
                 sent = xbox_hw.sync_disc(args.xbox_host, disc, remote, ROOT/'build/xbox/hardware-sync.json')
             except RuntimeError as e:
@@ -788,9 +790,9 @@ dvd_path = '{iso.as_posix()}'
                     actor=(sample.get('rf_scene_crash_aim_trace') or [0,0,0,0])[3]*(((sample.get('rf_scene_crash_aim_range') or [0])[0] or 99999)<args.shot_range) # aligned fire on a visible character in range
                     if args.shot_on_corpse:actor=(sample.get('rf_scene_live_corpses') or [0]*4)[3] # corpse vertices drawn this frame
                     if args.shot_on_dead:actor=(sample.get('rf_scene_player_life') or [0]*3)[2] # player dead
-                    if args.shot_on_fade or args.shot_on_lean:actor=int((sample.get('rf_scene_crash_hold') or [0])[0]==2) # the game holds the event frame
+                    if args.shot_on_fade or args.shot_on_lean or args.shot_on_rocket:actor=int((sample.get('rf_scene_crash_hold') or [0])[0]==2) # the game holds the event frame
                     if args.frontend_shot:actor=int(sample['elapsed_seconds']>=args.frontend_shot)
-                    if (actor>0) if args.frontend_shot else (actor>0 and consumed>=args.shot_after and consumed>=last_shot_input+60) if args.shot_on_actor or args.shot_on_corpse or args.shot_on_dead or args.shot_on_lean or args.shot_on_fade else (ir>0 and consumed>=last_shot_input+120) if args.shot_on_ir else consumed>=args.frames*(shots_taken+1)//(args.screenshots+1):
+                    if (actor>0) if args.frontend_shot else (actor>0 and consumed>=args.shot_after and consumed>=last_shot_input+60) if args.shot_on_actor or args.shot_on_corpse or args.shot_on_dead or args.shot_on_lean or args.shot_on_fade or args.shot_on_rocket else (ir>0 and consumed>=last_shot_input+120) if args.shot_on_ir else consumed>=args.frames*(shots_taken+1)//(args.screenshots+1):
                         last_shot_input=consumed
                         if args.shot_delay:time.sleep(args.shot_delay) # let a menu or end screen fade in
                         try:

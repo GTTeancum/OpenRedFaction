@@ -190,7 +190,7 @@ static int scene_mp_bot_seeds(const rf_level *level,rf_vpp *tables)
 static uint32_t scene_mp_scan_due(uint32_t frame,uint32_t slot,uint32_t phase)
 {
     static const uint32_t period[4]={36,27,18,12};uint32_t p,k,n=rf_tick_frames?rf_tick_frames:1;
-    p=rf_scene_mp[0]?period[rf_scene_session_get_difficulty()&3]:30;
+    p=period[rf_scene_session_get_difficulty()&3]; /* 593e24: 600/450/300/200 ms, single player too */
     /* An update may cover several 60ths: any frame number it covers counts. */
     for(k=0;k<n && k<p && k<=frame;k++)if((frame-k+phase)%p==slot%p)return 1;
     return 0;

@@ -17,6 +17,7 @@
 #endif
 
 uint32_t rf_vpp_io_stats[RF_VPP_IO_COUNT];
+void (*rf_load_pulse_hook)(void);
 uint32_t rf_vpp_io_stages[RF_VPP_IO_STAGES * 3];
 
 static uint32_t le32(const unsigned char *p)
@@ -196,7 +197,7 @@ int rf_vpp_read(rf_vpp *archive, const rf_vpp_entry *entry, uint32_t offset, voi
     if (!archive || !archive->stream) return RF_IO;
     if (!entry || (size && !data) || offset > entry->size || size > entry->size - offset ||
         entry->offset < archive->payload_offset || (uint64_t)entry->offset + entry->size > archive->length) return RF_RANGE;
-    ++rf_vpp_io_stats[RF_VPP_IO_READS];
+    ++rf_vpp_io_stats[RF_VPP_IO_READS];rf_load_pulse();
     if (!size) return RF_OK;
     if (fseek(archive->stream, (long)(entry->offset + offset), SEEK_SET) ||
         fread(data, 1, size, archive->stream) != size) return RF_IO;
@@ -207,7 +208,7 @@ int rf_vpp_read_raw(rf_vpp *archive, uint32_t offset, void *data, uint32_t size)
 {
     if (!archive || !archive->stream) return RF_IO;
     if ((size && !data) || offset > archive->length || size > archive->length - offset) return RF_RANGE;
-    ++rf_vpp_io_stats[RF_VPP_IO_READS];
+    ++rf_vpp_io_stats[RF_VPP_IO_READS];rf_load_pulse();
     if (!size) return RF_OK;
     if (fseek(archive->stream, (long)offset, SEEK_SET) || fread(data, 1, size, archive->stream) != size) return RF_IO;
     return RF_OK;
@@ -412,7 +413,7 @@ static int vpp_span_read(rf_vpp *archive, uint32_t pos, unsigned char *out, uint
 
 static int vpp_bytes(rf_vpp *archive, uint32_t pos, void *data, uint32_t size)
 {
-    ++rf_vpp_io_stats[RF_VPP_IO_READS];
+    ++rf_vpp_io_stats[RF_VPP_IO_READS];rf_load_pulse();
     if (!size) return RF_OK;
     if ((pos & (VPP_SECTOR - 1u)) + (uint64_t)size <= RF_VPP_WINDOW_BYTES / 2u)
         return vpp_window_read(archive, pos, data, size);

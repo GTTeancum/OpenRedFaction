@@ -1,4 +1,4 @@
-#include "rf/geomod.h"
+﻿#include "rf/geomod.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -55,6 +55,27 @@ int main(int argc,char **argv)
     CHECK(!rf_geomod_terrain_get(copy,&b) && b.cuts==3 && a.mesh.face_count==b.mesh.face_count && a.mesh.vertex_count==b.mesh.vertex_count);
     CHECK(!memcmp(a.mesh.faces,b.mesh.faces,a.mesh.face_count*sizeof(*a.mesh.faces)) && !memcmp(a.mesh.vertices,b.mesh.vertices,a.mesh.vertex_count*sizeof(*a.mesh.vertices)));
     CHECK(a.resident_bytes<=1024*1024 && a.peak_bytes<=1024*1024);
+    /* Adoption (copy of the live core) must equal the history replay exactly,
+     * and stay equal through a further cut and a tunnel merge. */
+    {rf_geomod_terrain *adopted=NULL;rf_geomod_terrain_view c;uint32_t step;
+     CHECK(!rf_geomod_terrain_open(&source,filters,&generated,0,4096,768,1024*1024,&adopted));
+     CHECK(!rf_geomod_terrain_adopt(adopted,live));
+     for(step=0;step<3;step++) {
+        CHECK(!rf_geomod_terrain_get(copy,&b) && !rf_geomod_terrain_get(adopted,&c));
+        CHECK(b.cuts==c.cuts && b.mesh.face_count==c.mesh.face_count && b.mesh.vertex_count==c.mesh.vertex_count);
+        CHECK(!memcmp(b.mesh.faces,c.mesh.faces,b.mesh.face_count*sizeof(*b.mesh.faces)));
+        CHECK(!memcmp(b.mesh.vertices,c.mesh.vertices,b.mesh.vertex_count*sizeof(*b.mesh.vertices)));
+        CHECK(b.tree->allocated_bytes==c.tree->allocated_bytes);
+        CHECK(!rf_geomod_terrain_history_size(adopted,&again) && again==(step?again:n));
+        if(step==0){float center[3]={0,-9,0};
+            CHECK(!rf_geomod_terrain_cut_template_scale(copy,shapes,center,basis,1,3));
+            CHECK(!rf_geomod_terrain_cut_template_scale(adopted,shapes,center,basis,1,3));}
+        else if(step==1){float center[3]={0,-8.5f,0};
+            CHECK(!rf_geomod_terrain_merge_template_checked(copy,shapes,center,basis,1,3,NULL,0,NULL,NULL));
+            CHECK(!rf_geomod_terrain_merge_template_checked(adopted,shapes,center,basis,1,3,NULL,0,NULL,NULL));}
+     }
+     CHECK(rf_geomod_terrain_adopt(adopted,live)==RF_RANGE);
+     rf_geomod_terrain_close(&adopted);}
     printf("PASS actual Driller26/64 STAR decode, mixed cut/history, oldRFCT/RGCH; resident%u peak%u history%u template%u work%u\n",a.resident_bytes,a.peak_bytes,n,(unsigned)sizeof(rf_geomod_template),(unsigned)sizeof(rf_geomod_multi_work));
     free(wire);free(roundtrip);rf_geomod_terrain_close(&live);rf_geomod_terrain_close(&copy);return 0;
 }

@@ -5,6 +5,32 @@
 /artifacts/
 # Original game disc images (e.g. the PS2 ISO): private inputs, never tracked.
 *.iso
+*.ISO
+*.xiso
+*.bin
+*.cue
+*.img
+*.mdf
+*.mds
+*.nrg
+*.chd
+*.cso
+*.ecm
+*.qcow2
+
+# Executables and binaries (original game EXE, Xbox XBE, build outputs): never tracked.
+*.exe
+*.EXE
+*.xbe
+*.dll
+*.pdb
+*.lib
+*.elf
+*.so
+*.vpp
+*.7z
+*.zip
+*.rar
 *.gpr
 *.rep/
 __pycache__/

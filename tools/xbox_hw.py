@@ -127,8 +127,8 @@ def sync_disc(host, local, remote, manifest_path):
     Only this harness-owned folder is touched. Unchanged large files are
     skipped through a local size+hash manifest; files absent locally are
     removed so stale run flags cannot leak into the next run."""
-    if not remote.startswith('E:' + BS) or remote.rstrip(BS).count(BS) != 1:
-        raise ValueError('Console staging must be one top-level E: folder')
+    if remote[:3] not in ('E:' + BS, 'F:' + BS) or remote.rstrip(BS).count(BS) != 1:
+        raise ValueError('Console staging must be one top-level E: or F: folder')
     try:
         manifest = json.loads(Path(manifest_path).read_text())
     except (OSError, ValueError):

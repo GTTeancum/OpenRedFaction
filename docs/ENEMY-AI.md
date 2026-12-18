@@ -1,5 +1,13 @@
 # First-pass enemy awareness and combat
 
+Current sight (2026-12-18): target acquisition now follows the original
+401de0/403a80 scan; see `src/diagnostic/scene_ai_sight_rules.inc` for the rule
+list and addresses (593b70 hostility table, max(weapon AI range,100) range,
+actor840 cone, 408ac0 ally cone bypass, alternating body/eye origin, disguise
+conditions, mode 11 noise, 403bb0 spotted shout with a 10 m alert). The
+20-unit / 120-degree / 30-frame figures below describe the earlier stand-in
+and are superseded. Written from the decompiled export; not yet run.
+
 Current integration (2026-10-03): autonomous opposed-NPC sight now connects
 friendly allies and hostiles to the existing reactive combat path. A focused
 stock64MiB Xbox encounter verifies independent acquisition, bilateral damage,

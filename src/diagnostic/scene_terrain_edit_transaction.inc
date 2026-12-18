@@ -49,10 +49,37 @@ typedef struct scene_terrain_edit_group_callbacks {
     int (*publish)(void *,rf_geomod_terrain *const *,uint32_t count,uint32_t serial);
     void (*abort)(void *);
 } scene_terrain_edit_group_callbacks;
+/* Deferred publication (Driller bites). When the caller sets the request,
+ * a one-source edit without detached pieces stops after mutation and returns
+ * SCENE_TERRAIN_EDIT_DEFERRED: the candidate is kept here, live state is
+ * untouched, and the caller publishes on later frames, then calls
+ * scene_terrain_edit_deferred_finish with the publication status. Any new
+ * transaction first asks the owner to complete a held candidate (flush hook),
+ * so no edit ever starts from a core that is about to be replaced. */
+#define SCENE_TERRAIN_EDIT_DEFERRED 1
+typedef struct scene_terrain_edit_deferred {
+    uint32_t active,next;rf_geomod_terrain *candidate,*old,**live;uint32_t *serial;
+    scene_terrain_edit_result result;
+} scene_terrain_edit_deferred;
+static uint32_t scene_terrain_edit_defer_request;
+static scene_terrain_edit_deferred scene_terrain_edit_deferral;
+static void (*scene_terrain_edit_flush_hook)(void);
+/* Commit (status RF_OK) or discard the held candidate. The caller has already
+ * committed or aborted its own staged publication. Cannot fail. */
+static void scene_terrain_edit_deferred_finish(int status)
+{
+    scene_terrain_edit_deferred *d=&scene_terrain_edit_deferral;
+    if(!d->active)return;
+    if(!status){*d->live=d->candidate;*d->serial=d->next;rf_geomod_terrain_close(&d->old);}
+    else rf_geomod_terrain_close(&d->candidate);
+    memset(d,0,sizeof(*d));
+}
 static int scene_terrain_edit_transaction_group(const scene_terrain_edit_source *sources,uint32_t count,
     uint32_t *serial,const scene_terrain_edit_limits *limits,const scene_terrain_edit_group_callbacks *ops,
     void *context,scene_terrain_edit_result *out)
 {
+    if(scene_terrain_edit_deferral.active && scene_terrain_edit_flush_hook)scene_terrain_edit_flush_hook();
+    if(scene_terrain_edit_deferral.active)return RF_RANGE;
     rf_geomod_terrain *candidate[4]={0},*old[4]={0};rf_geomod_terrain_view before,after;
     scene_terrain_edit_result result[4];unsigned char *history=NULL;
     uint64_t reserved;uint32_t bytes,i,j,next,history_needed=0,begun[4]={0};int status;
@@ -93,7 +120,11 @@ static int scene_terrain_edit_transaction_group(const scene_terrain_edit_source 
             status=rf_geomod_terrain_set_extraction(candidate[i],rf_geomod_piece_registry_emit,source->pieces);
             if(status)goto rejected;
         }
-        if(!source->fresh){status=rf_geomod_terrain_history_decode(candidate[i],history,bytes);if(status)goto rejected;}
+        /* Copy the live core's state instead of replaying its history; fall
+         * back to the replay when the cores are not directly comparable. */
+        if(!source->fresh && (source->pieces || rf_geomod_terrain_adopt(candidate[i],old[i]))) {
+            status=rf_geomod_terrain_history_decode(candidate[i],history,bytes);if(status)goto rejected;
+        }
         if(source->pieces && !source->fresh) {
             if(source->replace_pieces) {
                 rf_geomod_piece_registry_abort(source->pieces);begun[i]=0;
@@ -106,6 +137,12 @@ static int scene_terrain_edit_transaction_group(const scene_terrain_edit_source 
         if(after.peak_bytes>limits->clone_budget){status=RF_RANGE;goto rejected;}
         result[i].core_generation=after.mesh.generation;
         result[i].reserved_peak_bytes=(uint32_t)reserved;result[i].serial=*serial+1;
+    }
+    if(scene_terrain_edit_defer_request && count==1 && !sources[0].pieces && !sources[0].fresh) {
+        scene_terrain_edit_deferred *d=&scene_terrain_edit_deferral;
+        d->active=1;d->next=*serial+1;d->candidate=candidate[0];d->old=old[0];d->live=sources[0].live;
+        d->serial=serial;d->result=result[0];*out=result[0];
+        free(history);return SCENE_TERRAIN_EDIT_DEFERRED;
     }
     next=*serial+1;status=ops->publish(context,candidate,count,next);if(status)goto rejected;
     /* One successful publication is the commit point for every source. */

@@ -62,6 +62,7 @@ uint32_t rf_xbox_wait_total;
  * D:\render-overlap.bin bisect bits: bit0 keeps pbkit resets (no ring, so no
  * fences), bit1 keeps full waits (no vertex halves, immediate frees). */
 static int stream_device_ready,front_screen_shown; /* tentative; defined below */
+static void loading_spinner_pulse(void);
 #define RING_BLOCK_WORDS 4096u
 #define RING_SPAN (PBKIT_PUSHBUFFER_SIZE/4)
 #define FENCE_MARGIN 4096u
@@ -244,7 +245,7 @@ static int device_open(void)
     double_buffered=XVideoGetMode().height>=720;
     pb_set_back_buffers(double_buffered?1:2);
     if(pb_init())return RF_IO;
-    stream_device_ready=1;screen_mode_setup();
+    stream_device_ready=1;screen_mode_setup();rf_load_pulse_hook=loading_spinner_pulse;
     pb_reset();ring_head=NULL;ring_lap=0;gpu_free_collect(1);
     if(!(rf_xbox_render_sync&1)){ring_head=(pb_begin)();pb_end(ring_head);ring_tail=ring_head+RING_SPAN-64;}
     rf_xbox_overlap[0]=0x100u|rf_xbox_render_sync|(ring_head?0x10u:0);return RF_OK;
@@ -691,6 +692,48 @@ static uint32_t stream_half_fence[2],stream_half_next,stream_half_used;
  * LOD clamp, so they sample exactly as before). */
 #define RF_TEXTURE_FILTER_LINEAR 0x02062000u
 static int front_screen_shown;
+/* Loading spinner (after Perfect Dark X's Xbox port, gfx_nv2a.cpp
+ * nv2a_draw_loading_frame): eight dots in a ring at the bottom centre, the
+ * bright one stepping round every 0.1 s. Port feature, not in the original.
+ * Drawn only while loading work is running (archive reads and load
+ * milestones call this) and the picture on screen has not changed for a
+ * third of a second, so gameplay, menus and movies never show it. The dots
+ * are written straight into the picture being shown (nothing draws there
+ * while it is still); the next real frame replaces them.
+ * [0] spinner frames drawn, [1] step, [2] still-screen checks. */
+uint32_t rf_xbox_loading_spinner[3];
+static void loading_spinner_pulse(void)
+{
+    static uint32_t shown,still_since,last_draw;
+    static const float ring[8][2]={{0,-1},{.707f,-.707f},{1,0},{.707f,.707f},{0,1},{-.707f,.707f},{-1,0},{-.707f,-.707f}};
+    uint32_t scan,vbl,now,pitch,i,bytes;unsigned char *base;float scale,cx,cy,radius;int dot,x,y,yy,xx;
+    if(!stream_device_ready)return;
+    scan=*(volatile uint32_t *)0xFD600800u&0x03ffffffu;vbl=pb_get_vbl_counter();
+    if(scan!=shown){shown=scan;still_since=vbl;return;}
+    ++rf_xbox_loading_spinner[2];
+    if(vbl-still_since<20)return;
+    now=GetTickCount();if(last_draw && now-last_draw<100)return;last_draw=now;
+    bytes=XVideoGetMode().bpp==16?2:4;pitch=pb_back_buffer_pitch();
+    base=(unsigned char *)(((uint32_t)pb_back_buffer()&0xfc000000u)|scan);
+    scale=(float)screen_height/480.0f;cx=(float)screen_width*.5f;cy=(float)screen_height-30.0f*scale;
+    radius=13.0f*scale;dot=(int)(3.5f*scale+.5f);if(dot<3)dot=3;
+    for(i=0;i<8;i++){
+        uint32_t age=(i-(rf_xbox_loading_spinner[1]&7u)+8u)&7u,r=18u+(7u-age)*4u,g=80u+(7u-age)*18u,b=135u+(7u-age)*14u;
+        uint32_t argb=0xff000000u|(r<<16)|(g<<8)|b;uint16_t rgb565=(uint16_t)(((r>>3)<<11)|((g>>2)<<5)|(b>>3));
+        x=(int)(cx+ring[i][0]*radius+.5f);y=(int)(cy+ring[i][1]*radius+.5f);
+        for(yy=y-dot;yy<y+dot;yy++){
+            unsigned char *row;
+            if(yy<0 || yy>=(int)screen_height)continue;
+            row=base+(uint32_t)yy*pitch;
+            for(xx=x-dot;xx<x+dot;xx++){
+                if(xx<0 || xx>=(int)screen_width)continue;
+                if(bytes==4)((volatile uint32_t *)row)[xx]=argb;else ((volatile uint16_t *)row)[xx]=rgb565;
+            }
+        }
+    }
+    __asm__ __volatile__("sfence":::"memory");
+    rf_xbox_loading_spinner[1]=(rf_xbox_loading_spinner[1]+1u)&7u;++rf_xbox_loading_spinner[0];
+}
 static void show_front_screen(void){if(!front_screen_shown){pb_show_front_screen();front_screen_shown=1;}}
 /* Explicit menu-root owner; never retained during ordinary gameplay.
  * Resident world/HUD ownership is independent even for suspended Options. */
@@ -2144,6 +2187,9 @@ static int preview(const rf_preview_mesh *mesh, const rf_materials *materials, c
             if(status){GPU_WAIT(7,while(pb_busy()) {});return status;}}
         if(lowres)lowres_composite(program,sizeof(program)/4,textures+materials->count);
         {uint32_t hud_t0=GetTickCount();
+        {extern uint32_t rf_scene_cockpit_view;
+         /* Cockpit art is 4:3: black side bars at 16:9 (colour only, before the HUD). */
+         if(streaming && screen_wide && rf_scene_cockpit_view && !split_view){pb_fill(0,0,160,(int)screen_height,0xff000000);pb_fill(1120,0,160,(int)screen_height,0xff000000);}}
         if(streaming) {int status;hud_batch_begin();
             rf_xbox_lowres[7]=GetTickCount()-hud_t0;frame_gpu_wait+=rf_xbox_lowres[7];
             renderer_draw_mark(5,&draw_profile_previous,profiling);

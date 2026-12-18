@@ -1,4 +1,18 @@
 #include "rf/geomod_publication.h"
+
+/* Destruction CPU profile (thousands of cycles, last edit; Xbox 733 MHz).
+ * 0 hull/tunnel polytope, 1 terrain clip+publish, 2 publication cut prep,
+ * 3 publication crater faces, 4 publication retained faces, 5 publication
+ * partition (inside 3/4), 6 hull point count, 7 reserved. */
+extern uint32_t rf_geomod_cycle_profile[12];
+static inline uint64_t geomod_cycles(void)
+{
+#if defined(__i386__) || defined(__x86_64__)
+    return __builtin_ia32_rdtsc();
+#else
+    return 0;
+#endif
+}
 #include <math.h>
 #include <string.h>
 static int mesh_valid(const rf_geomod_mesh_view *m) {
@@ -85,9 +99,11 @@ static int result(rf_geomod_publication_work *w, const rf_geomod_vertex *v, uint
     /* Neighbor/window clipping can bend a mathematically straight edge after
      * float rounding. Preserve its vertices/UVs and partition for the same
      * strict convex collision contract used by the terrain core. */
+    {uint64_t c0=geomod_cycles();
     s = rf_geomod_partition_mesh(&source, w->result.vertices + first_vertex,
         RF_GEOMOD_PUBLICATION_VERTICES - first_vertex, w->result.faces + first_face,
         RF_GEOMOD_PUBLICATION_FACES - first_face, &partitioned);
+    rf_geomod_cycle_profile[5]+=(uint32_t)((geomod_cycles()-c0)/1000u);}
     if (s) return s;
     origin.source_face = f.source_face;
     for (i = 0; i < partitioned.face_count; i++) {
@@ -289,11 +305,13 @@ static int publication_append(const rf_geomod_publication_job *j, rf_geomod_publ
         if(!found)return RF_FORMAT;
         for(k=0;k<i;k++)if(j->neighbor_voids[k].owner==j->neighbor_voids[i].owner)return RF_FORMAT;
     }
-    s = prepare_cuts(j, w);
+    {uint64_t c0=geomod_cycles();rf_geomod_cycle_profile[3]=rf_geomod_cycle_profile[4]=rf_geomod_cycle_profile[5]=0;
+    s = prepare_cuts(j, w);rf_geomod_cycle_profile[2]=(uint32_t)((geomod_cycles()-c0)/1000u);}
     if (s)
         return s;
     for (i = 0; i < j->terrain.face_count; i++) {
         rf_geomod_face f = j->terrain.faces[i];
+        uint64_t face_c0=geomod_cycles();uint32_t crater=f.source_face == UINT32_MAX;
         if (f.source_face == UINT32_MAX) {
             bank = 0;
             w->banks[0].nv = w->banks[0].nf = 0;
@@ -321,6 +339,35 @@ static int publication_append(const rf_geomod_publication_job *j, rf_geomod_publ
                 uint32_t boundary_count=cavity?f.count:window->count;
                 if (window->source_face != f.source_face)
                     continue;
+                /* Both polygons are convex and coplanar; clipping one by the
+                 * other's edges keeps only their overlap. Bounds apart by more
+                 * than the clip tolerances cannot overlap, so the clip would
+                 * leave fewer than 3 points and emit nothing: skip the pair
+                 * before any per-pair work. */
+                {
+                    const rf_geomod_vertex *poly = cavity ? j->windows.vertices + window->first : j->terrain.vertices + f.first;
+                    uint32_t poly_count = cavity ? window->count : f.count;
+                    float lo[3], hi[3], blo[3], bhi[3];
+                    memcpy(lo, poly[0].position, 12); memcpy(hi, lo, 12);
+                    memcpy(blo, boundary[0].position, 12); memcpy(bhi, blo, 12);
+                    for (a = 1; a < poly_count; a++)
+                        for (b = 0; b < 3; b++) {
+                            float v = poly[a].position[b];
+                            if (v < lo[b]) lo[b] = v;
+                            if (v > hi[b]) hi[b] = v;
+                        }
+                    for (a = 1; a < boundary_count; a++)
+                        for (b = 0; b < 3; b++) {
+                            float v = boundary[a].position[b];
+                            if (v < blo[b]) blo[b] = v;
+                            if (v > bhi[b]) bhi[b] = v;
+                        }
+                    for (b = 0; b < 3; b++)
+                        if (lo[b] > bhi[b] + 1e-3f || blo[b] > hi[b] + 1e-3f)
+                            break;
+                    if (b < 3)
+                        continue;
+                }
                 s = plane(j->windows.vertices + window->first, window->count, normal);
                 if (s)
                     return s;
@@ -361,6 +408,7 @@ static int publication_append(const rf_geomod_publication_job *j, rf_geomod_publ
                         return s;
                 }
             }
+        rf_geomod_cycle_profile[crater?3:4]+=(uint32_t)((geomod_cycles()-face_c0)/1000u);
     }
     /* Exposed neighbor pieces: source overlap intersect cut union, first cut wins.
      * Subtract preceding tetrahedra as well as preceding cutters to avoid duplicated

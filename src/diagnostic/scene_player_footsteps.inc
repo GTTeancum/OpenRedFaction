@@ -158,6 +158,7 @@ static void scene_player_footstep_play(uint32_t frame,uint32_t mode,int32_t mate
     const rf_foley_group *g;rf_audio_group_input input={0};rf_audio_group_request request;
     uint32_t first,half,available,*event,side=scene_player_footstep.pan>=0;int status=RF_OK;int32_t voice=-1;
     ++rf_scene_player_footsteps[3];
+    scene_sight_player_footstep(frame); /*42fb20 -> 408280(player, position, 3.0, 0) */
     rf_scene_player_footsteps[6]=(uint32_t)material;rf_scene_player_footsteps[7]=(uint32_t)group;
     rf_scene_player_footsteps[8]=rf_scene_player_footsteps[9]=UINT32_MAX;
     rf_scene_player_footsteps[12]=side;rf_scene_player_footstep_sample[0]=0;

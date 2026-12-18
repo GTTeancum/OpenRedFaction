@@ -54,6 +54,7 @@ static void scene_player_holster_input(scene_stream *s,uint32_t frame,uint32_t o
     /* Mounted controls are owned elsewhere. A click there is consumed, never
      * queued for dismount; retained handheld posture survives the vehicle. */
     if(!on_foot)return;
+    if(scene_corpse_carried())edge=0; /* 409760: the weapon stays away while a body is carried. */
     if(edge && scene_player_holster_owner(s,on_foot) && !scene_player_holster_busy(s)){
         scene_player_holster_set(!scene_player_weapon_holstered());
         scene_player_holster_release|=controls;

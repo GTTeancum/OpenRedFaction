@@ -79,6 +79,11 @@ enum {
     RF_VPP_IO_COUNT
 };
 extern uint32_t rf_vpp_io_stats[RF_VPP_IO_COUNT];
+/* Optional busy indicator: called on archive reads and load milestones so a
+ * platform can animate a loading spinner while the screen is otherwise still.
+ * Null when unused; must be cheap and must not read archives itself. */
+extern void (*rf_load_pulse_hook)(void);
+static inline void rf_load_pulse(void){if(rf_load_pulse_hook)rf_load_pulse_hook();}
 /* Load-stage timer: rf_vpp_io_stage(n) for n < RF_VPP_IO_STAGES records
  * {ms since stage 0, cumulative native I/O ms, cumulative native KiB} into
  * rf_vpp_io_stages[n*3..n*3+2]. Stage 0 starts the clock and clears later

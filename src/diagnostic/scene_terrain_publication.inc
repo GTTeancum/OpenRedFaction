@@ -389,6 +389,8 @@ static int scene_terrain_publication_prepare_from(scene_stream *s,
         } else if(status!=RF_NOT_FOUND)return status;
     }
     status=scene_authored_cuts_admit(a,cuts,count,paired_second?1u:UINT32_MAX);if(status)return status;
+    uint32_t prep_mark=scene_prepare_clock(),prep_now;rf_scene_terrain_prepare_times[5]=count;
+#define PREP_MARK(i) (prep_now=scene_prepare_clock(),rf_scene_terrain_prepare_times[i]=prep_now-prep_mark,prep_mark=prep_now)
     if(s->terrain_source_count>1) {
         rf_geomod_publication_job jobs[4];rf_geomod_publication_cut other_cuts[4][RF_GEOMOD_CUT_LIMIT];
         uint32_t source,cut,total=0,selected=0;
@@ -444,6 +446,7 @@ static int scene_terrain_publication_prepare_from(scene_stream *s,
     else status=rf_geomod_publication_build(&job,&p->work,b->vertices,RF_GEOMOD_PUBLICATION_VERTICES,
         b->faces,RF_GEOMOD_PUBLICATION_FACES,b->origins,&b->mesh);
     if(status){if(rf_scene_combat_trace)printf("GEOMOD_PUBLICATION_REJECT build %d\n",status);return status;}
+    PREP_MARK(0);
     b->mesh.generation=saved_serial;
     status=rf_geomod_publication_bind(&b->mesh,b->origins,p->references,p->reference_count,
         p->runtime_count?RF_GEOMOD_BINDING_DEFER_AUTHORED:RF_GEOMOD_BINDING_DEFER_GENERATED,b->corners,RF_GEOMOD_PUBLICATION_VERTICES,sizeof(b->corners),&pending);if(status){if(rf_scene_combat_trace)printf("GEOMOD_PUBLICATION_REJECT bind %d\n",status);return status;}
@@ -474,9 +477,12 @@ static int scene_terrain_publication_prepare_from(scene_stream *s,
         }
         if(b->faces[i].material>=s->materials->count)return RF_FORMAT;
     }
+    PREP_MARK(1);
     status=rf_geomod_collision_faces(&b->mesh,b->filters,b->positions,RF_GEOMOD_PUBLICATION_VERTICES,
-        b->bound,RF_GEOMOD_PUBLICATION_FACES);if(status){if(rf_scene_combat_trace)printf("GEOMOD_PUBLICATION_REJECT faces %d\n",status);return status;}
+        b->bound,RF_GEOMOD_PUBLICATION_FACES);PREP_MARK(2);if(status){if(rf_scene_combat_trace)printf("GEOMOD_PUBLICATION_REJECT faces %d\n",status);return status;}
     status=rf_collision_composition_prepare(p->composition,b->bound,b->ids,b->mesh.face_count);if(status){if(rf_scene_combat_trace)printf("GEOMOD_PUBLICATION_REJECT composition %d\n",status);return status;}
+    PREP_MARK(3);rf_scene_terrain_prepare_times[6]=b->mesh.face_count;
+#undef PREP_MARK
     p->has_pending=1;return RF_OK;
 }
 /* Existing ordinary-edit entry point: same active-core history and telemetry. */

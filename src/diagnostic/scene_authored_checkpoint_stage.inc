@@ -26,6 +26,8 @@ static void scene_authored_checkpoint_stage_discard(scene_authored_checkpoint_st
 static int scene_authored_checkpoint_stage_prepare(scene_stream *s,const void *input,uint32_t bytes,
     const rf_checkpoint_placement *player,scene_authored_checkpoint_stage **out)
 {
+    /* A Driller bite still publishing over frames completes before a load stages. */
+    if(scene_terrain_edit_deferral.active && scene_terrain_edit_flush_hook)scene_terrain_edit_flush_hook();
     const unsigned char *data=input;rf_authored_checkpoint_layout layout;
     scene_authored_checkpoint_stage *p=NULL;scene_authored_edit_context factory={0};
     rf_geomod_terrain_view active,core,full;rf_geomod_publication_cut cuts[RF_GEOMOD_CUT_LIMIT];

@@ -64,6 +64,8 @@ static inline void scene_authored_collection_stage_discard(scene_authored_collec
 static inline int scene_authored_collection_stage_prepare(scene_stream *s,const void *input,uint32_t bytes,
     scene_authored_collection_stage **out)
 {
+    /* A Driller bite still publishing over frames completes before a load stages. */
+    if(scene_terrain_edit_deferral.active && scene_terrain_edit_flush_hook)scene_terrain_edit_flush_hook();
     const unsigned char *data=input;rf_authored_checkpoint_layout layout;
     scene_authored_collection_stage *p=NULL;rf_geomod_terrain_view core;
     rf_geomod_publication_cut cuts[RF_GEOMOD_CUT_LIMIT];rf_collision_composition_view composition;

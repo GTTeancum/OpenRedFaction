@@ -616,6 +616,9 @@ int rf_geomod_terrain_merge_template_checked(rf_geomod_terrain *,const rf_geomod
 int rf_geomod_terrain_history_size(const rf_geomod_terrain *,uint32_t *bytes);
 int rf_geomod_terrain_history_encode(const rf_geomod_terrain *,void *data,uint32_t bytes);
 int rf_geomod_terrain_history_decode(rf_geomod_terrain *,const void *data,uint32_t bytes);
+/* Equivalent to history encode(old) + decode into a freshly opened core with
+ * the same source, without the replay. RF_FORMAT/RF_RANGE: not adoptable. */
+int rf_geomod_terrain_adopt(rf_geomod_terrain *t,const rf_geomod_terrain *old);
 /* Synchronously prepare history and its collision tree without publication.
  * Always aborts after the visitor, on success as well as failure. Preserves live
  * mesh generation/content, collision and history; scratch/peak accounting may

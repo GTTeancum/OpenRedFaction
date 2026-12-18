@@ -34,8 +34,45 @@ static inline void scene_lighting_stage_telemetry_set(const scene_lighting_stage
     memcpy(rf_scene_terrain_noise,t->noise,sizeof(t->noise));
     memcpy(rf_scene_terrain_draw,t->draw,sizeof(t->draw));
 }
+/* The stage block (up to 2 MiB) is reused across back-to-back edits (Driller
+ * bites, rocket volleys): a freshly allocated block costs the console a fault
+ * and zero-fill on every new page (most of the ~24 ms clone). The block is held
+ * only while edits keep coming and released after ~2 s without one, so idle
+ * memory headroom is unchanged; its size never exceeds the budgeted peak. */
+static void *scene_lighting_stage_cache,*scene_lighting_stage_out;
+static size_t scene_lighting_stage_cache_bytes,scene_lighting_stage_out_bytes;
+static uint32_t scene_lighting_stage_idle;
+static void *scene_lighting_stage_alloc(size_t total)
+{
+    void *p=NULL;
+    if(scene_lighting_stage_cache && scene_lighting_stage_cache_bytes>=total) {
+        p=scene_lighting_stage_cache;total=scene_lighting_stage_cache_bytes;scene_lighting_stage_cache=NULL;
+    } else {
+        free(scene_lighting_stage_cache);scene_lighting_stage_cache=NULL;
+        p=malloc(total);
+    }
+    scene_lighting_stage_cache_bytes=0;
+    if(p){scene_lighting_stage_out=p;scene_lighting_stage_out_bytes=total;}
+    scene_lighting_stage_idle=0;return p;
+}
+static void scene_lighting_stage_release(void *p)
+{
+    if(!p)return;
+    if(p==scene_lighting_stage_out && !scene_lighting_stage_cache) {
+        scene_lighting_stage_cache=p;scene_lighting_stage_cache_bytes=scene_lighting_stage_out_bytes;
+    } else free(p);
+    if(p==scene_lighting_stage_out)scene_lighting_stage_out=NULL;
+    scene_lighting_stage_idle=0;
+}
+/* Per frame: drop the held block once edits stop; at close: drop it now. */
+static void scene_lighting_stage_cache_tick(uint32_t force)
+{
+    if(scene_lighting_stage_cache && (force || ++scene_lighting_stage_idle>60)) {
+        free(scene_lighting_stage_cache);scene_lighting_stage_cache=NULL;scene_lighting_stage_cache_bytes=0;
+    }
+}
 static inline void scene_terrain_lighting_stage_discard(scene_terrain_lighting_stage **ptr)
-{if(ptr && *ptr){free(*ptr);*ptr=NULL;}}
+{if(ptr && *ptr){scene_lighting_stage_release(*ptr);*ptr=NULL;}}
 /* peak_bytes is ADDITIONAL to live assets, pending publication/collision and
  * their scratch. One allocation, capped at2MiB, contains clone+draw+lighting+
  * private traversal stack. The caller must include this in total64MiB peak.
@@ -77,7 +114,9 @@ static inline int scene_terrain_lighting_stage_clone_mode(scene_stream *live,
         total+=(sizes[i]+7u)&~(size_t)7u;
         if(total>SCENE_LIGHTING_STAGE_BUDGET)return RF_RANGE;
     }
-    p=calloc(1,total);if(!p)return RF_IO;
+    /* Every buffer below is fully overwritten by its memcpy: zero only the
+     * stage header (calloc zeroed the whole multi-megabyte block per edit). */
+    p=scene_lighting_stage_alloc(total);if(!p)return RF_IO;memset(p,0,sizeof(*p));
     p->clone=*live;p->staged=&p->clone;p->owner=live;p->candidate=*candidate;
     p->tree=*candidate->tree;p->candidate.tree=&p->tree;p->peak_bytes=(uint32_t)total;
     offset=(sizeof(*p)+7u)&~(size_t)7u;
@@ -160,14 +199,24 @@ static inline int scene_terrain_lighting_stage_bake(scene_terrain_lighting_stage
     p->bake_ready=1;return RF_OK;
 }
 /* Ordinary edits retain the original one-call preparation behavior. */
+static inline uint64_t scene_lighting_cycles(void)
+{
+#if defined(__i386__) || defined(__x86_64__)
+    return __builtin_ia32_rdtsc();
+#else
+    return 0;
+#endif
+}
 static inline int scene_terrain_lighting_stage_prepare(scene_stream *live,
     const rf_geomod_terrain_view *candidate,const rf_preview_surface_lightmap *source_bindings,
     uint32_t frame,scene_terrain_lighting_stage **out)
 {
     scene_terrain_lighting_stage *p=NULL;int status;
     if(!source_bindings || !out)return RF_RANGE;
-    status=scene_terrain_lighting_stage_clone(live,candidate,&p);if(status)return status;
-    status=scene_terrain_lighting_stage_bake(p,source_bindings,frame);
+    {extern uint32_t rf_geomod_cycle_profile[12];uint64_t c0=scene_lighting_cycles();
+    status=scene_terrain_lighting_stage_clone(live,candidate,&p);rf_geomod_cycle_profile[9]=(uint32_t)((scene_lighting_cycles()-c0)/1000u);if(status)return status;
+    c0=scene_lighting_cycles();
+    status=scene_terrain_lighting_stage_bake(p,source_bindings,frame);rf_geomod_cycle_profile[10]=(uint32_t)((scene_lighting_cycles()-c0)/1000u);}
     if(status){scene_terrain_lighting_stage_discard(&p);return status;}
     *out=p;return RF_OK;
 }

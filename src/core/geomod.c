@@ -8,6 +8,22 @@
 #include <stdlib.h>
 #include <stdio.h>
 
+/* Destruction CPU profile (thousands of cycles, last edit; Xbox 733 MHz).
+ * 0 hull/tunnel polytope, 1 terrain clip+publish, 2 publication cut prep,
+ * 3 publication crater faces, 4 publication retained faces, 5 publication
+ * partition (inside 3/4), 6 hull point count, 7 terrain chronological clip,
+ * 8 terrain collision bind, 9-11 reserved. */
+extern uint32_t rf_geomod_cycle_profile[12];
+static inline uint64_t geomod_cycles(void)
+{
+#if defined(__i386__) || defined(__x86_64__)
+    return __builtin_ia32_rdtsc();
+#else
+    return 0;
+#endif
+}
+uint32_t rf_geomod_cycle_profile[12];
+
 int rf_geomod_plane_corner(const float planes[3][4],float position[3])
 {
     double p[3][4],cross[3][3],det;float result[3];uint32_t i,j,k;
@@ -1661,14 +1677,40 @@ static int subtract_history_face_range(rf_geomod_storage *s,const rf_geomod_vert
         int policy=owner==UINT32_MAX?0:c<owner?1:2;
         if(c==owner || mesh_polygon_bounds_separated(cutters+c,vertices,count))continue;
         for(part=0;part<parts && pieces;part++) {
-            uint32_t next=bank^1,total=0,next_pieces=0;
+            uint32_t next=bank^1,total=0,next_pieces=0,star_bounds=0;
             const float (*planes)[4]=work->star_count[c]?work->star_planes[c][part]:work->cut_planes[c];
             uint32_t plane_count=work->star_count[c]?4:cutters[c].face_count;
-            uint16_t plane_ids[32];
+            uint16_t plane_ids[32];float slo[3],shi[3];
             if(edges)for(j=0;j<plane_count;j++)plane_ids[j]=(uint16_t)(RF_GEOMOD_SOURCE_FACE_LIMIT+c*GEOMOD_CUT_SUPPORT_STRIDE+(work->star_count[c]?part*4+j:j));
+            /* Star part = tetrahedron of cutter face `part` and the kernel.
+             * A fragment whose bounds miss it by more than the split tolerance
+             * lies wholly outside one of its planes: subtraction returns it
+             * unchanged, so pass it through without splitting. */
+            if(work->star_count[c] && part<cutters[c].face_count && cutters[c].faces[part].count==3) {
+                const rf_geomod_face *sf=cutters[c].faces+part;uint32_t q,a;
+                memcpy(slo,work->star_kernels[c],12);memcpy(shi,slo,12);
+                for(q=0;q<3;q++)for(a=0;a<3;a++){float v=cutters[c].vertices[sf->first+q].position[a];if(v<slo[a])slo[a]=v;if(v>shi[a])shi[a]=v;}
+                for(a=0;a<3;a++){slo[a]-=1e-3f;shi[a]+=1e-3f;}
+                star_bounds=1;
+            }
             for(i=0;i<pieces;i++) {
                 const rf_geomod_fragment *face=work->fragments[bank]+i;uint32_t n,nf;
                 rf_geomod_edge_tracking tracking={work->edges[bank]+face->first,plane_ids,work->split_edges};
+                if(star_bounds) {
+                    const rf_geomod_vertex *pv=work->vertices[bank]+face->first;uint32_t q,a,apart=0;
+                    for(a=0;a<3 && !apart;a++) {
+                        float lo=pv[0].position[a],hi=lo;
+                        for(q=1;q<face->count;q++){float v=pv[q].position[a];if(v<lo)lo=v;if(v>hi)hi=v;}
+                        apart=lo>shi[a] || hi<slo[a];
+                    }
+                    if(apart) {
+                        if(face->count>RF_GEOMOD_WORK_VERTICES-total || 1>RF_GEOMOD_WORK_FRAGMENTS-next_pieces)return RF_RANGE;
+                        memcpy(work->vertices[next]+total,pv,face->count*sizeof(*vertices));
+                        if(edges)memcpy(work->edges[next]+total,work->edges[bank]+face->first,face->count*sizeof(uint16_t));
+                        work->fragments[next][next_pieces++]=(rf_geomod_fragment){total,face->count};
+                        total+=face->count;continue;
+                    }
+                }
                 status=polygon_subtract_tracked_policy(work->vertices[bank]+face->first,face->count,
                     planes,plane_count,work->split.vertices,64*32,
                     work->split.fragments,32,&n,&nf,policy,edges?&tracking:NULL,edges?&support:NULL);if(status)return status;
@@ -2872,7 +2914,8 @@ static int terrain_prepare(rf_geomod_terrain *t,uint32_t count,terrain_pending *
     }
 #ifndef RF_GEOMOD_LEGACY_REPLAY_TEST
     if(count) {
-        stage=2;status=terrain_prepare_chronological_mesh(t,count);if(status)goto failed;
+        uint64_t c0=geomod_cycles();
+        stage=2;status=terrain_prepare_chronological_mesh(t,count);rf_geomod_cycle_profile[7]=(uint32_t)((geomod_cycles()-c0)/1000u);if(status)goto failed;
     } else
 #endif
     {
@@ -2882,7 +2925,8 @@ static int terrain_prepare(rf_geomod_terrain *t,uint32_t count,terrain_pending *
         status=terrain_map_pending(t);if(status)goto failed;
     }
     stage=3;status=rf_geomod_storage_pending(t->mesh,&pending->mesh);if(status)goto failed;
-    stage=4;status=terrain_bind(t,&pending->mesh,pending->bank,&pending->tree);if(status)goto failed;
+    {uint64_t c0=geomod_cycles();
+    stage=4;status=terrain_bind(t,&pending->mesh,pending->bank,&pending->tree);rf_geomod_cycle_profile[8]=(uint32_t)((geomod_cycles()-c0)/1000u);}if(status)goto failed;
     return RF_OK;
 failed:
     rf_geomod_prepare_failure[0]=stage;rf_geomod_prepare_failure[1]=(uint32_t)status;rf_geomod_prepare_failure[2]=count;
@@ -3254,8 +3298,10 @@ int rf_geomod_terrain_merge_template_checked(rf_geomod_terrain *t,const rf_geomo
     status=template_prepare(shape,center,basis,scale,material,limits,limit_count,bite,bite_faces,bite_kernel);if(status)return status;
     for(i=0;i<t->cuts[slot].vertex_count;i++,count++)for(k=0;k<3;k++)points[count][k]=t->cuts[slot].vertices[i].position[k];
     for(i=0;i<shape->face_count*3;i++,count++)for(k=0;k<3;k++)points[count][k]=bite[i].position[k];
+    {uint64_t c0=geomod_cycles();
     status=tunnel_polytope((const double (*)[3])points,count,basis,material,1,vertices,faces,kernel,&triangles);
     if(status==RF_RANGE)status=tunnel_polytope((const double (*)[3])points,count,basis,material,0,vertices,faces,kernel,&triangles);
+    rf_geomod_cycle_profile[0]=(uint32_t)((geomod_cycles()-c0)/1000u);rf_geomod_cycle_profile[6]=count;}
     if(status)return status;
     mesh=(rf_geomod_mesh_view){vertices,faces,triangles*3,triangles,0};
     status=star_mesh_planes(&mesh,kernel,t->work.star_planes[slot]);if(status)return status;
@@ -3267,7 +3313,7 @@ int rf_geomod_terrain_merge_template_checked(rf_geomod_terrain *t,const rf_geomo
     memcpy(t->cut_faces[slot],faces,mesh.face_count*sizeof(*faces));
     memcpy(t->kernels[slot],kernel,12);
     t->cuts[slot]=(rf_geomod_mesh_view){t->cut_vertices[slot],t->cut_faces[slot],mesh.vertex_count,mesh.face_count,0};
-    status=terrain_publish_checked(t,t->count,check,context);
+    {uint64_t c0=geomod_cycles();status=terrain_publish_checked(t,t->count,check,context);rf_geomod_cycle_profile[1]=(uint32_t)((geomod_cycles()-c0)/1000u);}
     if(status) {
         memcpy(t->cut_vertices[slot],saved_vertices,saved_view.vertex_count*sizeof(*saved_vertices));
         memcpy(t->cut_faces[slot],saved_faces,saved_view.face_count*sizeof(*saved_faces));
@@ -3413,6 +3459,50 @@ done:
 }
 int rf_geomod_terrain_history_decode(rf_geomod_terrain *t,const void *data,uint32_t bytes)
 {return terrain_history_import(t,data,bytes,NULL,NULL,NULL,1);}
+/* Same result as encoding `old`'s history and decoding it into the freshly
+ * opened `t`, without replaying every cut: `old` was itself published by a
+ * full chronological replay of exactly these cuts over the same source, so
+ * its committed mesh is that replay's output. Copies the cut list and mesh,
+ * then rebinds collision. Refuses (leaving `t` untouched) unless both cores
+ * share source mesh, filters, capacities and mapping. */
+int rf_geomod_terrain_adopt(rf_geomod_terrain *t,const rf_geomod_terrain *old)
+{
+    rf_geomod_storage *n;const rf_geomod_storage *o;terrain_pending pending;uint32_t i,src,next;int status;
+    if(!t || !old || t==old || t->count || t->star_mask || !t->mesh || !old->mesh || t->mesh->editing || old->mesh->editing)return RF_RANGE;
+    n=t->mesh;o=old->mesh;src=o->current;
+    if(t->cavity!=old->cavity || t->vc!=old->vc || t->fc!=old->fc || t->mapping_width!=old->mapping_width ||
+       t->mapping_height!=old->mapping_height || n->nv[2]!=o->nv[2] || n->nf[2]!=o->nf[2] ||
+       n->vertex_capacity!=o->vertex_capacity || n->face_capacity!=o->face_capacity || old->count>RF_GEOMOD_CUT_LIMIT ||
+       memcmp(n->vertices[2],o->vertices[2],n->nv[2]*sizeof(rf_geomod_vertex)) ||
+       memcmp(n->faces[2],o->faces[2],n->nf[2]*sizeof(rf_geomod_face)) ||
+       memcmp(t->original_filters,old->original_filters,n->nf[2]*sizeof(*t->original_filters)) ||
+       memcmp(&t->generated_filter,&old->generated_filter,sizeof(t->generated_filter)))return RF_FORMAT;
+    if(o->nv[src]>n->vertex_capacity || o->nf[src]>n->face_capacity)return RF_RANGE;
+    status=rf_geomod_storage_begin(n);if(status)return status;
+    next=n->current^1;
+    memcpy(n->vertices[next],o->vertices[src],o->nv[src]*sizeof(rf_geomod_vertex));
+    memcpy(n->faces[next],o->faces[src],o->nf[src]*sizeof(rf_geomod_face));
+    n->nv[next]=o->nv[src];n->nf[next]=o->nf[src];
+    memcpy(t->cut_vertices,old->cut_vertices,sizeof(t->cut_vertices));
+    memcpy(t->cut_faces,old->cut_faces,sizeof(t->cut_faces));
+    memcpy(t->kernels,old->kernels,sizeof(t->kernels));
+    for(i=0;i<RF_GEOMOD_CUT_LIMIT;i++) {
+        t->cuts[i].vertex_count=old->cuts[i].vertex_count;t->cuts[i].face_count=old->cuts[i].face_count;
+        t->cuts[i].vertices=t->cut_vertices[i];t->cuts[i].faces=t->cut_faces[i];t->cuts[i].generation=0;
+    }
+    t->star_mask=old->star_mask;
+    memset(&pending,0,sizeof(pending));pending.bank=t->bank^1;pending.count=old->count;
+    status=rf_geomod_storage_pending(n,&pending.mesh);
+    if(!status)status=terrain_bind(t,&pending.mesh,pending.bank,&pending.tree);
+    if(!status)status=terrain_commit(t,&pending);
+    if(status) {
+        terrain_abort(t,&pending);t->star_mask=0;
+        for(i=0;i<RF_GEOMOD_CUT_LIMIT;i++)t->cuts[i].vertex_count=t->cuts[i].face_count=0;
+        return status;
+    }
+    {uint64_t used=(uint64_t)t->base_bytes+t->tree.allocated_bytes;if(used>t->peak_bytes)t->peak_bytes=(uint32_t)used;}
+    return RF_OK;
+}
 int rf_geomod_terrain_history_check(rf_geomod_terrain *t,const void *data,uint32_t bytes,
     rf_geomod_history_check_fn check,void *context)
 {if(!check)return RF_RANGE;return terrain_history_import(t,data,bytes,check,NULL,context,0);}

@@ -6686,3 +6686,47 @@ Active authored Goto/Goto_Player/Follow_Waypoints translation now survives ordin
 - Report: artifacts/xemu/npc-opposed-save-20261003-135013/report.json; save17392bytes, stage805492bytes, minimum endpoint5950 free pages (23.24MiB), NXDK build and disc restoration passed. No PC or visual/audio claim.
 - Active pain/reload/pursuit cases retain existing admission and need broader tester feedback; generated-head/passive-vehicle reactive target saves remain unsupported. Codec test cases added but not separately run under Xbox-only validation policy.
 - Overall approximately88%; AI and actor lifecycle approximately91%. Next available gameplay integration: prepared empty-driver Jeep seat transfer, with ordinary placed Fusion collection still queued.
+
+## December 12 (late)
+
+- Flamethrower: player flame seen on the console leaving the drawn barrel into open space; enemy flame held 20 frames from the enemy's gun and seen engulfing the player; enemy use limited to weapons.tbl AI attack range 5 m.
+- Rockets: seen in flight on the console (smoke trail and MissileFlare01 flare); `--shot-on-rocket` harness hold added.
+- Test room: the shotgun guard is drawn holding the shotgun.
+- Rail Driver: original rail_rifle_hit effect (railriflehit.VFX) on wall hits.
+- Driller: worst bite freeze 0.33 s to 0.25 s (surface rebuild skips non-overlapping wall-piece pairs).
+- PS2 menu sounds converted from the PS2 disc into the local PS2 pack; the Xbox menu now reads them from ps2menu.vpp.
+- Proofs: artifacts/proofs-20261212 (protected from tools/clean-generated-artifacts.ps1).
+
+## Multiplayer bot sweeps (moved from TO-DO.MD, December 12)
+
+### Bot sweep after the movement fixes, November 5 (XEMU, same matches)
+| Arena | Bot time stuck before | After |
+|---|---|---|
+| The Lobby | about 30% | 0% |
+| Installation XJ5 | about 80% | 4% |
+| Waste Disposal Plant | about 65% | 7% |
+| The Badlands | about 50% | 3% |
+| Hangar 18 | about 35% | 3% |
+| Waterlogged | about 90% | 1% (bots still often pick routes with no path, so fewer fights) |
+| Mine Warfare | about 45% | 3% |
+| Warlords | about 30% | 4% |
+
+### Bot sweep, November 3 (console, 5-minute matches, 4 bots, details in `docs/MP-BOTS-PS2.md`)
+| Arena | Bot time spent stuck | Longest spell with no bot firing |
+|---|---|---|
+| The Lobby (dm01) | about 30% | under a minute |
+| Installation XJ5 (dm02) | about 80% | last 3 minutes |
+| Waste Disposal Plant (dm03) | about 65% | last 1.5 minutes (all four bots on one spot) |
+| The Badlands (dm04) | about 50% | last 2 minutes |
+| Hangar 18 (dm05) | about 35% | under a minute |
+| Waterlogged (dm06) | about 90% (mostly no path found) | from 40 s in to the end |
+| Mine Warfare (dm07) | about 45% | over a minute |
+| Warlords (ctf02) | about 30% | over a minute |
+- Flamethrower closed by the user on December 12 after the open-space proof.
+
+## December 17
+
+- Logo movie fixed: all 568 pictures of the THQ logo shown on the console (53 dropped before); picture decode skips work on flat and mostly-empty blocks (1,000,000 random blocks checked identical) and memory copies are word-wide.
+- Driller worst bite 0.25 s → 0.10 s; quick-load 10.4 s → 9.6 s (still open).
+- New Xbox-only fast memcpy/memset/memmove (`src/platform/xbox/fast_mem.c`) replacing NXDK's byte-at-a-time versions.
+- Quick-load closed by the user on December 17 at 9.6 s (L1S1). Remaining big steps if reopened: first-frame texture upload 2.0 s, gun models 1.2 s, props 0.7 s, characters 0.6 s, level sounds 0.6 s; about 27 MB free in a level to keep them across a reload.

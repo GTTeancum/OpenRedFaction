@@ -11,6 +11,14 @@
 #define SCENE_RAIL_TRAILS 4u
 #define SCENE_RAIL_TRAIL_SECONDS .4f
 static struct {float start[3],end[3],age;uint32_t active;} scene_rail_trails[SCENE_RAIL_TRAILS];
+/* Rail world hits: weapons.tbl rail_gun "$Impact Vclips: rail_rifle_hit",
+ * vclip.tbl rail_rifle_hit = railriflehit.VFX (radius 10). Drawn through the
+ * shared VFX emitter (scene_rail_hits_draw) facing back along the shot; the
+ * effect retires when its animation ends or after 2 s. */
+#define SCENE_RAIL_HITS 4u
+#define SCENE_RAIL_HIT_SECONDS 2.f
+static struct {float position[3],basis[9],age;uint32_t active;} scene_rail_hits[SCENE_RAIL_HITS];
+uint32_t rf_scene_rail_hit[4]; /* hits recorded, effects drawn, effect loaded, retired */
 static rf_image scene_rail_trail_image;static uint32_t scene_rail_trail_ready;
 /* tracer01.tga (maps2.vpp, 64x64, black background): the player's tracer streak
  * drawn camera-facing (scene_player_rounds.inc), since Tracer01.VFX's planes lie
@@ -22,6 +30,7 @@ static int scene_rail_trail_open(rf_vpp *maps,uint32_t map_count)
 {
     uint32_t i;
     memset(scene_rail_trails,0,sizeof(scene_rail_trails));memset(rf_scene_rail_trail,0,sizeof(rf_scene_rail_trail));
+    memset(scene_rail_hits,0,sizeof(scene_rail_hits));memset(rf_scene_rail_hit,0,sizeof(rf_scene_rail_hit));
     if(!scene_tracer_beam_ready)for(i=0;i<map_count;i++){rf_vpp_entry entry;
         if(rf_vpp_find(maps+i,"tracer01.tga",&entry)!=RF_OK)continue;
         if(!rf_image_open(&scene_tracer_beam_image,maps+i,&entry,64*1024))scene_tracer_beam_ready=1;
@@ -48,6 +57,15 @@ static void scene_rail_trail_fire(scene_stream *stream,int32_t weapon,const floa
     if(stream->collision && !rf_geometry_collision_ray(stream->collision,&campaign_movers,eye,end,0x26,&hit,&matched) && matched) {
         memcpy(end,hit.hit.point,12);++rf_scene_rail_trail[3];
         scene_weapon_impact_world(stream,weapon,eye,path,hit.hit.fraction);
+        {   float back[3],m[3][3];uint32_t h,slot=0;
+            for(k=0;k<3;k++)back[k]=-path[k];
+            if(!rf_entity_navigation_basis(back,m)) {
+                for(h=0;h<SCENE_RAIL_HITS;h++){if(!scene_rail_hits[h].active){slot=h;break;}
+                    if(scene_rail_hits[h].age>scene_rail_hits[slot].age)slot=h;}
+                memcpy(scene_rail_hits[slot].position,hit.hit.point,12);memcpy(scene_rail_hits[slot].basis,m,36);
+                scene_rail_hits[slot].age=0;scene_rail_hits[slot].active=1;++rf_scene_rail_hit[0];
+            }
+        }
     }
     if(rf_entity_navigation_basis(path,matrix))return;
     for(i=0;i<SCENE_RAIL_TRAILS;i++){if(!scene_rail_trails[i].active){oldest=i;break;}
@@ -60,6 +78,8 @@ static void scene_rail_trail_tick(void)
     uint32_t i;
     for(i=0;i<SCENE_RAIL_TRAILS;i++)if(scene_rail_trails[i].active && (scene_rail_trails[i].age+=scene_step_seconds)>=SCENE_RAIL_TRAIL_SECONDS)
         scene_rail_trails[i].active=0;
+    for(i=0;i<SCENE_RAIL_HITS;i++)if(scene_rail_hits[i].active && (scene_rail_hits[i].age+=scene_step_seconds)>=SCENE_RAIL_HIT_SECONDS)
+        {scene_rail_hits[i].active=0;++rf_scene_rail_hit[3];}
 }
 /* beam calls, projected polygons submitted, last polygon vertex count, last status */
 uint32_t rf_scene_beam_draws[4];

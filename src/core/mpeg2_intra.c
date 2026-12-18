@@ -137,6 +137,12 @@ static void idct_put(const int16_t in[64],uint8_t *out,uint32_t stride)
     for(i=0;i<8;i++){
         const int32_t *r=work+i*8;uint8_t *o=out+i*stride;
         int32_t t0,t1,t2,t3,t10,t11,t12,t13,z1,z2,z3,z4,z5,v[8],k;
+        /* Row with only its first term: every output is DESCALE(r0<<13,18),
+         * which is exactly (r0+16)>>5. Same pixels, no multiplies. */
+        if(!r[1] && !r[2] && !r[3] && !r[4] && !r[5] && !r[6] && !r[7]){
+            int32_t s=(r[0]+16)>>5;uint8_t px=(uint8_t)(s<0?0:s>255?255:s);
+            memset(o,px,8);continue;
+        }
         z2=r[2];z3=r[6];z1=(z2+z3)*C_0_541196100;
         t2=z1-z3*C_1_847759065;t3=z1+z2*C_0_765366865;
         t0=(r[0]+r[4])*(1<<IDCT_BITS);t1=(r[0]-r[4])*(1<<IDCT_BITS);
@@ -154,8 +160,19 @@ static void idct_put(const int16_t in[64],uint8_t *out,uint32_t stride)
     }
 }
 
+/* Block whose only non-zero term is the DC: the full IDCT gives every pixel
+ * DESCALE(DESCALE-free 4*dc<<13, 18) = (dc+4)>>3 exactly. */
+static void idct_put_dc(int32_t dc,uint8_t *out,uint32_t stride)
+{
+    int32_t s=(dc+4)>>3;uint8_t px=(uint8_t)(s<0?0:s>255?255:s);uint32_t i;
+    for(i=0;i<8;i++)memset(out+i*stride,px,8);
+}
+static void block_put(const int16_t in[64],uint32_t last,uint8_t *out,uint32_t stride)
+{
+    if(!last)idct_put_dc(in[0],out,stride);else idct_put(in,out,stride);
+}
 /* One intra block (7.2.1 DC, 7.2.2 AC, 7.4 inverse quantisation). */
-static int block_decode(rf_mpeg2_intra *d,mpeg2_bits *b,int16_t out[64],uint32_t chroma,int32_t *predictor,uint32_t scale)
+static int block_decode(rf_mpeg2_intra *d,mpeg2_bits *b,int16_t out[64],uint32_t chroma,int32_t *predictor,uint32_t scale,uint32_t *last)
 {
     const mpeg2_entry *dc=chroma?&table_b13[bits_peek(b,10)]:&table_b12[bits_peek(b,10)];
     uint32_t size,i=0,which=d->intra_vlc_format;int32_t sum,value;
@@ -189,6 +206,7 @@ static int block_decode(rf_mpeg2_intra *d,mpeg2_bits *b,int16_t out[64],uint32_t
         }
     }
     if(!(sum&1))out[63]^=1;
+    *last=out[63]?63:i;
     return RF_OK;
 }
 
@@ -224,14 +242,14 @@ static int slice_decode(rf_mpeg2_intra *d,const uint8_t *data,const uint8_t *end
         x=(address%d->mb_width)*16;y=(address/d->mb_width)*16;
         for(k=0;k<4;k++){
             uint8_t *p;uint32_t stride=d->stride[0];
-            int status=block_decode(d,&b,block,0,&predictor[0],scale);if(status)return status;
+            uint32_t last;int status=block_decode(d,&b,block,0,&predictor[0],scale,&last);if(status)return status;
             if(field)p=d->planes[0]+(y+(k>>1))*stride+x+(k&1)*8,stride*=2;
             else p=d->planes[0]+(y+(k>>1)*8)*stride+x+(k&1)*8;
-            idct_put(block,p,stride);
+            block_put(block,last,p,stride);
         }
         for(k=1;k<3;k++){
-            int status=block_decode(d,&b,block,1,&predictor[k],scale);if(status)return status;
-            idct_put(block,d->planes[k]+(y/2)*d->stride[k]+x/2,d->stride[k]);
+            uint32_t last;int status=block_decode(d,&b,block,1,&predictor[k],scale,&last);if(status)return status;
+            block_put(block,last,d->planes[k]+(y/2)*d->stride[k]+x/2,d->stride[k]);
         }
         if(bits_left(&b)<0)return RF_FORMAT;
     }

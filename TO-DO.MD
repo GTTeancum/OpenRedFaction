@@ -1,78 +1,174 @@
 # Red Faction Xbox — to-do
 
-Updated November 2. Open items only, one line each. Finished work and the full working notes are in `docs/TODO-HISTORY.md`.
+Updated December 18. Finished work and old notes: `docs/TODO-HISTORY.md`.
 
----
+## Open items
+
+- Characters feel basic: reverse-engineering pass on character collision, animation, AI and movement (see "Character RE pass" below)
+- Floating props: need an example location (the original has no fall-to-floor step for props)
+- Driller bite: worst frame 0.04 s (spread over four frames; first bite of a tunnel is the slowest part)
+- PS2 menus: back-out sound and popup layouts
+- Rail Driver hits on characters and vehicles use the ordinary effects
+- Multiplayer: a few bot gaps and a rare bot animation error
+- Installer
+- Not yet seen on the console: props popping in, dropped item fading, Driller tunnel after a save
+- USER: four console checks below
 
 ## Waiting on you (USER)
 
-| # | What to check | Where |
-|---|---|---|
-| 1 | Turn on 480p in the Xbox dashboard (the cable is component; 480p and 720p are off there) | dashboard |
-| 2 | Play TRAINING from the main menu to the end: each lesson works (doors, ladder, crouch, jump, turret, submarine, medic, weapons), instructions show Xbox buttons, the first level hands on to the second and the second into the campaign (USER) | console, main menu |
-| 3 | BOT MATCH on the main menu goes straight to the name screen (no Choose Mode box) and back returns to the main menu (USER) | console, main menu |
-| 4 | EXIT GAME > Yes, and holding LT+RT+Back+Black in a level, both return to the dashboard on the console (USER) | console |
+1. Turn on 480p in the Xbox dashboard.
+2. Play TRAINING to the end: lessons work, Xbox buttons shown, hands on into the campaign.
+3. BOT MATCH goes straight to the name screen; back returns to the main menu.
+4. EXIT GAME > Yes, and LT+RT+Back+Black in a level, both return to the dashboard.
+5. Play the build on F:\OpenRedFaction: listen to the new PS2 menu sounds; try the Rail Driver and Driller.
 
-## Open work
 
-| Area | What is left |
-|---|---|
-| PS2 menus (next) | First pass in (Xbox only; PC keeps PC menus): main menu, difficulty, load, quit, options (game, controls, sound, buttons), pause and multiplayer setup are drawn from the PS2 art; menu text uses Orbitron Bold. The pause screen shows the paused game darkened behind it. Left: menu sounds are still the PC ones; EXTRAS is replaced by EXIT GAME (the quit question, then an in-game reset to the dashboard; LT+RT+Back+Black does the same anywhere), as credits and the trailer are out of scope; TRAINING plays the PC training levels (train01, train02, then L1S1; both load and run in XEMU, play-through is USER item 2); popup and options-row layouts are not traced from the PS2 code |
-| Movies | The three shared PS2 movies play with sound at their PS2 moments: THQ logo at start-up, intro after New Game, ending before the credits (no trailers). Colour conversion runs on the GPU; XEMU drops at most 3 pictures a movie. Left: measure on the console; the real installer step. Details in `docs/FMV-PLAN.md` |
-| Installer | Player-facing installer that requires the player's own PC game files and PS2 disc image, then builds the Xbox disc (texture pack, PS2 menu pack) locally; only our code and the Orbitron font (with its licence) ship |
-| Multiplayer | PS2 multiplayer traced (docs/MP-BOTS-PS2.md). In from the PS2 code: arenas, bots (`miner1`, guns shown, instant respawn with the body left behind), PS2 target choice and teams, first-shot timing and fire facing, fighting on routes, weapon/ammo/health runs and roaming, hit reactions and step-away, item pickups by touch, item respawn and spin, dropped-item cap, PS2 multiplayer damage from the player's PS2 disc, skill damage scaling, announcer lines, respawn fade, 8.0 run speed, PS2 random numbers. Game clock no longer runs in slow motion. Also in: PS2 multiplayer weapon values (clip, ammo, ranges, spread), per-frame stand/run animation. Also in: bot upper-body aim (clamped against the animated pose; seen on XEMU with a bot leaning 9 degrees, bodies normal), bot sight state for attack step 3, the dropped-item fade (drawn; not yet caught in view), the menu character's class (no visible model with one player). Left: the attack-step-3 terms for the untracked AI movement sub-state, and seeing a fading drop on screen. PS2 end screen in (GAME OVER, kills, rank, continue), plus the "Press Fire to respawn" prompt and the in-match health/kills/rank block and clock, then the MP STATS screen (kills, deaths, longest spree, accuracy; Continue / Replay Level / Main Menu; piercing rounds count per body; the flamethrower never counts, as on the PS2), the PS2 respawn loadout (handgun only, full) and the winner art. The main menu entry reads BOT MATCH and opens Player vs. Bots directly (two-player is shelved) |
-| Flamethrower | Enemy flamethrowers not yet seen on screen; the player's flame starts at an eye-offset point, not the gun's barrel tag |
-| Rail Driver | Its impact uses a stand-in spark; the original rail hit effect is not reconstructed |
-| Rockets | The rocket body itself has not been seen in flight (the smoke trail has) |
-| Driller | Digging loses about 0.4 s to hitches (world rebuild after each bite); the tunnel after loading a save not yet seen on the console |
-| Loading | A quick-load takes about 12 s; the rest is weapon textures, glare, the HUD and disc reads |
-| Test room | The developer-room test character's shotgun is handed over after gun models load, so it is never drawn |
-| Props | Off-screen props are now skipped; whether they pop in at the screen edge has not been checked |
+## Character RE pass (started December 18)
 
-## Test coverage gaps
+Source: full decompiled export of the original PC game, `local\re\rf_all.c`
+(7,248 functions; regenerate with Ghidra's ExportAllDecompiled script on the
+`local\ghidra` project). Not tracked.
 
-- No submarine or APC has been seen fully destroyed: the test can't stage it, because the driver dies from their own blasts first.
+Done, untested (no live tests):
+- Floating characters: catatonic characters skipped the ground step, so they
+  hung where placed (intro level: miners and guards 65-95 cm up). The original
+  frame loop (487e00) runs every character's ground check regardless of AI
+  mode; falling mode 8 also added.
+- Enemy sight: replaced the stand-in (20 m, 120 degrees, every 30 frames) with
+  the original (403a80/401de0/4020c0): range is the larger of 100 m and the
+  weapon range, field of view from each type's $FOV (guards 180 degrees), scans
+  every 600/450/300/200 ms by difficulty.
+- Loading spinner from Perfect Dark X (eight dots, bottom centre).
+- Enemy awareness finished against 401de0/403a80/403bb0/408ac0
+  (`src/diagnostic/scene_ai_sight_rules.inc`): affiliation hostility table
+  593b70 (friendly characters now fight unfriendly ones, outcasts fight
+  everyone), nearest visible target wins between the player and characters,
+  original disguise rules (seen when the gun is drawn, within 4 m, for 1 s
+  after firing, during an alarm, or once anyone is attacking you), allies
+  alerted by an acquisition skip their next field-of-view test, alternating
+  body/eye sight origin, mode 11 needs fresh gunfire, target-spotted shout from
+  personas.tbl ($Alert / $Under Alert) with a global 6-10 s cooldown that
+  alerts armed listeners within 10 m.
+- AI noise and alert responses (408280 and its callers): player gunfire now
+  carries 40 m (was 16), characters' gunfire alerts hostile listeners within
+  40 m, footsteps alert hostile guards within 3 m (not while the disguise
+  holds), the spotted shout sends listeners to investigate / civilians to flee
+  for a player target and alerts hostile listeners for a character target,
+  alarm-linked guards play their $StartleSnd yelp and alert within 10 m,
+  alarm-runner guards use the same original sight rules, turret operators
+  hear moving/landing/firing.
+- Room hearing (408280, written, not yet run): listeners only hear when
+  their room is in the player's current view (room byte +0x160, set by the
+  4d4860 portal walk), rail gun holders excepted; a listener in the noise
+  source's room hears from up to 1000. Friendly characters never hear (408398
+  excludes affiliation 2, so the old "friendly investigate" item was wrong);
+  outcasts now react to player gunfire like hostiles.
+- Combat behaviour compared against the original Attack mode (405af0) and its
+  helpers: target visibility/last-seen (402180), blind-pursuit give-up (class
+  $Blind Pursuit Time), repositioning (406820), crouch (4068f4), stand ground,
+  range (401cc0), flee from unattackable targets (4085f0) are all already
+  ported. Not ported: multiplayer-only bot pieces (4027a0/402890/4028f0/
+  402970), weapon loop-sound upkeep (406f40), and AI modes 5, 10 and 12
+  (404dc0/404b60) that only authored default modes reach. Without seeing it
+  play, the code comparison alone does not show why combat feels basic;
+  needs a description of what looks wrong.
+- Body carrying (4a1660/4897d0/409760/409d80/409a90, written, not yet run):
+  Use picks up a human corpse within 2.5 m that the player faces, hides it and
+  holsters the weapon; Use again drops it 1.5 m ahead if the way is clear,
+  else plays the refusal sound; death drops it, a level change ends it;
+  carrying blows the disguise. Port differences: the dropped body is snapped
+  to the floor instead of falling, no clutter-in-front check, no third-person
+  carry animation (the body is simply hidden while carried, as in the
+  original first-person view).
 
-## Not started
+- Weapon-ready posture (407310/407420/41f950/41f400, written, not yet run):
+  characters never got the ready flag and the state picker only ever chose
+  stand/walk, so the gun came up only for the firing clip. Now a character
+  with a target becomes ready (idle_to_ready first for the few non-humanoid
+  classes that author it: drone, commander; ready_to_idle when they lose the
+  target), humanoids stay ready once alerted, and the picker chooses
+  attack_stand/attack_walk/attack_run, run at speed mode 1, cower/flee_run in
+  flee mode and flail_run in mode 17. Fast idle (41f6c1, written, not yet
+  run): a standing combat character still drifting faster than 0.3 of its
+  speed keeps its moving state, except stand-ground (authored style 3).
+- AI parity sweep (written, not yet run): "spotted you" shout cooldown now
+  adds the line's length (403cd5); an NPC flamethrower keeps its fire clip
+  playing while the stream is on (406f40/427f30); a roll ends crouched with
+  1200 ms crouch clocks (41fc19); an ongoing chase stops at 60% of attack
+  range instead of 80% (406990, 58946c); idle fidgets idle_1..idle_4 play
+  every 30-60 s for standing, waiting characters in view (42a970).
+  Checked and not needed: AI modes 10 and 12 have no single-player entry in
+  the original, and no shipped campaign level authors mode 5 (collecting;
+  survey of levels1-3: authored modes 0/1/2/4 only).
+- Hold fire while relocating (405af0 tail, written, not yet run): in
+  substate 1 (moving to the 401060 firing position, the port's tactical
+  relocation) 401580 fires only for fire_outside_range classes (Tankbot,
+  Meca Turret); humans now stop shooting while they run to a new spot.
+  Rest of 405af0/406990 compared: lose-interest timer, chase hysteresis,
+  crouch switching (incl. 0.95 player-aim reaction) and secondary fire
+  were already ported.
+- Dodge details: visibility uses the 30-frame sight sample, the same cadence
+  as the original's cached sight bytes. The roll sets 3 of the original's 5
+  clocks; the other two (entity 4d0 think delay, 4d4 call-for-help
+  cooldown, 1200 ms) are read only outside attack mode and are not mapped.
+- Vehicle AI (open): AI APC/Fighter/sub steer straight at the target and
+  stop at 0.75 of range; the original (406cc0) moves them between firing
+  positions (401060) and patrols (4065d0) like ground troops. Needs vehicle
+  route finding; a separate job.
+- Dodging (41f9f0, written, not yet run): on a combat repositioning route,
+  moving mostly sideways to its facing, a non-merc character sidesteps
+  (sidestep_left/right at walk speed) or rolls (roll_left/right at run speed)
+  when the route goal is over 8.2 m away and it saw the target in the last
+  half second; run speed returns when the route ends. Port differences: the
+  roll does not leave the character crouched or start the original's
+  1200 ms clocks (now added, see the sweep below); visibility comes from the
+  blind-pursuit tracker.
 
-- Multiplayer split screen: shelved (about 8 fps, below the 30 fps bar); code kept, unreachable.
+Next:
+- Movement and animation: largest unused functions under the character update
+  are 47e8c0, 42a1d0, 46f7e0, 46f380, 4ffb50 (identify and port).
+- Collision: compare the character sweep/step-up against 4a0840 and 49xxxx.
 
-## Multiplayer: open PS2 items
+---
 
-Listed November 3; each is one line, details in `docs/MP-BOTS-PS2.md`.
+## Work items
 
-| # | Item |
-|---|---|
-| 21 | Split-screen two-player: shelved November 6 at about 8 fps (30 fps bar); code kept but unreachable, the menu entry reads BOT MATCH. Notes in `docs/SPLIT-SCREEN-2P.md` |
-| 24 | Waste Disposal Plant bots stuck about 7-10%: PS2 route link node 12 to 14 climbs a 4 m wall at the end of a trench. The PS2 map has the same wall (geometry checked), so it cannot be walked uphill on either; bots give up after 1 s and later try it again |
-| 26 | Find whether the PS2 has a no-progress give-up for routes; if so, replace the port's one-second give-up with it |
-| 30 | PS2 route-start selection (113570: standing node from 138500, else 113380 nearest node with a clear sweep) is written but parked in `local/mp-sweep/ps2-route-start.patch`; its first form left Waterlogged bots stuck 25% of the time, the full form is untested |
-| 28 | Rare game error in the bot animation update (seen twice on The Lobby, once on The Badlands); cause being recorded |
-| 29 | XEMU closed 30 s into one Waterlogged run (a re-run was clean) |
-| 27 | Arenas use PC map geometry with PS2 bot routes; check the PS2 maps for differences (or load the PS2 maps) |
+### Driller
+- Worst bite freeze 0.33 s → 0.25 s (December 12) → 0.10 s (December 17); typical bite 0.07 s.
+- December 17: the new tunnel copies the old one instead of rebuilding every past bite, skips tunnel pieces a surface can't touch, and uses a faster memory copy. Host tests confirm the tunnel shape is unchanged.
+- Next: spread the remaining carving (about 0.03 s) and relighting over several frames.
+- The tunnel after loading a save is not yet seen (the test room can't quick-save).
 
-### Bot sweep after the movement fixes, November 5 (XEMU, same matches)
+### PS2 menus
+- In: all menus drawn from PS2 art, Orbitron Bold text, PS2 menu sounds (December 12, not yet listened to).
+- Left: a slot for the PS2 back-out sound (MMenu_Return_01); trace popup and options-row layouts from the PS2 code.
 
-| Arena | Bot time stuck before | After |
-|---|---|---|
-| The Lobby | about 30% | 0% |
-| Installation XJ5 | about 80% | 4% |
-| Waste Disposal Plant | about 65% | 7% |
-| The Badlands | about 50% | 3% |
-| Hangar 18 | about 35% | 3% |
-| Waterlogged | about 90% | 1% (bots still often pick routes with no path, so fewer fights) |
-| Mine Warfare | about 45% | 3% |
-| Warlords | about 30% | 4% |
+### Rail Driver
+- Original wall-hit effect in (December 12). Left: character and vehicle hits.
 
-### Bot sweep, November 3 (console, 5-minute matches, 4 bots, details in `docs/MP-BOTS-PS2.md`)
+### Multiplayer (details in `docs/MP-BOTS-PS2.md`)
+- See a dropped item fade on screen (drawn, not yet caught in view).
+- Rare game error in the bot animation update (The Lobby, The Badlands).
+- Waste Disposal Plant bots stuck 7-10% at a 4 m wall on the PS2 route (same wall on the PS2 map).
+- Find whether the PS2 has a no-progress route give-up; replace the port's 1 s give-up if so.
+- PS2 route-start selection parked in `local/mp-sweep/ps2-route-start.patch` (full form untested).
+- Check the PS2 arena maps against the PC maps the port uses.
+- XEMU closed once 30 s into a Waterlogged run (re-run clean).
 
-| Arena | Bot time spent stuck | Longest spell with no bot firing |
-|---|---|---|
-| The Lobby (dm01) | about 30% | under a minute |
-| Installation XJ5 (dm02) | about 80% | last 3 minutes |
-| Waste Disposal Plant (dm03) | about 65% | last 1.5 minutes (all four bots on one spot) |
-| The Badlands (dm04) | about 50% | last 2 minutes |
-| Hangar 18 (dm05) | about 35% | under a minute |
-| Waterlogged (dm06) | about 90% (mostly no path found) | from 40 s in to the end |
-| Mine Warfare (dm07) | about 45% | over a minute |
-| Warlords (ctf02) | about 30% | over a minute |
+### Installer
+- Builds the Xbox disc from the player's own PC game files and PS2 disc; ships only our code and the Orbitron font with its licence.
+
+### Not yet seen on the console
+- Props popping in at the screen edge (off-screen props are now skipped).
+- No submarine or APC seen fully destroyed (the driver dies from their own blasts first).
+
+### Shelved
+- Two-player split screen: about 8 fps (30 fps bar); code kept, unreachable. Notes in `docs/SPLIT-SCREEN-2P.md`.
+
+## Setup notes
+
+- Rebuild `Installed_Game`: `tools/extract_is6_cab.py` (PC disc archive), the disc's 1.20 patch, music.vpp from disc 2.
+- Deploy: `tools/deploy_xbox_folder.py 10.0.0.231` → F:\OpenRedFaction; check with `tools/xbox_smoke.py 10.0.0.231`.
+- Hardware harness stages to F:\RFCrash (E: is nearly full); `--shot-on-rocket` freezes on a rocket in flight. Its first run after a pause can report STALLED; rerun.
+- PS2 menu sounds come from `tools/build_ps2_menu_pack.py` into `ps2menu.vpp`; without the pack the PC sounds play.
+- Proofs live in `artifacts/proofs-*`; the cleanup script leaves them alone.

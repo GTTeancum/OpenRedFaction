@@ -58,7 +58,7 @@ extern uint32_t rf_scene_drone_separation[20];
 extern uint32_t rf_scene_drone_smash[12],rf_scene_drone_secondary[12];
 extern uint32_t rf_scene_grenade_contact_trace[20];
 extern uint32_t rf_scene_ai_fusion[6],rf_scene_fusion_projectiles[5];
-extern uint32_t rf_scene_ai_flame[8],rf_scene_ai_grenades[5];
+extern uint32_t rf_scene_ai_flame[8],rf_scene_ai_grenades[5],rf_scene_ai_flame_hold[4];
 extern uint32_t rf_scene_combat_event_count,rf_scene_combat_events[32][5];
 extern uint32_t rf_scene_enemy_damage_kinds[10],rf_scene_crash_aim_trace[4];
 extern uint32_t rf_scene_crash_npc_motion[12],rf_scene_crash_npc_progress[12];
@@ -114,7 +114,7 @@ static void rf_ram_log_sample(uint32_t force)
     RAM_ARRAY(rf_xbox_startup_trace,4);
     RAM_ARRAY(rf_vpp_io_stats,16);
     RAM_ARRAY(rf_vpp_io_stages,48);
-    {extern uint32_t rf_scene_load_stage_ms[96];RAM_ARRAY(rf_scene_load_stage_ms,96);}
+    {extern uint32_t rf_scene_load_stage_ms[96];RAM_ARRAY(rf_scene_load_stage_ms,96);}{extern uint32_t rf_scene_weapon_load_ms[36];RAM_ARRAY(rf_scene_weapon_load_ms,36);}{extern uint32_t rf_scene_drill_deferred[4];RAM_ARRAY(rf_scene_drill_deferred,4);}{extern uint32_t rf_scene_drill_punch[65];RAM_ARRAY(rf_scene_drill_punch,65);}{extern uint32_t rf_scene_float_probe[77];RAM_ARRAY(rf_scene_float_probe,77);}{extern uint32_t rf_scene_sight_rules[8];RAM_ARRAY(rf_scene_sight_rules,8);}{extern uint32_t rf_scene_sight_shouts[3];RAM_ARRAY(rf_scene_sight_shouts,3);}{extern uint32_t rf_scene_sight_noise[8];RAM_ARRAY(rf_scene_sight_noise,8);}{extern uint32_t rf_scene_corpse_carry[8];RAM_ARRAY(rf_scene_corpse_carry,8);}{extern uint32_t rf_scene_room_hearing[4];RAM_ARRAY(rf_scene_room_hearing,4);}{extern uint32_t rf_scene_npc_ready[6];RAM_ARRAY(rf_scene_npc_ready,6);}{extern uint32_t rf_scene_npc_dodge[4];RAM_ARRAY(rf_scene_npc_dodge,4);}{extern uint32_t rf_scene_npc_idle[2];RAM_ARRAY(rf_scene_npc_idle,2);}
     {extern uint32_t rf_scene_audio_open_ms[16];RAM_ARRAY(rf_scene_audio_open_ms,16);}
     {extern uint32_t rf_xbox_reload_ms[12];RAM_ARRAY(rf_xbox_reload_ms,12);}
     {extern uint32_t rf_xbox_frame_image_ms[5];RAM_ARRAY(rf_xbox_frame_image_ms,5);}
@@ -163,7 +163,7 @@ static void rf_ram_log_sample(uint32_t force)
     RAM_ARRAY(rf_scene_rockets,8);
     RAM_ARRAY(rf_scene_grenades,8);
     RAM_ARRAY(rf_scene_ai_fusion,6);
-    RAM_ARRAY(rf_scene_ai_flame,8);
+    RAM_ARRAY(rf_scene_ai_flame,8);RAM_ARRAY(rf_scene_ai_flame_hold,4);
     RAM_ARRAY(rf_scene_ai_grenades,5);
     RAM_ARRAY(rf_scene_fusion_projectiles,5);
     RAM_ARRAY(rf_scene_grenade_contact_trace,20);
@@ -203,7 +203,7 @@ static void rf_ram_log_sample(uint32_t force)
     RAM_ARRAY(rf_scene_apc_primary,8);
     RAM_ARRAY(rf_scene_fighter_weapon,8);
     RAM_ARRAY(rf_scene_submarine_weapon,8);
-    RAM_ARRAY(rf_scene_drill_state,10);
+    RAM_ARRAY(rf_scene_drill_state,10);{extern uint32_t rf_scene_drill_times[8];RAM_ARRAY(rf_scene_drill_times,8);}{extern uint32_t rf_scene_terrain_prepare_times[8];RAM_ARRAY(rf_scene_terrain_prepare_times,8);}{extern uint32_t rf_geomod_cycle_profile[12];RAM_ARRAY(rf_geomod_cycle_profile,12);}{extern uint32_t rf_scene_rail_hit[4];RAM_ARRAY(rf_scene_rail_hit,4);}{extern uint32_t rf_scene_terrain_bind_times[8];RAM_ARRAY(rf_scene_terrain_bind_times,8);}
     RAM_ARRAY(rf_scene_drill_reject,8);
     RAM_ARRAY(rf_scene_drill_trace,32);
     RAM_ARRAY(rf_scene_drill_tunnel,4);

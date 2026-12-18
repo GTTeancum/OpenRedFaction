@@ -37,11 +37,13 @@ static int scene_authored_edit_mutate(void *opaque,rf_geomod_terrain *candidate)
     scene_authored_edit_context *c=opaque;scene_stream *s=c->scene;
     if(c->reset)return rf_geomod_terrain_reset(candidate);
     {
+        uint32_t cut_start=scene_bind_clock();
         int status=s->terrain_merge_request && scene_drill_tunnel_matches(s,c->authored?c->authored:s->terrain_authored,candidate)?
             rf_geomod_terrain_merge_template_checked(candidate,s->terrain_template,c->center,c->basis,
                 c->scale,s->terrain_material,c->limits,c->count,NULL,NULL):
             rf_geomod_terrain_cut_template_limits(candidate,s->terrain_template,c->center,c->basis,
                 c->scale,s->terrain_material,c->limits,c->count);
+        rf_scene_terrain_bind_times[0]=scene_bind_clock()-cut_start;
         rf_scene_crash_terrain_owner[1]=(c->authored?c->authored:s->terrain_authored)->asset_view.source_uid;
         rf_scene_crash_terrain_owner[2]=(uint32_t)status;
         if(status){uint32_t i;printf("DETACHED_CUT_REJECT %d %.9g",status,c->scale);for(i=0;i<3;i++)printf(" %.9g",c->center[i]);for(i=0;i<9;i++)printf(" %.9g",c->basis[i]);printf(" %u\n",c->count);}

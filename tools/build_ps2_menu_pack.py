@@ -398,6 +398,19 @@ def main():
     # PS2 sounds.tbl slot 0x40 "respawn.wav" (SND_RESPAWN, multiplayer) is
     # respawn.vse on the disc; the PC files have no such effect.
     out.append(('respawn.wav', vse_wav(archive['respawn.vse'])))
+    # PS2 menu sounds under the PC menu sound names the Xbox menu plays
+    # (src/platform/xbox/menu_audio.c reads this pack first). PS2 sounds.tbl
+    # comments: MMenu_* "ps2 overlay" main menu scroll/select/sliding,
+    # SMenu_* sub-menu scroll up/down and select.
+    for pc_name, ps2_name in (('menu_highlight.wav', 'mmenu_scroll_01.vse'),
+                              ('menu_select.wav', 'mmenu_select_01.vse'),
+                              ('panel_highlight.wav', 'smenu_scroll_down.vse'),
+                              ('panel_button_click.wav', 'smenu_select_01.vse'),
+                              ('panel_scroll_up.wav', 'smenu_scroll_up.vse'),
+                              ('panel_scroll_down.wav', 'smenu_scroll_down.vse'),
+                              ('sweep_in.wav', 'mmenu_sweep_01.vse'),
+                              ('sweep_out.wav', 'mmenu_sweep_02.vse')):
+        out.append((pc_name, vse_wav(archive[ps2_name])))
     out_path.parent.mkdir(parents=True, exist_ok=True)
     vpp_write(out_path, out)
     print('%s: %d entries (%d pictures, %d backdrop frames)' % (out_path, len(out), len(seen), len(frames)))

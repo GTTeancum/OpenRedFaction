@@ -1,10 +1,10 @@
-param([switch]$Apply, [switch]$PreserveDelivery)
+﻿param([switch]$Apply, [switch]$PreserveDelivery)
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $artifactRoot = [System.IO.Path]::GetFullPath((Join-Path $projectRoot 'artifacts'))
 $buildRoot = [System.IO.Path]::GetFullPath((Join-Path $projectRoot 'build'))
-$expectedRoot = [System.IO.Path]::GetFullPath('D:\Programming\GitHub\OpenRedFaction').TrimEnd('\')
+$expectedRoot = [System.IO.Path]::GetFullPath('C:\Programming\GitHub\OpenRedFaction').TrimEnd('\')
 if (-not [string]::Equals($projectRoot.TrimEnd('\'), $expectedRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
     throw "Unexpected project root: $projectRoot"
 }
@@ -46,6 +46,11 @@ while ($pending.Count) {
         if ($PreserveDelivery -and (
             [string]::Equals($entry.FullName, (Join-Path $buildRoot 'xbox\tester-disc'), [System.StringComparison]::OrdinalIgnoreCase) -or
             [string]::Equals($entry.FullName, (Join-Path $buildRoot 'xbox\redfaction-tester.iso'), [System.StringComparison]::OrdinalIgnoreCase))) {
+            continue
+        }
+        # Proof captures handed to the user (artifacts\proofs-*) are deliverables, not run payloads.
+        if ($entry -is [System.IO.DirectoryInfo] -and $entry.Name -like 'proofs-*' -and
+            [string]::Equals($entry.Parent.FullName.TrimEnd('\'), $artifactRoot.TrimEnd('\'), [System.StringComparison]::OrdinalIgnoreCase)) {
             continue
         }
         if ($entry -is [System.IO.DirectoryInfo]) {

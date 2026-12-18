@@ -155,7 +155,7 @@ static int scene_alarm_runner_request(campaign_npc_body *o,uint32_t source,int32
        campaign_player_damage.state.effects.health<=0||campaign_cutscene_runtime.active||
        /* Damage keeps its full-form exclusion. Sight follows ordinary fresh
         * acquisition: only an uncompromised active disguise blocks it. */
-       (campaign_player_form.active&&(reason==SCENE_ALARM_TRIGGER_DAMAGE||!campaign_player_form.compromised))||
+       (campaign_player_form.active&&reason==SCENE_ALARM_TRIGGER_DAMAGE)|| /* sight: 401de0 disguise rules already applied */
        (reason==SCENE_ALARM_TRIGGER_SIGHT&&o->damage.effects.affiliation!=0)||
        !isfinite(o->damage.effects.health)||o->damage.effects.health<=0||
        !isfinite(o->movement.speed)||o->movement.speed<=0||(o->object_flags&(2u|0x4000u))||
@@ -218,7 +218,7 @@ static int scene_alarm_runner_sight(scene_stream *stream,uint32_t slot,uint32_t 
     if(rf_scene_mp[0])return RF_OK;
     if(stream!=scene_actor_collision_owner||!stream->collision||scene_medic_flight_restoring||
        campaign_cutscene_runtime.active||campaign_endgame.phase||
-       (frame%30+campaign_enemy_sight_phase_offset)%30!=slot%30||
+       !scene_mp_scan_due(frame,slot,campaign_enemy_sight_phase_offset)|| /*403a80 scan period */
        o->alarm.present||o->combat_alert||o->combat_scripted||o->combat_target||
        o->script_once.count||o->script_shoot.active||o->script_look.active||
        o->script_animation.active||o->script_animation.freeze||
@@ -228,13 +228,16 @@ static int scene_alarm_runner_sight(scene_stream *stream,uint32_t slot,uint32_t 
        o->damage.effects.affiliation!=0||campaign_npc_ai_suppressed(o)||
        (o->ai_mode.action_280!=0&&o->ai_mode.action_280!=2)||
        !campaign_enemy_mode_admits(o,1,0)||
-       !isfinite(campaign_player_damage.state.effects.health)||campaign_player_damage.state.effects.health<=0||
-       (campaign_player_form.active&&!campaign_player_form.compromised))return RF_OK;
+       !isfinite(campaign_player_damage.state.effects.health)||campaign_player_damage.state.effects.health<=0)return RF_OK;
     status=scene_alarm_runner_authored(slot,&uid,&event);if(status==RF_NOT_FOUND)return RF_OK;if(status)return ALARM_SIGHT_FAIL(1,status);
     status=scene_npc_reload_player_admit(stream,&player);if(status==RF_NOT_FOUND)return RF_OK;if(status)return ALARM_SIGHT_FAIL(2,status);
-    if(!campaign_enemy_opposed_cone(o,player_eye,delta,&distance))return RF_OK;
-    handle=o->registration.handle;epoch=scene_alarm_runner_epoch;
-    status=combat_obstructed(stream,o->eye_position,delta,&blocked);if(status)return ALARM_SIGHT_FAIL(3,status);
+    /* 401de0 rules (scene_ai_sight_rules.inc): range 100 (unarmed 4077a0),
+     * disguise, cone with ally bypass, alternating origin. */
+    {const float *origin;
+     if(!scene_sight_player_candidate(o,100.f,frame,&distance)||!scene_sight_cone(o,scene_actor_body.state.position))return RF_OK;
+     origin=scene_sight_origin(o);for(uint32_t k=0;k<3;k++)delta[k]=player_eye[k]-origin[k];
+     handle=o->registration.handle;epoch=scene_alarm_runner_epoch;
+     status=combat_obstructed(stream,origin,delta,&blocked);if(status)return ALARM_SIGHT_FAIL(3,status);}
     if(blocked)return RF_OK;
     /* The query is synchronous and gameplay-inert. Authenticate its actual
      * player/body/stream and runner identity before resource/route admission. */
@@ -242,7 +245,9 @@ static int scene_alarm_runner_sight(scene_stream *stream,uint32_t slot,uint32_t 
     if(epoch!=scene_alarm_runner_epoch||slot>=campaign_npc_body_count||o!=campaign_npc_bodies+slot||
        o->registration.handle!=handle||!campaign_enemy_opposed_live(o))return ALARM_SIGHT_FAIL(5,RF_FORMAT);
     status=scene_alarm_runner_request(o,player.player,scene_medic_now(frame),SCENE_ALARM_TRIGGER_SIGHT,handled);
-    return status?ALARM_SIGHT_FAIL(6,status):RF_OK;
+    if(status)return ALARM_SIGHT_FAIL(6,status);
+    if(*handled&&o->alarm.present)scene_sight_startle(o,frame); /*403a80: alarm-linked startle */
+    return RF_OK;
 }
 static int scene_alarm_runner_live_present(uint32_t *out)
 {

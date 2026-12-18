@@ -101,6 +101,7 @@ static void scene_player_landing_audio_commit(uint32_t frame,const float incomin
     const rf_physics_body_state *body,int32_t material)
 {
     scene_player_landing_audio_state *s=&scene_player_landing_audio;
+    scene_sight_player_noise_mark(frame); /*4289d0: landing stamps actor7b4 */
     uint32_t form=rf_scene_player_model[0],slot=0,i,captured=s->captured,requested=0,*event;
     int32_t group=-1,sample=-1,voice=-1;int status=RF_OK;
     float velocity[3];double speed=0,relative=0;
