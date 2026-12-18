@@ -111,10 +111,14 @@ Done, untested (no live tests):
   as the original's cached sight bytes. The roll sets 3 of the original's 5
   clocks; the other two (entity 4d0 think delay, 4d4 call-for-help
   cooldown, 1200 ms) are read only outside attack mode and are not mapped.
-- Vehicle AI (open): AI APC/Fighter/sub steer straight at the target and
-  stop at 0.75 of range; the original (406cc0) moves them between firing
-  positions (401060) and patrols (4065d0) like ground troops. Needs vehicle
-  route finding; a separate job.
+- Vehicle AI (406cc0/4065d0/406820, written, not yet run): AI APC/Fighter/
+  sub no longer track an unseen target. While it sees the target it drives
+  at it as before; once sight is lost it heads for the last seen point, then
+  after 0.75 s roams to random nav points 8-40 units away (ground vehicles
+  within 4 units of height), a new one every 3-8 s or on arrival, until it
+  sees the target again or its class blind time runs out. Port
+  approximations: straight-line steering instead of nav-graph routes (40b520
+  / 40ac90); the seen-target stop stays at 0.75 of range.
 - Dodging (41f9f0, written, not yet run): on a combat repositioning route,
   moving mostly sideways to its facing, a non-merc character sidesteps
   (sidestep_left/right at walk speed) or rolls (roll_left/right at run speed)
