@@ -128,6 +128,7 @@ def main():
     parser.add_argument('--load-only', action='store_true', help='With --save-load-every: save once, then only load')
     parser.add_argument('--quick-actions', type=lambda v: int(v,0), nargs=2, metavar=('SAVE','LOAD'), help='Replay frames that press quick-save and quick-load (0xffffffff = never)')
     parser.add_argument('--loadout', type=int, choices=(1,2,4,5,6,7,8), help='Diagnostic pistol/rifle/shotgun/rocket/grenade/sniper/railgun start; ordinary finite ammunition')
+    parser.add_argument('--god', action='store_true', help='Test-only invincibility: player and characters are topped up to 5000 health each frame')
     parser.add_argument('--aim', action='store_true', help='Process-local bounded look input toward live hostile actors')
     parser.add_argument('--aim-actor', type=int, help='Prioritize this authored UID through bounded look input; nearest-hostile fallback after loss')
     parser.add_argument('--aim-point', type=float, nargs=3, metavar=('X','Y','Z'),
@@ -147,7 +148,7 @@ def main():
     parser.add_argument('--target', choices=('xemu','hardware'), default='xemu',
                         help='hardware stages the disc folder on an Xbox debug kit over xbdm')
     parser.add_argument('--xbox-host', default='10.0.0.231', help='Debug-kit address for --target hardware')
-    parser.add_argument('--xbox-folder', default='F:'+chr(92)+'RFCrash', help='Harness-owned top-level console folder (E: or F:) for --target hardware')
+    parser.add_argument('--xbox-folder', default='F:'+chr(92)+'OpenRedFaction', help='Console folder for --target hardware. The user keeps one build on the console: runs share F:\\OpenRedFaction with the tester package; run tools/deploy_xbox_folder.py afterwards to restore the playable build')
     parser.add_argument('--paced', action='store_true',
                         help='Consume replay input on the live 60 Hz frame clock with presentation skipping')
     parser.add_argument('--experiment', type=int, choices=range(256), default=0,
@@ -304,7 +305,7 @@ def main():
         result['xbe_sha256'] = hashlib.sha256((disc / 'default.xbe').read_bytes()).hexdigest()
         result['map_sha256'] = hashlib.sha256((ROOT / 'build/xbox/main.map').read_bytes()).hexdigest()
         # This folder is exclusively owned by this harness; no other staging is touched.
-        for name in ('campaign-actor.bin', 'campaign-level.bin', 'campaign-spawn.flag', 'player-replay.bin', 'dev-room.flag', 'firearms-test.flag', 'crash-loadout.bin', 'crash-aim.flag', 'crash-aim-point.bin', 'crash-aim-actor.bin', 'crash-scenario.flag', 'crash-ram-log.flag', 'crash-start.vpp', 'scene-fixture.vpp', 'crash-paced.flag', 'audio-output.flag', 'crash-experiment.bin', 'render-overlap.bin', 'campaign-quick-actions.bin', 'renderer-world-indices-off.flag', 'authored-source.bin', 'vehicle-test.flag', 'dev-npc.flag', 'crash-run-nonce.bin', 'openrf.ini', 'dev-slot.bin', 'tracer-hold.flag', 'mp-match.bin', 'crash-bot.flag', 'crash-hold.flag', 'player-swap-test.flag', 'split-test.flag', 'tester-profile.flag', 'menu-script.bin'):
+        for name in ('campaign-actor.bin', 'campaign-level.bin', 'campaign-spawn.flag', 'player-replay.bin', 'dev-room.flag', 'firearms-test.flag', 'crash-loadout.bin', 'crash-aim.flag', 'crash-god.flag', 'crash-aim-point.bin', 'crash-aim-actor.bin', 'crash-scenario.flag', 'crash-ram-log.flag', 'crash-start.vpp', 'scene-fixture.vpp', 'crash-paced.flag', 'audio-output.flag', 'crash-experiment.bin', 'render-overlap.bin', 'campaign-quick-actions.bin', 'renderer-world-indices-off.flag', 'authored-source.bin', 'vehicle-test.flag', 'dev-npc.flag', 'crash-run-nonce.bin', 'openrf.ini', 'dev-slot.bin', 'tracer-hold.flag', 'mp-match.bin', 'crash-bot.flag', 'crash-hold.flag', 'player-swap-test.flag', 'split-test.flag', 'tester-profile.flag', 'menu-script.bin'):
             (disc / name).unlink(missing_ok=True)
         ini = []
         if args.frame_rate: ini += ['frame_rate = %s' % args.frame_rate, 'fallback = 30_smooth']
@@ -518,6 +519,7 @@ def main():
         if args.dev_driller: (disc / 'vehicle-test.flag').write_text('1')
         if args.dev_vehicle: (disc / 'vehicle-test.flag').write_text(str(args.dev_vehicle))
         if args.dev_npc: (disc / 'dev-npc.flag').write_text(args.dev_npc)
+        if args.god: (disc / 'crash-god.flag').write_bytes(b'')
         if args.mp:
             extra=b''
             if args.mp_character:
@@ -564,14 +566,17 @@ def main():
         if args.target == 'hardware':
             import xbox_hw
             remote = args.xbox_folder.rstrip(chr(92)) + chr(92)
+            # Share the deploy manifest for the same folder so the later tester
+            # redeploy sees which files this run replaced.
+            sync_manifest = ROOT/'build/xbox'/('deploy-%s.json' % remote[0].lower())
             try:
-                sent = xbox_hw.sync_disc(args.xbox_host, disc, remote, ROOT/'build/xbox/hardware-sync.json')
+                sent = xbox_hw.sync_disc(args.xbox_host, disc, remote, sync_manifest)
             except RuntimeError as e:
                 # A title still running from the last session holds its run files open
                 # (xbdm 413); reboot to the dashboard and copy once more.
                 if '413' not in str(e): raise
                 xbox_hw.reboot(args.xbox_host)
-                sent = xbox_hw.sync_disc(args.xbox_host, disc, remote, ROOT/'build/xbox/hardware-sync.json')
+                sent = xbox_hw.sync_disc(args.xbox_host, disc, remote, sync_manifest)
             result['hardware'] = {'host': args.xbox_host, 'folder': remote, 'bytes_sent': sent}
             reader_path=ROOT/'tools/vendor/openjkdf2/poll_xemu_ram_log.py'
             spec=importlib.util.spec_from_file_location('jkdf2_ram_log',reader_path)

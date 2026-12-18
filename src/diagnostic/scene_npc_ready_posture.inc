@@ -182,6 +182,25 @@ static int scene_npc_posture_refresh(uint32_t slot)
     return rf_motion_request_state(&pose->controller,o->selection.mapping.states,desired,.25f);
 }
 #endif
+#ifndef RF_SCENE_CRASH_GOD_INCLUDED
+#define RF_SCENE_CRASH_GOD_INCLUDED
+/* Test-only invincibility for AI test runs (D:\crash-god.flag, never in the
+ * tester profile): the player and every living character are topped up to a
+ * large health each frame, so hits, pain and reactions still happen but
+ * nobody dies and a firefight lasts the whole run. Not original behaviour. */
+uint32_t rf_scene_crash_god;
+static void scene_crash_god_tick(void)
+{
+    if(!rf_scene_crash_god)return;
+    if(campaign_player_damage.state.effects.health>0&&campaign_player_damage.state.effects.health<5000.f)
+        campaign_player_damage.state.effects.health=5000.f;
+    for(uint32_t i=0;i<campaign_npc_body_count;i++){
+        campaign_npc_body *o=campaign_npc_bodies+i;
+        if(o->registration.view&&isfinite(o->damage.effects.health)&&o->damage.effects.health>0&&o->damage.effects.health<5000.f)
+            o->damage.effects.health=5000.f;
+    }
+}
+#endif
 #ifndef RF_SCENE_NPC_DODGE_INCLUDED
 #define RF_SCENE_NPC_DODGE_INCLUDED
 /* Dodging, from 41f9f0 (41fa84..41fd27), run inside the combat posture:
@@ -204,7 +223,7 @@ static int scene_npc_posture_refresh(uint32_t slot)
  * differences: visibility is "seen within the last half second" from the
  * blind-pursuit tracker; the roll's crouch uses the port's three crouch clocks
  * (stance switch, attention, tactical) for the original five. */
-uint32_t rf_scene_npc_dodge[4]; /* sidesteps started, rolls started, sideways frames, walk-speed restores */
+uint32_t rf_scene_npc_dodge[8]; /* sidesteps started, rolls started, sideways frames, walk-speed restores, no sidestep motion, sidestep already playing, last UID with no sidestep motion, last UID that sidestepped */
 static uint8_t scene_npc_dodge_walk[RF_CAMPAIGN_ACTOR_SLOTS];
 static void scene_npc_dodge_reset(void){memset(scene_npc_dodge_walk,0,sizeof(scene_npc_dodge_walk));memset(scene_npc_posture_moving,0,sizeof(scene_npc_posture_moving));memset(rf_scene_npc_dodge,0,sizeof(rf_scene_npc_dodge));}
 static int scene_npc_dodge_speed(campaign_npc_body *o,uint32_t slot,int32_t mode)
@@ -252,14 +271,14 @@ static int scene_npc_dodge(uint32_t slot,const float move[3],uint32_t frame)
             ++rf_scene_npc_dodge[1];return RF_OK;
         }
     }
-    if(o->selection.mapping.actions[17]<0||o->selection.mapping.actions[18]<0)goto normal;
+    if(o->selection.mapping.actions[17]<0||o->selection.mapping.actions[18]<0){++rf_scene_npc_dodge[4];rf_scene_npc_dodge[6]=(uint32_t)campaign_seeds.records.items[slot].record.uid;goto normal;}
     status=scene_npc_dodge_speed(o,slot,0);if(status)return status;
     status=scene_npc_ready_action(slot,17,0,&a);if(status&&status!=RF_NOT_FOUND)return status;
     status=scene_npc_ready_action(slot,18,0,&b);if(status&&status!=RF_NOT_FOUND)return status;
     if(!a&&!b){
         status=scene_npc_ready_action(slot,side>0?18:17,1,&a);if(status&&status!=RF_NOT_FOUND)return status;
-        ++rf_scene_npc_dodge[0];
-    }
+        ++rf_scene_npc_dodge[0];rf_scene_npc_dodge[7]=(uint32_t)campaign_seeds.records.items[slot].record.uid;
+    } else ++rf_scene_npc_dodge[5];
     return RF_OK;
 normal:
     /* 41fd2a: back to run speed, only undoing a walk speed this code set. */

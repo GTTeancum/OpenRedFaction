@@ -100,7 +100,16 @@ Done, untested (no live tests):
   Checked and not needed: AI modes 10 and 12 have no single-player entry in
   the original, and no shipped campaign level authors mode 5 (collecting;
   survey of levels1-3: authored modes 0/1/2/4 only).
-- Hold fire while relocating (405af0 tail, written, not yet run): in
+- Guard infighting fixed (407fb0, 4081b3, console-checked Dec 18): a hit
+  from a non-player attacker of the victim's own side no longer makes it
+  retaliate; L6S3 elite fight: 50 crossfire hits ignored, 0 guard-on-guard
+  targets. Was reported on screen by the user.
+- Console AI runs Dec 18 (invincible test switch, --god / D:\crash-god.flag,
+  test builds only): L15S4 mercs and L6S3 elites fought the full minute with
+  no crash; elites sidestepped 21x and rolled 7x, shouted, fidgeted. Mercs and
+  miner1 do not dodge, matching the original (merc class excluded, miner1
+  authors no sidestep).
+- Hold fire while relocating (405af0 tail, console-run Dec 18): in
   substate 1 (moving to the 401060 firing position, the port's tactical
   relocation) 401580 fires only for fire_outside_range classes (Tankbot,
   Meca Turret); humans now stop shooting while they run to a new spot.
@@ -116,9 +125,13 @@ Done, untested (no live tests):
   at it as before; once sight is lost it heads for the last seen point, then
   after 0.75 s roams to random nav points 8-40 units away (ground vehicles
   within 4 units of height), a new one every 3-8 s or on arrival, until it
-  sees the target again or its class blind time runs out. Port
-  approximations: straight-line steering instead of nav-graph routes (40b520
-  / 40ac90); the seen-target stop stays at 0.75 of range.
+  sees the target again or its class blind time runs out. Routes now follow
+  the nav graph (40ac90: direct when the way is clear, else 40b0d0/4cebd0 A*
+  limited to attack range while approaching) and stop at the goal point
+  instead of 0.75 of range. Port approximations: route height 2x the
+  movement radius, direct check swept at half radius, arrival radii 2 (air)
+  / 1.5 (ground). Console runs (L1S3, L7S3) never saw a hostile vehicle
+  engage: the L1S3 APC starts friendly until its scripted event.
 - Dodging (41f9f0, written, not yet run): on a combat repositioning route,
   moving mostly sideways to its facing, a non-merc character sidesteps
   (sidestep_left/right at walk speed) or rolls (roll_left/right at run speed)

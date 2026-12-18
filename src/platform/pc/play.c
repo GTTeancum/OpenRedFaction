@@ -22,7 +22,7 @@ extern uint32_t rf_scene_enemy_damage_kinds[10];
 extern uint32_t rf_scene_attack_recovery[4];
 extern uint32_t rf_scene_script_attack[12];
 extern uint32_t rf_scene_enemy_aim[4];
-extern uint32_t rf_scene_enemy_retaliation[4];
+extern uint32_t rf_scene_enemy_retaliation[5];
 extern uint32_t rf_scene_enemy_fire[6];
 extern uint32_t rf_scene_script_route_detail[8],rf_scene_script_obstacle[8];
 extern float rf_scene_script_attack_position[9];

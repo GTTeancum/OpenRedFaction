@@ -12149,7 +12149,7 @@ static int combat_source(void *c,uint32_t handle,uint32_t *affiliation)
 }
 static uint32_t combat_burn(void *c,uint32_t a,uint32_t d){(void)c;return scene_burning_create(a,d);}
 static float combat_random(void *c,float low,float high){(void)c;return (low+high)*.5f;}
-uint32_t rf_scene_enemy_retaliation[4]; /* reactions, last victim, last source, preserved authored orders */
+uint32_t rf_scene_enemy_retaliation[5]; /* reactions, last victim, last source, preserved authored orders, same-side hits ignored */
 typedef struct combat_feedback {int32_t now;int status;} combat_feedback;
 static rf_random_state combat_pain_random={1};
 uint32_t rf_scene_combat_pain[8]; /* animation/sound notifications, starts/plays, target, clock, RNG, status */
@@ -12162,6 +12162,15 @@ static void campaign_enemy_reaction(campaign_npc_body *owner,uint32_t s)
     /* Authored Attack orders retain priority. Mode2 is reactive targeting. */
     if(owner->combat_scripted==1){++rf_scene_enemy_retaliation[3];return;}
     if(scene_mp_hit(owner,s))return;
+    /* 407fb0 (4081b3..4081d5): in single player a hit from a non-player
+     * attacker of the victim's own affiliation (+0x1f8) draws no
+     * retaliation, so crossfire between allies does not start infighting. */
+    if(!rf_scene_mp[0]&&s!=campaign_player_object.handle) {
+        for(uint32_t i=0;i<campaign_npc_body_count;i++)if(campaign_npc_bodies[i].registration.view&&campaign_npc_bodies[i].registration.handle==s){
+            if(campaign_npc_bodies[i].damage.effects.affiliation==owner->damage.effects.affiliation){++rf_scene_enemy_retaliation[4];return;}
+            break;
+        }
+    }
     if(owner->combat_alert && ((owner->combat_scripted==2 && owner->combat_target==s) ||
        (!owner->combat_scripted && s==campaign_player_object.handle && owner->combat_target==s)))return;
     scene_pursuit_token_invalidate_owner(owner); /* accepted reactive target change */
@@ -21786,6 +21795,7 @@ static int campaign_npc_playback_tick(scene_stream *stream,float elapsed,uint32_
         status=scene_npc_ready_tick(i);if(status)return scene_playback_fail(status,__LINE__);
         status=scene_npc_posture_refresh(i);if(status)return scene_playback_fail(status,__LINE__);
         status=scene_npc_idle_tick(i,frame);if(status)return scene_playback_fail(status,__LINE__);
+        if(!i)scene_crash_god_tick();
         /* 41fd2a: run speed again once no repositioning route remains. */
         if(i<RF_CAMPAIGN_ACTOR_SLOTS&&scene_npc_dodge_walk[i]&&!scene_tactical_route_owned(campaign_npc_bodies+i)&&
            campaign_npc_bodies[i].registration.view){

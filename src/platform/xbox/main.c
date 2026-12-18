@@ -2167,6 +2167,7 @@ static int scene_preview(rf_level *level,rf_preview_mesh *mesh)
         rf_scene_crash_loadout=0;
         FILE *aim_file=tester_profile?NULL:fopen("D:\\crash-aim.flag","rb");
         rf_scene_crash_aim=aim_file!=NULL;if(aim_file)fclose(aim_file);
+        {FILE *god_file=tester_profile?NULL:fopen("D:\\crash-god.flag","rb");rf_scene_crash_god=god_file!=NULL;if(god_file)fclose(god_file);}
         {FILE *bot_file=tester_profile?NULL:fopen("D:\\crash-bot.flag","rb");rf_scene_crash_bot=bot_file!=NULL;if(bot_file)fclose(bot_file);}
         {FILE *swap_file=tester_profile?NULL:fopen("D:\\player-swap-test.flag","rb");rf_scene_player_swap_test=swap_file!=NULL;if(swap_file)fclose(swap_file);}
         {FILE *split_file=tester_profile?NULL:fopen("D:\\split-test.flag","rb");rf_scene_split_test=split_file!=NULL;if(split_file)fclose(split_file);}

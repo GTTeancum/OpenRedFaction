@@ -14,6 +14,10 @@ typedef struct scene_vehicle_ai_state {
     /* Host-only maneuver state (not on the RFAI wire; a load resumes fresh):
      * last seen target point and the blind wander point (406cc0/4065d0). */
     float last_seen[3],wander[3],wander_seconds;uint32_t seen_valid,wander_valid,wander_random;
+    /* Host-only nav-graph route (40ac90/4cebd0): borrowed level nodes plus
+     * these two endpoint candidates; replanned, never saved. */
+    rf_entity_navigation_retained_route route;rf_entity_navigation_candidate route_start,route_end;
+    float route_goal[3];uint32_t route_index,route_retry,route_valid;
 } scene_vehicle_ai_state;
 typedef struct scene_vehicle_ai_owner {
     uint32_t uid,handle,profile,selected,allowed,alive,affiliation,slot,mask;
@@ -34,6 +38,7 @@ static uint32_t scene_vehicle_ai_blind_index(uint32_t profile){return profile==2
 static const scene_vehicle_primary_definition *scene_vehicle_ai_gun(uint32_t profile)
 {return profile==2?&scene_vehicle_ai_apc:&scene_vehicle_ai_minigun;}
 uint32_t rf_scene_vehicle_ai[8]; /* acquisitions,handoffs,primary,missiles,contacts,UID,target,status */
+uint32_t rf_scene_vehicle_ai_move[6]; /* direct frames, route plans, routes found, route-node frames, wander picks, held frames */
 static scene_vehicle_ai_state *scene_vehicle_ai_find(uint32_t handle)
 {for(scene_vehicle_ai_state *a=campaign_vehicle_ai;a;a=a->next)if(a->handle==handle)return a;return NULL;}
 static uint32_t scene_vehicle_ai_primary_supply(uint32_t handle,int32_t *reserve)
@@ -470,13 +475,13 @@ static void scene_vehicle_ai_wander(scene_vehicle_ai_state *a,const scene_vehicl
         for(uint32_t k=0;k<3;k++)d[k]=p[k]-o->position[k];
         flat=sqrtf(d[0]*d[0]+d[2]*d[2]);
         if(!isfinite(flat)||flat<8.f||flat>40.f||(a->profile==2&&fabsf(d[1])>4.f))continue;
-        memcpy(a->wander,p,12);found=1;break;
+        memcpy(a->wander,p,12);found=1;++rf_scene_vehicle_ai_move[4];break;
     }
     a->wander_random=a->wander_random*1664525u+1013904223u;
     a->wander_valid=found;a->wander_seconds=found?3.f+(float)((a->wander_random>>16)%5001u)/1000.f:1.f;
 }
-/* Steering goal: live target while seen (stop at stand), else last seen or
- * wander point (stop at 3). Returns 0 when there is nowhere to go. */
+/* Steering goal: live target while seen, else last seen or wander point.
+ * Returns 0 when there is nowhere to go. */
 static uint32_t scene_vehicle_ai_goal(const scene_vehicle_ai_state *a,float point[3],uint32_t *approach)
 {
     *approach=a->unseen_seconds<=0;
@@ -485,38 +490,149 @@ static uint32_t scene_vehicle_ai_goal(const scene_vehicle_ai_state *a,float poin
     if(a->seen_valid){memcpy(point,a->last_seen,12);return 1;}
     return 0;
 }
+/* Route planning, 40ac90 for an AI vehicle in attack mode:
+ *  - 40b0d0: when start and goal reach the same nav node(s) the route runs
+ *    straight through them to the goal itself. Port: a clear swept line from
+ *    the hull to the goal drives straight at it;
+ *  - otherwise 4cebd0 graph search, with the 4077a0 attack range as the
+ *    search limit (5af640) in attack mode, so a chase route ends at the first
+ *    node within weapon range; roaming routes (4065d0/40b520) use no limit;
+ *  - 406990 follows the route and replans when it ends.
+ * Port: replans when the goal moves more than 4 units, the route prefix is
+ * used up, or every 2 s; a failed search waits 0.5 s (406cc0 500-1000 ms).
+ * Clearance uses the class movement radius and twice it as height. */
+typedef struct scene_vehicle_ai_sweep {const rf_collision_solid_view *solid;float radius;} scene_vehicle_ai_sweep;
+static int scene_vehicle_ai_route_visible(void *context,const float start[3],const float end[3],float radius,uint32_t *blocked)
+{
+    const scene_vehicle_ai_sweep *v=context;float delta[3];rf_collision_sweep_room_hit hit;
+    (void)radius;for(uint32_t i=0;i<3;i++)delta[i]=end[i]-start[i];
+    return rf_collision_solid_preferred(v->solid,NULL,0x45,start,delta,v->radius,1,&hit,blocked);
+}
+static void scene_vehicle_ai_solid(rf_collision_solid_view *solid)
+{
+    scene_stream *stream=scene_vehicle_ai_stream;memset(solid,0,sizeof(*solid));
+    if(!stream||!stream->collision)return;
+    solid->rooms=stream->collision->views;solid->room_count=stream->collision->room_count;
+    solid->primary=stream->collision->primary;solid->primary_count=stream->collision->primary_count;
+    solid->children=stream->collision->children;solid->child_count=stream->collision->child_count;
+}
+static float scene_vehicle_ai_radius(const scene_vehicle_ai_state *a)
+{
+    scene_vehicle_ai_owner owner;
+    if(!scene_vehicle_ai_owner_read(scene_vehicle_ai_stream,a->uid,&owner)&&owner.resource&&
+       isfinite(owner.resource->movement.radius)&&owner.resource->movement.radius>0)return owner.resource->movement.radius;
+    return 2.f;
+}
+static int scene_vehicle_ai_direct(const scene_vehicle_ai_state *a,const float from[3],const float to[3],uint32_t *clear)
+{
+    rf_collision_solid_view solid;scene_vehicle_ai_sweep v;uint32_t blocked=1;int status;
+    *clear=0;scene_vehicle_ai_solid(&solid);if(!solid.rooms&&!solid.primary)return RF_OK;
+    v.solid=&solid;v.radius=scene_vehicle_ai_radius(a)*.5f;
+    status=scene_vehicle_ai_route_visible(&v,from,to,v.radius,&blocked);if(status)return status;
+    *clear=!blocked;return RF_OK;
+}
+static int scene_vehicle_ai_route_plan(scene_vehicle_ai_state *a,const float from[3],const float goal[3],float limit,uint32_t *found)
+{
+    rf_level_navigation_workspace *w=&campaign_navigation_workspace;rf_entity_navigation_graph_request q={0};
+    rf_entity_navigation_selection begin,end;rf_collision_solid_view solid;scene_vehicle_ai_sweep v;
+    rf_entity_navigation_candidate *saved_goal,*saved_start;uint32_t n=w->count;int status;
+    *found=0;a->route.count=0;a->route_valid=0;
+    if(!w->storage||!n||n>65534u||!w->references||!w->adjacency||!w->scratch)return RF_OK;
+    scene_vehicle_ai_solid(&solid);if(!solid.rooms&&!solid.primary)return RF_OK;
+    q.radius=scene_vehicle_ai_radius(a);q.height=q.radius*2.f;v.solid=&solid;v.radius=q.radius;
+    memset(&a->route_start,0,sizeof(a->route_start));memset(&a->route_end,0,sizeof(a->route_end));
+    memcpy(a->route_start.position,from,12);memcpy(a->route_start.query_point,from,12);
+    memcpy(a->route_end.position,goal,12);memcpy(a->route_end.query_point,goal,12);
+    status=rf_entity_navigation_select(w->references,n,from,q.radius,q.height,0,1,scene_vehicle_ai_route_visible,&v,&begin);if(status)return status;
+    status=rf_entity_navigation_select(w->references,n,goal,q.radius,q.height,0,1,scene_vehicle_ai_route_visible,&v,&end);if(status)return status;
+    if(begin.first==UINT32_MAX||end.first==UINT32_MAX)return RF_OK;
+    q.first_start=begin.first;q.second_start=begin.second;q.first_end=end.first;q.second_end=end.second;
+    q.search_mode=1;q.solid=&solid;q.references=w->references;q.adjacency=w->adjacency;q.limit=limit;
+    q.global_count=n;q.route=&a->route;q.scratch=w->scratch;q.scratch_capacity=n+2;
+    saved_goal=w->references[n].candidate;saved_start=w->references[n+1].candidate;
+    w->references[n].candidate=&a->route_end;w->references[n+1].candidate=&a->route_start;
+    status=rf_entity_navigation_graph_request_run(&q,found);
+    w->references[n].candidate=saved_goal;w->references[n+1].candidate=saved_start;
+    if(status){a->route.count=0;return status;}
+    if(*found&&a->route.count>1){a->route_index=1;a->route_valid=1;memcpy(a->route_goal,goal,12);}
+    else{*found=0;a->route.count=0;}
+    return RF_OK;
+}
+/* Next point to steer at toward goal: straight when the line is clear, else
+ * the next node of a graph route. Returns 0 to hold position this frame. */
+static int scene_vehicle_ai_waypoint(scene_vehicle_ai_state *a,const float from[3],const float goal[3],
+    uint32_t approach,uint32_t flying,float out[3],uint32_t *have)
+{
+    uint32_t clear=0,found=0;float d[3],dist;int status;
+    *have=0;
+    status=scene_vehicle_ai_direct(a,from,goal,&clear);if(status)return status;
+    if(clear){memcpy(out,goal,12);a->route_valid=0;*have=1;++rf_scene_vehicle_ai_move[0];return RF_OK;}
+    if(a->route_retry)--a->route_retry;
+    if(a->route_valid){
+        for(uint32_t k=0;k<3;k++)d[k]=goal[k]-a->route_goal[k];
+        if(d[0]*d[0]+d[1]*d[1]+d[2]*d[2]>16.f||a->route_index>=a->route.count)a->route_valid=0;
+    }
+    if(!a->route_valid&&!a->route_retry){
+        float limit=approach?scene_vehicle_ai_range[scene_vehicle_ai_kind(a->profile)]:0;
+        status=scene_vehicle_ai_route_plan(a,from,goal,limit,&found);if(status)return status;
+        ++rf_scene_vehicle_ai_move[1];if(found)++rf_scene_vehicle_ai_move[2];
+        a->route_retry=found?120:30;
+    }
+    if(!a->route_valid){++rf_scene_vehicle_ai_move[5];return RF_OK;}
+    while(a->route_index<a->route.count){
+        const rf_entity_navigation_candidate *node=a->route.nodes[a->route_index];if(!node)return RF_FORMAT;
+        for(uint32_t k=0;k<3;k++)d[k]=node->position[k]-from[k];
+        dist=flying?sqrtf(d[0]*d[0]+d[1]*d[1]+d[2]*d[2]):sqrtf(d[0]*d[0]+d[2]*d[2]);
+        if(!isfinite(dist))return RF_FORMAT;
+        if(dist>(flying?2.f:1.5f))break;
+        if(node==&a->route_end){a->route_valid=0;return RF_OK;}
+        ++a->route_index;
+    }
+    if(a->route_index>=a->route.count){a->route_valid=0;a->route_retry=0;return RF_OK;}
+    memcpy(out,a->route.nodes[a->route_index]->position,12);*have=1;++rf_scene_vehicle_ai_move[3];return RF_OK;
+}
 static int scene_vehicle_ai_steer(uint32_t handle,const rf_vehicle_rigid_state *body,rf_vehicle_submersible_command *out)
 {
-    scene_vehicle_ai_state *a=scene_vehicle_ai_find(handle);scene_vehicle_ai_owner owner;float point[3],delta[3],local[3]={0};uint32_t hull;
+    scene_vehicle_ai_state *a=scene_vehicle_ai_find(handle);scene_vehicle_ai_owner owner;float point[3],way[3],delta[3],local[3]={0};uint32_t hull,approach,have;int status;
     if(!a||!a->engaged)return RF_OK;
     if(scene_vehicle_ai_owner_read(scene_vehicle_ai_stream,a->uid,&owner)||!owner.allowed||scene_vehicle_attack_active(handle))return RF_OK;
     if(!scene_vehicle_attack_target(a->target,point,&hull))return RF_OK;
     if(hull!=UINT32_MAX){float health;scene_campaign_vehicle_target(scene_vehicle_ai_stream,hull,point,&health);}
-    uint32_t approach;if(!scene_vehicle_ai_goal(a,point,&approach))return RF_OK;
-    float distance=0;for(uint32_t i=0;i<3;i++){delta[i]=point[i]-body->position[i];distance+=delta[i]*delta[i];}
-    distance=sqrtf(distance);if(!isfinite(distance)||distance<.01f)return RF_OK;
+    if(!scene_vehicle_ai_goal(a,point,&approach))return RF_OK;
+    float goal_distance=0;for(uint32_t i=0;i<3;i++){float g=point[i]-body->position[i];goal_distance+=g*g;}
+    goal_distance=sqrtf(goal_distance);if(!isfinite(goal_distance))return RF_OK;
+    /* Arrival: 2 units (route follower); while seen, the graph limit ends a
+     * route inside weapon range, and a clear line drives on to the target. */
+    rf_vehicle_submersible_command command={0};command.controlled=1;
+    if(goal_distance<2.f+scene_vehicle_ai_radius(a)){*out=command;return RF_OK;}
+    status=scene_vehicle_ai_waypoint(a,body->position,point,approach,1,way,&have);if(status)return status;
+    if(!have){*out=command;return RF_OK;}
+    float distance=0;for(uint32_t i=0;i<3;i++){delta[i]=way[i]-body->position[i];distance+=delta[i]*delta[i];}
+    distance=sqrtf(distance);if(!isfinite(distance)||distance<.01f){*out=command;return RF_OK;}
     for(uint32_t axis=0;axis<3;axis++)for(uint32_t k=0;k<3;k++)local[axis]+=body->orientation[axis*3+k]*delta[k];
     float yaw=atan2f(local[0],local[2]),pitch=-atan2f(local[1],sqrtf(local[0]*local[0]+local[2]*local[2]));
-    rf_vehicle_submersible_command command={0};command.controlled=1;command.yaw=fmaxf(-1,fminf(1,yaw/.7f));
-    command.pitch=fmaxf(-1,fminf(1,pitch/.7f));
-    float stand=approach?scene_vehicle_ai_range[scene_vehicle_ai_kind(a->profile)]*.75f:3.f;
-    if(distance>stand&&fabsf(yaw)<.8f&&fabsf(pitch)<.8f)command.throttle=fminf(1,(distance-stand)/8);
+    command.yaw=fmaxf(-1,fminf(1,yaw/.7f));command.pitch=fmaxf(-1,fminf(1,pitch/.7f));
+    if(fabsf(yaw)<.8f&&fabsf(pitch)<.8f)command.throttle=fminf(1,distance/8);
     *out=command;return RF_OK;
 }
 static int scene_vehicle_ai_ground_steer(uint32_t handle,const rf_vehicle_rigid_state *body,rf_vehicle_rigid_command *out)
 {
-    scene_vehicle_ai_state *a=scene_vehicle_ai_find(handle);scene_vehicle_ai_owner owner;float target[3],health;uint32_t hull;
+    scene_vehicle_ai_state *a=scene_vehicle_ai_find(handle);scene_vehicle_ai_owner owner;float target[3],way[3],health;uint32_t hull,approach,have;int status;
     if(!a||a->profile!=2||!a->engaged)return RF_OK;
     if(scene_vehicle_ai_owner_read(scene_vehicle_ai_stream,a->uid,&owner)||!owner.allowed||
        !scene_vehicle_attack_target(a->target,target,&hull))return RF_OK;
     if(hull!=UINT32_MAX)(void)scene_campaign_vehicle_target(scene_vehicle_ai_stream,hull,target,&health);
-    uint32_t approach;if(!scene_vehicle_ai_goal(a,target,&approach))return RF_OK;
-    float stand=approach?scene_vehicle_ai_range[2]*.75f:3.f;
-    float x=target[0]-body->position[0],z=target[2]-body->position[2];
+    if(!scene_vehicle_ai_goal(a,target,&approach))return RF_OK;
+    out->controlled=1;out->turn=0;out->throttle=0;
+    {float gx=target[0]-body->position[0],gz=target[2]-body->position[2],g=sqrtf(gx*gx+gz*gz);
+     if(!isfinite(g))return RF_FORMAT;if(g<1.5f+scene_vehicle_ai_radius(a))return RF_OK;}
+    status=scene_vehicle_ai_waypoint(a,body->position,target,approach,0,way,&have);if(status)return status;
+    if(!have)return RF_OK;
+    float x=way[0]-body->position[0],z=way[2]-body->position[2];
     float distance=sqrtf(x*x+z*z),angle=atan2f(body->orientation[8]*x-body->orientation[6]*z,body->orientation[6]*x+body->orientation[8]*z);
     if(!isfinite(distance)||!isfinite(angle))return RF_FORMAT;
-    out->controlled=1;out->turn=fmaxf(-1,fminf(1,angle/.7f));out->throttle=0;
-    if(distance>stand&&fabsf(angle)<.8f)out->throttle=fminf(.65f,(distance-stand)/6);
+    out->turn=fmaxf(-1,fminf(1,angle/.7f));
+    out->throttle=fabsf(angle)>1.5f?0.f:fabsf(angle)>.8f?.2f:fminf(.65f,distance/6.f);
     return RF_OK;
 }
 static void scene_vehicle_ai_player_sync(scene_stream *s,uint32_t after)
