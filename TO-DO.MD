@@ -4,15 +4,14 @@ Updated December 18. Finished work and old notes: `docs/TODO-HISTORY.md`.
 
 ## Open items
 
-- Characters feel basic: reverse-engineering pass on character collision, animation, AI and movement (see "Character RE pass" below)
-- Floating props: need an example location (the original has no fall-to-floor step for props)
-- Driller bite: worst frame 0.04 s (spread over four frames; first bite of a tunnel is the slowest part)
-- PS2 menus: back-out sound and popup layouts
-- Rail Driver hits on characters and vehicles use the ordinary effects
-- Multiplayer: a few bot gaps and a rare bot animation error
-- Installer
-- Not yet seen on the console: props popping in, dropped item fading, Driller tunnel after a save
-- USER: four console checks below
+1. Floating props: need an example location (the original has no fall-to-floor step for props)
+2. Driller does not visibly dig (user saw it on the console Dec 18): ctf06 run accepted 4 bites along the wall face (contact stays on the same z plane, so it never bores in), then refused 37 more as undiggable ground. Bite timing: worst frame 0.04 s
+3. PS2 menus: back-out sound and popup layouts
+4. Rail Driver hits on characters and vehicles use the ordinary effects
+5. Multiplayer: a few bot gaps and a rare bot animation error
+6. Installer
+7. Not yet seen on the console: props popping in, dropped item fading, Driller tunnel after a save
+8. USER: four console checks below
 
 ## Waiting on you (USER)
 
@@ -23,7 +22,7 @@ Updated December 18. Finished work and old notes: `docs/TODO-HISTORY.md`.
 5. Play the build on F:\OpenRedFaction: listen to the new PS2 menu sounds; try the Rail Driver and Driller.
 
 
-## Character RE pass (started December 18)
+## Character RE pass (started December 18, closed December 18)
 
 Source: full decompiled export of the original PC game, `local\re\rf_all.c`
 (7,248 functions; regenerate with Ghidra's ExportAllDecompiled script on the
