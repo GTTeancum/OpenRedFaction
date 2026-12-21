@@ -1,5 +1,9 @@
 # Red Faction reconstruction for Original Xbox and PC
 
+[![Red Faction Original Xbox box art: full sleeve with back, spine and front](docs/artwork/xbox-full-sleeve.jpg)](docs/artwork/xbox-full-sleeve.jpg)
+
+[Print-ready sleeve and disc, editable files, and XBMC4Gamers artwork](docs/artwork/)
+
 ## Current first-playable work (October 15, 2026)
 
 The stock-64-MiB Xbox tester package (`bash tools/build-xbox.sh --tester`)
@@ -56,7 +60,7 @@ gameplay remain unfinished. This is emulator footage, not a real-hardware captur
 
 ![PC reconstruction: miner beside the partly open Live Mines guard-station door](docs/images/pc-live-mines-door.png)
 
-**PC capture, rendered at 1920 × 1440 using the shared reconstruction code.**
+**PC capture, rendered at 1920 Ã— 1440 using the shared reconstruction code.**
 A staged Live Mines scene with the original miner model, textures and lightmaps,
 and door panels placed halfway along their authored travel. This is a diagnostic
 scene, not playable campaign footage. The Xbox target remains stock 64 MiB;
