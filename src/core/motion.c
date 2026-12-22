@@ -18,6 +18,9 @@ void rf_motion_playback_initialize(rf_motion_playback_state *state)
 }
 #include <math.h>
 #include <string.h>
+/* Harness: last line that rejected motion state (Xbox memory log). */
+uint32_t rf_motion_format_line[2];
+static int motion_format(uint32_t line){++rf_motion_format_line[1];rf_motion_format_line[0]=line;return RF_FORMAT;}
 int rf_motion_overlay_bindings(rf_motion_bindings *result,const rf_motion_bindings *base,
     const rf_motion_binding weapon_states[23],const rf_motion_binding weapon_actions[45])
 {
@@ -110,7 +113,7 @@ int rf_motion_select_priority(rf_motion_controller *controller, const int32_t mo
     int32_t selected; int unconditional=0,status;
     if (!controller || !motions || !priority || !handled) return RF_RANGE;
     if (priority->linked_present>1 || !rf_finite_float(priority->velocity[0]) ||
-        !rf_finite_float(priority->velocity[1]) || !rf_finite_float(priority->velocity[2])) return RF_FORMAT;
+        !rf_finite_float(priority->velocity[1]) || !rf_finite_float(priority->velocity[2])) return motion_format(__LINE__);
     if (priority->forced_state!=-1) selected=priority->forced_state;
     else if (priority->flags & 0x02000000u) selected=22;
     else if (priority->linked_present && priority->linked_class_type==4) selected=15;
@@ -138,7 +141,7 @@ int rf_motion_select_movement(rf_motion_controller *controller, const int32_t mo
     if (!controller || !motions || !movement) return RF_RANGE;
     if (!rf_finite_float(movement->vector[0]) || !rf_finite_float(movement->vector[1]) || !rf_finite_float(movement->vector[2]) ||
         movement->idle_state<0 || movement->idle_state>=23 || movement->move_state<0 || movement->move_state>=23 ||
-        movement->alternate_state<0 || movement->alternate_state>=23) return RF_FORMAT;
+        movement->alternate_state<0 || movement->alternate_state>=23) return motion_format(__LINE__);
     moving=movement->vector[0]!=0 || movement->vector[1]!=0 || movement->vector[2]!=0;
     if (movement->mode==4 || movement->mode==7) selected=moving ? 19 : 18;
     else if (!moving) selected=movement->idle_state;
@@ -172,7 +175,7 @@ int rf_motion_select_stance(rf_motion_controller *controller,const int32_t motio
 {
     rf_motion_stance_decision value={0,RF_MOTION_STANCE_NONE};int status;
     if(!controller || !motions || !decision || special_state<0 || special_state>=23 || eligible>1)return RF_RANGE;
-    if(!rf_finite_float(controller->duration) || !rf_finite_float(controller->elapsed))return RF_FORMAT;
+    if(!rf_finite_float(controller->duration) || !rf_finite_float(controller->elapsed))return motion_format(__LINE__);
     if(eligible) {
         value.handled=1;
         if(!rf_motion_has_state(controller,special_state)) {
@@ -192,8 +195,8 @@ int rf_motion_request_state(rf_motion_controller *controller, const int32_t moti
     if (next.current<0 || next.current>=23 || next.next < -1 || next.next>=23 ||
         !rf_finite_float(duration) || duration<0 || !rf_finite_float(next.duration) || next.duration<0 ||
         !rf_finite_float(next.elapsed) || next.elapsed<0 ||
-        (next.duration>0 && (next.next<0 || next.elapsed>next.duration))) return RF_FORMAT;
-    for (i=0;i<23;++i) if (motions[i]<-1) return RF_FORMAT;
+        (next.duration>0 && (next.next<0 || next.elapsed>next.duration))) return motion_format(__LINE__);
+    for (i=0;i<23;++i) if (motions[i]<-1) return motion_format(__LINE__);
     if (requested<0 || requested>=23 || motions[requested]==-1) requested=0;
     if (motions[requested]==-1) return RF_OK;
     if (next.duration==0) next.elapsed=0;
@@ -219,7 +222,7 @@ int rf_motion_apply_controller(rf_motion_controller *controller, const int32_t m
     if (next.current<0 || next.current>=23 || next.next < -1 || next.next>=23 ||
         next.override_enabled>1 || (next.override_enabled && (next.override_state<0 || next.override_state>=23)) ||
         !rf_finite_float(elapsed) || elapsed<0 || !rf_finite_float(next.duration) || next.duration<0 ||
-        !rf_finite_float(next.elapsed) || next.elapsed<0 || (next.duration>0 && next.next<0)) return RF_FORMAT;
+        !rf_finite_float(next.elapsed) || next.elapsed<0 || (next.duration>0 && next.next<0)) return motion_format(__LINE__);
     for (i=0;i<23;++i) if (motions[i]<-1 || (motions[i]>=0 && (uint32_t)motions[i]>=resource_count)) return RF_RANGE;
     if (next.duration>0) {
         /* fst retains the unspilled sum for the original completion comparison. */
@@ -260,8 +263,8 @@ int rf_motion_complete_slots(rf_motion_completion_state *state, const int32_t *e
     if (state->active.freeze_slot < -1 || state->active.primary_slot < -1 || state->active.dominant_slot < -1 ||
         state->active.freeze_slot>=(int32_t)state->active.count || state->active.primary_slot>=(int32_t)state->active.count ||
         state->active.dominant_slot>=(int32_t)state->active.count || state->frozen>1 || state->primary_flag>255)
-        return RF_FORMAT;
-    for (i=0;i<state->active.count;++i) if (state->active.slots[i].motion<0) return RF_FORMAT;
+        return motion_format(__LINE__);
+    for (i=0;i<state->active.count;++i) if (state->active.slots[i].motion<0) return motion_format(__LINE__);
     for (i=0;i<state->active.count;++i) {
         rf_motion_active_slot *slot=&state->active.slots[i];
         if ((looping_mask & (1u<<i)) || slot->tick<end_ticks[i]) continue;
@@ -290,8 +293,8 @@ int rf_motion_remove_slot(rf_motion_slot_state *state, int32_t motion, int32_t *
     if (!state || !references || motion<0 || state->count>16) return RF_RANGE;
     if (*references<0 || state->freeze_slot < -1 || state->primary_slot < -1 || state->dominant_slot < -1 ||
         state->freeze_slot>=(int32_t)state->count || state->primary_slot>=(int32_t)state->count ||
-        state->dominant_slot>=(int32_t)state->count) return RF_FORMAT;
-    for (i=0;i<state->count;++i) if (state->slots[i].motion<0) return RF_FORMAT;
+        state->dominant_slot>=(int32_t)state->count) return motion_format(__LINE__);
+    for (i=0;i<state->count;++i) if (state->slots[i].motion<0) return motion_format(__LINE__);
     for (index=0;index<state->count && state->slots[index].motion!=motion;++index) {}
     if (index==state->count) return RF_OK;
     if (*references>0) --*references;
@@ -308,7 +311,7 @@ int rf_motion_map_loop(int32_t start, int32_t end, float phase, int32_t previous
 {
     int64_t duration=(int64_t)end-start; unsigned i; rf_motion_loop_result result;
     if (!markers || !out || !rf_finite_float(phase) || phase<0 || phase>1) return RF_RANGE;
-    if (duration<=0) return RF_FORMAT;
+    if (duration<=0) return motion_format(__LINE__);
     if (duration>INT32_MAX) return RF_RANGE;
     result.tick=(int32_t)((int64_t)floor((double)phase*(double)duration)+start);
     result.event_mask=0;
@@ -359,7 +362,7 @@ int rf_motion_advance_phase(const rf_motion_phase_slot *slots, uint32_t count, f
     rf_motion_phase_result result={0,-1,0}; double advanced;
     if (!slots || !out || !count || count>16 || !rf_finite_float(phase) || phase<0 || phase>1 || delta_ticks<0) return RF_RANGE;
     for (i=0;i<count;++i) {
-        if (slots[i].duration<=0 || !isfinite(slots[i].weight) || slots[i].weight<0) return RF_FORMAT;
+        if (slots[i].duration<=0 || !isfinite(slots[i].weight) || slots[i].weight<0) return motion_format(__LINE__);
         if (!slots[i].looping) continue;
         rate=(float)(((1.0/(double)slots[i].duration)*slots[i].weight)+(double)rate);
         total+=slots[i].weight;
@@ -394,7 +397,7 @@ static int sample_weight_extended(const rf_motion_weight_envelope *envelope, int
     double result;
     if (!envelope || !out) return RF_RANGE;
     if (!rf_finite_float(envelope->weight) || envelope->fade_in < 0 || envelope->fade_out < 0 ||
-        envelope->end_tick < envelope->start_tick) return RF_FORMAT;
+        envelope->end_tick < envelope->start_tick) return motion_format(__LINE__);
     duration = (int64_t)envelope->end_tick - envelope->start_tick;
     elapsed = (int64_t)tick - envelope->start_tick;
     if (duration > INT32_MAX || elapsed < INT32_MIN || elapsed > INT32_MAX) return RF_RANGE;
@@ -428,7 +431,7 @@ int rf_motion_advance_candidate(rf_motion_completion_state *state, uint32_t inde
     rf_motion_completion_state next; int64_t tick; int status, replace; double candidate, primary;
     if (!state || state->active.count>16 || index>=state->active.count || delta<0) return RF_RANGE;
     if (state->active.primary_slot < -1 || state->active.primary_slot>=(int32_t)state->active.count ||
-        !rf_finite_float(state->active.slots[index].weight)) return RF_FORMAT;
+        !rf_finite_float(state->active.slots[index].weight)) return motion_format(__LINE__);
     if (state->active.slots[index].weight==0) return RF_OK;
     tick=(int64_t)state->active.slots[index].tick+delta;
     if (tick>INT32_MAX) return RF_RANGE;
@@ -464,15 +467,15 @@ int rf_motion_update(rf_motion_playback_state *state, rf_motion_playback_resourc
         next.completion.active.primary_slot < -1 || next.completion.active.dominant_slot < -1 ||
         next.completion.active.freeze_slot>=(int32_t)next.completion.active.count ||
         next.completion.active.primary_slot>=(int32_t)next.completion.active.count ||
-        next.completion.active.dominant_slot>=(int32_t)next.completion.active.count) return RF_FORMAT;
+        next.completion.active.dominant_slot>=(int32_t)next.completion.active.count) return motion_format(__LINE__);
     status=rf_motion_elapsed_ticks(elapsed,&delta); if (status!=RF_OK) return status;
     for (i=0;i<next.completion.active.count;++i) {
         int32_t id=next.completion.active.slots[i].motion; int64_t duration;
         const rf_motion_playback_resource *r;
-        if (id<0 || (uint32_t)id>=resource_count || i>=resource_count) return RF_FORMAT;
-        for (j=0;j<i;++j) if (next.completion.active.slots[j].motion==id) return RF_FORMAT;
+        if (id<0 || (uint32_t)id>=resource_count || i>=resource_count) return motion_format(__LINE__);
+        for (j=0;j<i;++j) if (next.completion.active.slots[j].motion==id) return motion_format(__LINE__);
         r=&resources[id]; duration=(int64_t)r->comparison.end_tick-r->comparison.start_tick;
-        if (duration<=0 || duration>INT32_MAX || r->references<0 || r->looping>255) return RF_FORMAT;
+        if (duration<=0 || duration>INT32_MAX || r->references<0 || r->looping>255) return motion_format(__LINE__);
         phases[i].duration=(int32_t)duration; phases[i].weight=next.completion.active.slots[i].weight;
         phases[i].looping=r->looping; ends[i]=r->comparison.end_tick;
         if (r->looping) mask|=1u<<i;
@@ -529,8 +532,8 @@ static int motion_control(rf_motion_playback_state *state, rf_motion_playback_re
     if (!rf_finite_float(weight) || (!restart && weight<0) || resource->references<0 || resource->looping>255 ||
         active->freeze_slot < -1 || active->primary_slot < -1 || active->dominant_slot < -1 ||
         active->freeze_slot>=(int32_t)active->count || active->primary_slot>=(int32_t)active->count ||
-        active->dominant_slot>=(int32_t)active->count) return RF_FORMAT;
-    for (i=0;i<active->count;++i) if (active->slots[i].motion<0 || (uint32_t)active->slots[i].motion>=resource_count) return RF_FORMAT;
+        active->dominant_slot>=(int32_t)active->count) return motion_format(__LINE__);
+    for (i=0;i<active->count;++i) if (active->slots[i].motion<0 || (uint32_t)active->slots[i].motion>=resource_count) return motion_format(__LINE__);
     if (restart && (resource->looping==1 || weight<=0)) return RF_OK;
     for (index=0;index<active->count && active->slots[index].motion!=motion;++index) {}
     if (index==active->count) {
@@ -569,7 +572,7 @@ static int motion_stop_group(rf_motion_playback_state *state, const rf_motion_pl
     if (active->count>16 || (active->count && !resources)) return RF_RANGE;
     for (i=0;i<active->count;++i) {
         int32_t id=active->slots[i].motion;
-        if (id<0 || (uint32_t)id>=resource_count || resources[id].looping>255) return RF_FORMAT;
+        if (id<0 || (uint32_t)id>=resource_count || resources[id].looping>255) return motion_format(__LINE__);
     }
     active->freeze_slot=-1; state->completion.frozen=0;
     if (!loop_byte) active->primary_slot=-1;
@@ -590,7 +593,7 @@ int rf_motion_stop_slot(rf_motion_playback_state *state, int32_t motion)
     uint32_t i;
     if (!state || motion<0 || state->completion.active.count>16) return RF_RANGE;
     for (i=0;i<state->completion.active.count;++i)
-        if (state->completion.active.slots[i].motion<0) return RF_FORMAT;
+        if (state->completion.active.slots[i].motion<0) return motion_format(__LINE__);
     for (i=0;i<state->completion.active.count;++i) if (state->completion.active.slots[i].motion==motion) {
         state->completion.active.slots[i].weight=0;
         state->completion.active.primary_slot=-1;
@@ -604,9 +607,9 @@ int rf_motion_bone_weights(const rf_motion_slot_state *active, const rf_motion_w
 {
     float result[16]={0}, total=0, attenuation=1; uint32_t i; double value; int status;
     if (!active || !weights || active->count>16 || (active->count && !envelopes)) return RF_RANGE;
-    if (active->primary_slot < -1 || active->primary_slot>=(int32_t)active->count) return RF_FORMAT;
+    if (active->primary_slot < -1 || active->primary_slot>=(int32_t)active->count) return motion_format(__LINE__);
     for (i=0;i<active->count;++i)
-        if (!rf_finite_float(active->slots[i].weight) || active->slots[i].weight<0) return RF_FORMAT;
+        if (!rf_finite_float(active->slots[i].weight) || active->slots[i].weight<0) return motion_format(__LINE__);
     if (active->primary_slot>=0 && active->slots[active->primary_slot].weight!=0) {
         i=(uint32_t)active->primary_slot;
         status=sample_weight_extended(&envelopes[i],active->slots[i].tick,0,&value);
@@ -669,7 +672,7 @@ int rf_motion_interpolate_rotation(const int16_t a[4], const int16_t b[4], float
         double angle = acos((double)dot);
         float rounded_angle = (float)angle;
         float reciprocal = (float)(1.0 / sin(angle));
-        if (!isfinite(angle) || !rf_finite_float(reciprocal)) return RF_FORMAT;
+        if (!isfinite(angle) || !rf_finite_float(reciprocal)) return motion_format(__LINE__);
         wa = sin((1.0 - t) * rounded_angle) * reciprocal;
         wb = sin((double)t * rounded_angle) * reciprocal;
     }
@@ -733,7 +736,7 @@ int rf_motion_sample_rotation(const rf_motion_rotation_key *keys, uint32_t count
     if (!out || (count && !keys)) return RF_RANGE;
     for (i = 0; i < count; ++i) {
         if ((i && keys[i].tick <= keys[i-1].tick) || keys[i].incoming < 0 || keys[i].outgoing < 0)
-            return RF_FORMAT;
+            return motion_format(__LINE__);
     }
     if (!count) { memcpy(out,result,sizeof(result)); return RF_OK; }
     if (count == 1) memcpy(packed,keys[0].packed,sizeof(packed));
@@ -764,9 +767,9 @@ int rf_motion_sample_position(const rf_motion_position_key *keys, uint32_t count
     float result[3] = {0,0,0}, t;
     if (!out || (count && !keys)) return RF_RANGE;
     for (i = 0; i < count; ++i) {
-        if (i && keys[i].tick <= keys[i-1].tick) return RF_FORMAT;
+        if (i && keys[i].tick <= keys[i-1].tick) return motion_format(__LINE__);
         for (c = 0; c < 3; ++c)
-            if (!rf_finite_float(keys[i].position[c]) || !rf_finite_float(keys[i].incoming[c]) || !rf_finite_float(keys[i].outgoing[c])) return RF_FORMAT;
+            if (!rf_finite_float(keys[i].position[c]) || !rf_finite_float(keys[i].incoming[c]) || !rf_finite_float(keys[i].outgoing[c])) return motion_format(__LINE__);
     }
     if (!count) { memcpy(out, result, sizeof(result)); return RF_OK; }
     if (tick <= keys[0].tick) { memcpy(out, keys[0].position, sizeof(result)); return RF_OK; }
@@ -787,7 +790,7 @@ int rf_motion_interpolate_position(const rf_motion_position_key *previous, const
     if (!previous || !next || !out || !rf_finite_float(t) || t<0 || t>1) return RF_RANGE;
     for (c=0;c<3;++c)
         if (!rf_finite_float(previous->position[c]) || !rf_finite_float(previous->outgoing[c]) ||
-            !rf_finite_float(next->position[c]) || !rf_finite_float(next->incoming[c])) return RF_FORMAT;
+            !rf_finite_float(next->position[c]) || !rf_finite_float(next->incoming[c])) return motion_format(__LINE__);
     s = 1.0f - t;
     for (c = 0; c < 3; ++c) {
         float a = previous->position[c], b = previous->outgoing[c];

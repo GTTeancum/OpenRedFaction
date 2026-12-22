@@ -157,6 +157,7 @@ static int scene_precision_step(scene_stream *stream,uint32_t frame,scene_precis
             status=scene_driller_projectile_damage(&vehicle_contact,campaign_player_object.handle,
                 rail?r->base:sniper_damage,rail?r->kind:sniper_kind,frame,&handled,&applied);if(status)return status;
             if(handled && audio_contact)scene_weapon_impact_audio_contact(weapon,-1,vehicle_contact.hit.point);
+            if(handled && rail)scene_rail_object_hit(vehicle_contact.hit.point,r->path,0,r->base);
         }else if(!rail)scene_weapon_impact_world(stream,weapon,position,delta,vehicle_contact.hit.fraction);
         if(!rail)return RF_OK;
     }
@@ -201,6 +202,7 @@ static int scene_precision_step(scene_stream *stream,uint32_t frame,scene_precis
         status=rf_scene_npc_damage(handle,&request,1,bits,&effects,&amount);
         if(!status)status=feedback.status;if(status)return status;
         scene_weapon_impact_audio_contact(weapon,(int32_t)owner->collision_material,point);
+        if(rail)scene_rail_object_hit(point,r->path,owner->collision_material==3,request.amount);
         if(amount>0){
             combat_hit_frame=frame;campaign_combat_event(frame,0,handle,amount,owner->damage.effects.health);
             if(!campaign_npc_ai_suppressed(owner) && !owner->combat_alert && owner->view.weapons[0]>=0){

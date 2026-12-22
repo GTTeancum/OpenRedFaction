@@ -248,7 +248,7 @@ uint32_t rf_scene_player_context[4]; /* harness: live player, exchanges, store b
 /* Exchange the live player globals with the parked block. */
 static void scene_player_exchange(void)
 {
-    static uint8_t temporary[4096];uint8_t *store=scene_player_store;uint32_t i,j,n;
+    static uint8_t temporary[4096];uint8_t *store=scene_player_store;uint32_t i,j,n;uint64_t t0=scene_split_clock();
     for(i=0;i<sizeof(scene_player_regions)/sizeof(scene_player_regions[0]);i++){
         uint8_t *live=(uint8_t *)scene_player_regions[i].address;
         for(j=0;j<scene_player_regions[i].bytes;j+=n){
@@ -257,7 +257,7 @@ static void scene_player_exchange(void)
         }
         store+=scene_player_regions[i].bytes;
     }
-    rf_scene_player_context[0]^=1u;++rf_scene_player_context[1];rf_scene_player_context[2]=SCENE_PLAYER_STORE_BYTES;
+    rf_scene_player_context[0]^=1u;++rf_scene_player_context[1];rf_scene_player_context[2]=SCENE_PLAYER_STORE_BYTES;scene_split_cycles[6]+=scene_split_clock()-t0;
 }
 /* Make player slot (0 or 1) live. */
 __attribute__((unused)) static void scene_player_select(uint32_t slot)

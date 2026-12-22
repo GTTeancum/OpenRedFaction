@@ -172,6 +172,86 @@ static void scene_weapon_impact_visual_contact(scene_stream *stream,int32_t weap
         if(status){scene_weapon_impact_visual_error(status);return;}
     }
 }
+/* Driller bit contact (421310 -> 4c8a10): each $Impact Vclip emits
+ * particle_count*radius(1.0) particles at the contact every contact frame.
+ * Authored directions (sparks <0,0,1>, rocks <0,1,0>) are taken in a contact
+ * frame whose forward is the surface normal and whose up follows world up;
+ * births are spread through the authored spawn radius. The original vclip
+ * orientation source is not yet traced; this frame is port policy. */
+static void scene_drill_impact_visual(scene_stream *stream,const float point[3],const float normal_in[3])
+{
+    scene_weapon_impact_visual_owner *v=scene_weapon_impact_visual;rf_collision_room_location location;
+    float normal[3],up[3]={0,1,0},right[3],probe[3];double squared=0,dot;uint32_t i,k,n,room,index;int status;
+    if(!v||!v->drill_ready||!stream||!stream->particles.state||!stream->collision||!point||!normal_in)return;
+    for(i=0;i<3;i++){if(!isfinite(point[i])||!isfinite(normal_in[i]))return;squared+=(double)normal_in[i]*normal_in[i];}
+    if(!(squared>1e-12))return;
+    for(i=0;i<3;i++){normal[i]=(float)(normal_in[i]/sqrt(squared));probe[i]=point[i]+normal[i]*.001f;}
+    status=rf_geometry_collision_world_locate(stream->collision,probe,&location);
+    if(status){scene_weapon_impact_visual_error(status);return;}room=location.room;
+    if(room==UINT32_MAX||room>=stream->collision->room_count)return;
+    if(stream->collision->contains_liquid&&stream->collision->contains_liquid[room])return;
+    if(fabsf(normal[1])>.99f){up[1]=0;up[2]=1;}
+    dot=(double)up[0]*normal[0]+(double)up[1]*normal[1]+(double)up[2]*normal[2];squared=0;
+    for(i=0;i<3;i++){up[i]-=(float)(dot*normal[i]);squared+=(double)up[i]*up[i];}
+    for(i=0;i<3;i++)up[i]=(float)(up[i]/sqrt(squared));
+    right[0]=up[1]*normal[2]-up[2]*normal[1];right[1]=up[2]*normal[0]-up[0]*normal[2];right[2]=up[0]*normal[1]-up[1]*normal[0];
+    for(k=0;k<2;k++){
+        const rf_particle_definition *d=&v->drill[k].particle;rf_particle_spawn p;float axis[3],length=0,speed;
+        uint32_t texture=v->materials.slot_texture[7+k];
+        if(texture>=v->materials.count)continue;
+        for(i=0;i<3;i++){axis[i]=d->direction[0]*right[i]+d->direction[1]*up[i]+d->direction[2]*normal[i];length+=axis[i]*axis[i];}
+        if(!(length>1e-12f))memcpy(axis,normal,12);else for(i=0;i<3;i++)axis[i]/=sqrtf(length);
+        for(n=0;n<(uint32_t)v->drill[k].particle_count;n++){
+            float offset[3],r2;
+            scene_weapon_impact_visual_packet(d,texture,&p);
+            do{r2=0;for(i=0;i<3;i++){offset[i]=scene_weapon_impact_visual_range(&v->random,-1,1);r2+=offset[i]*offset[i];}}while(r2>1);
+            for(i=0;i<3;i++)p.position[i]=point[i]+normal[i]*.05f+offset[i]*d->spawn_radius;
+            status=rf_particle_cone_oriented(axis,d->direction_random,&v->random,p.velocity);if(status){scene_weapon_impact_visual_error(status);return;}
+            speed=scene_weapon_impact_visual_range(&v->random,d->min_velocity,d->max_velocity);
+            for(i=0;i<3;i++)p.velocity[i]*=speed;
+            p.radius=scene_weapon_impact_visual_range(&v->random,d->min_radius,d->max_radius);
+            p.life=scene_weapon_impact_visual_range(&v->random,d->min_life,d->max_life);
+            status=rf_particle_pool_create(&stream->particles.state->particles,0,&p,UINT32_MAX,room+1,0,&v->random,&index);
+            if(status==RF_NOT_FOUND){++rf_scene_weapon_impact_visual[5];continue;}
+            if(status){scene_weapon_impact_visual_error(status);return;}
+            ++rf_scene_weapon_impact_visual[3];
+        }
+    }
+}
+/* GeoMod request smoke (437230): six emitters from emitters.tbl
+ * "geomod smoke in driller" (Driller, request flag 0x20) at the request
+ * position, each with fields +0x44=.7r and +0x48=r where r is template
+ * radius times request scale; read here as min/max particle radius (field
+ * offsets inferred from the 132-byte emitter layout with a 4-byte header).
+ * 437180 deletes the emitters when the carve starts, normally the next
+ * frame for the Driller, so each leaves its initial emission: one puff. */
+static void scene_drill_bite_smoke(scene_stream *stream,const float center[3],float r)
+{
+    scene_weapon_impact_visual_owner *v=scene_weapon_impact_visual;const rf_particle_definition *d;
+    rf_collision_room_location location;uint32_t texture,n,i,index;int status;
+    if(!v||!v->tunnel_smoke_ready||!stream||!stream->particles.state||!stream->collision||!center||!isfinite(r)||r<=0||r>32)return;
+    for(i=0;i<3;i++)if(!isfinite(center[i]))return;
+    d=&v->tunnel_smoke;texture=v->materials.slot_texture[6];if(texture>=v->materials.count)return;
+    status=rf_geometry_collision_world_locate(stream->collision,center,&location);
+    if(status||location.room==UINT32_MAX||location.room>=stream->collision->room_count)return;
+    for(n=0;n<6;n++){
+        rf_particle_spawn p;float offset[3],r2,dir[3],length=0,speed;
+        scene_weapon_impact_visual_packet(d,texture,&p);
+        p.color=0xc8ffffffu; /* 50cc40(255,255,255,200) */
+        do{r2=0;for(i=0;i<3;i++){offset[i]=scene_weapon_impact_visual_range(&v->random,-1,1);r2+=offset[i]*offset[i];}}while(r2>1);
+        for(i=0;i<3;i++){p.position[i]=center[i]+offset[i]*d->spawn_radius;dir[i]=d->direction[i];length+=dir[i]*dir[i];}
+        if(!(length>1e-12f)){dir[0]=0;dir[1]=1;dir[2]=0;}else for(i=0;i<3;i++)dir[i]/=sqrtf(length);
+        status=rf_particle_cone_oriented(dir,d->direction_random,&v->random,p.velocity);if(status){scene_weapon_impact_visual_error(status);return;}
+        speed=scene_weapon_impact_visual_range(&v->random,d->min_velocity,d->max_velocity);
+        for(i=0;i<3;i++)p.velocity[i]*=speed;
+        p.radius=scene_weapon_impact_visual_range(&v->random,.7f*r,r);
+        p.life=scene_weapon_impact_visual_range(&v->random,d->min_life,d->max_life);
+        status=rf_particle_pool_create(&stream->particles.state->particles,0,&p,UINT32_MAX,location.room+1,0,&v->random,&index);
+        if(status==RF_NOT_FOUND){++rf_scene_weapon_impact_visual[5];continue;}
+        if(status){scene_weapon_impact_visual_error(status);return;}
+        ++rf_scene_weapon_impact_visual[4];
+    }
+}
 /* Shared actual ordered-world feedback receipt, moved from the existing
  * audio-only helper. Keep its query0x26, target limit and audio path unchanged;
  * optional visual admission is independent of PCM admission. One ray result

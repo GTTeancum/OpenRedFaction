@@ -3,11 +3,12 @@
  * installed source evidence; port-specific prompts deliberately remain English. */
 #define SCENE_TEXT_LABEL_BYTES 64u
 static const uint32_t scene_text_ids[]={42,43,986,788,85,86,87,88,123,138,143,135,
-    124,156,983,145,146,147,148,149,150,151,152,153,154,169,170,202,820,821,590,59};
+    124,156,983,145,146,147,148,149,150,151,152,153,154,169,170,202,820,821,590,59,
+    0 /* Driller worn bits, 421310 -> 4383c0 */};
 #define SCENE_TEXT_COUNT (sizeof(scene_text_ids)/sizeof(scene_text_ids[0]))
 static char scene_text_labels[SCENE_TEXT_COUNT][SCENE_TEXT_LABEL_BYTES];
 static uint32_t scene_text_language,scene_text_profile;
-/* Reuse exactly the same32 slots. Each draw owns one page-family profile;
+/* Reuse exactly the same slots. Each draw owns one page-family profile;
  * no label pointer survives a profile switch or language reconfiguration. */
 static uint32_t scene_text_slot_id(uint32_t slot)
 {
@@ -52,6 +53,7 @@ static uint32_t scene_text_label_limit(uint32_t id)
 {
     if(id>=145 && id<=154)return 17;
     if(id==169 || id==170)return 9;
+    if(id==0)return SCENE_TEXT_LABEL_BYTES-1;
     return 24;
 }
 static int scene_text_quoted(const char *p,char out[SCENE_TEXT_LABEL_BYTES])

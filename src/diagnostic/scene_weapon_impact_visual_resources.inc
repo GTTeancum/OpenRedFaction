@@ -18,6 +18,11 @@ typedef struct scene_weapon_impact_visual_instance {
 } scene_weapon_impact_visual_instance;
 typedef struct scene_weapon_impact_visual_owner {
     rf_explosion_definition definitions[3];rf_vclip_definition smoke;
+    /* Driller weapons.tbl $Impact Vclips: drill_particles_sparks, _rocks
+     * (material slots 7 and 8). Optional: guns keep working without them. */
+    rf_vclip_definition drill[2];uint32_t drill_ready;
+    /* emitters.tbl "geomod smoke in driller" (437230); shares gatsmoke's smokedark2.tga slot. */
+    rf_particle_definition tunnel_smoke;uint32_t tunnel_smoke_ready;
     rf_explosion_materials materials;
     scene_weapon_impact_visual_profile profiles[64];
     scene_weapon_impact_visual_instance instances[SCENE_WEAPON_IMPACT_VISUAL_INSTANCES];
@@ -203,8 +208,39 @@ static void scene_weapon_impact_visual_open(rf_vpp *tables,rf_vpp *maps,uint32_t
     used+=(uint32_t)sizeof(*combined);
     for(i=0;i<3;i++){combined->emitters[i*2]=v->definitions[i].emitters[0];combined->emitters[i*2+1]=v->definitions[i].emitters[6];}
     combined->emitters[6]=v->smoke.particle;combined->resolved=127;
+    {static const char *const drill[2]={"drill_particles_sparks","drill_particles_rocks"};
+     uint32_t ok=1;
+     for(i=0;i<2&&ok;i++){
+        const rf_particle_definition *q=&v->drill[i].particle;
+        ok=!rf_vclip_definition_load(tables,drill[i],128u*1024u,v->drill+i)&&v->drill[i].has_particle&&
+            v->drill[i].particle_count>0&&v->drill[i].particle_count<=4&&!q->flags.secondary&&
+            isfinite(q->min_life)&&q->min_life>=.001f&&isfinite(q->max_life)&&q->max_life>=q->min_life&&q->max_life<=2&&
+            isfinite(q->min_radius)&&q->min_radius>=0&&isfinite(q->max_radius)&&q->max_radius>=q->min_radius&&q->max_radius<=1&&
+            isfinite(q->min_velocity)&&q->min_velocity>=0&&isfinite(q->max_velocity)&&q->max_velocity>=q->min_velocity&&q->max_velocity<=16&&
+            isfinite(q->direction_random)&&q->direction_random>=-1&&q->direction_random<=1&&
+            isfinite(q->spawn_radius)&&q->spawn_radius>=0&&q->spawn_radius<=4&&
+            isfinite(q->gravity_scale)&&fabsf(q->gravity_scale)<=4&&isfinite(q->growth)&&fabsf(q->growth)<=2;
+        if(ok)combined->emitters[7+i]=*q;
+     }
+     if(ok){combined->resolved=511;v->drill_ready=1;}
+     if(ok&&!rf_emitter_definition_load(tables,"geomod smoke in driller",128u*1024u,&v->tunnel_smoke)&&
+        scene_weapon_impact_visual_equal(v->tunnel_smoke.bitmap,v->smoke.particle.bitmap)&&!v->tunnel_smoke.flags.secondary&&
+        isfinite(v->tunnel_smoke.min_life)&&v->tunnel_smoke.min_life>=.001f&&isfinite(v->tunnel_smoke.max_life)&&
+        v->tunnel_smoke.max_life>=v->tunnel_smoke.min_life&&v->tunnel_smoke.max_life<=4&&
+        isfinite(v->tunnel_smoke.min_velocity)&&isfinite(v->tunnel_smoke.max_velocity)&&
+        v->tunnel_smoke.max_velocity>=v->tunnel_smoke.min_velocity&&v->tunnel_smoke.max_velocity<=16&&
+        isfinite(v->tunnel_smoke.spawn_radius)&&v->tunnel_smoke.spawn_radius>=0&&v->tunnel_smoke.spawn_radius<=8&&
+        isfinite(v->tunnel_smoke.growth)&&fabsf(v->tunnel_smoke.growth)<=4&&
+        isfinite(v->tunnel_smoke.gravity_scale)&&fabsf(v->tunnel_smoke.gravity_scale)<=4)v->tunnel_smoke_ready=1;}
     status=rf_explosion_materials_open(&v->materials,combined,maps,map_count,
-        SCENE_WEAPON_IMPACT_VISUAL_BUDGET-used);if(status)goto done;
+        SCENE_WEAPON_IMPACT_VISUAL_BUDGET-used);
+    if(status&&v->drill_ready){
+        /* Drill textures missing or over budget: keep the gun effects. */
+        v->drill_ready=0;combined->resolved=127;
+        status=rf_explosion_materials_open(&v->materials,combined,maps,map_count,
+            SCENE_WEAPON_IMPACT_VISUAL_BUDGET-used);
+    }
+    if(status)goto done;
     /* The material owner's inline bytes are already counted in *v. Counting
      * them twice in peak is conservative and reserves allocator overhead. */
     if(used+v->materials.resident_bytes>peak)peak=used+v->materials.resident_bytes;

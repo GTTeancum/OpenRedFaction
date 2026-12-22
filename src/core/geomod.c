@@ -1268,7 +1268,11 @@ static int polygon_subtract_tracked_policy(const rf_geomod_vertex *vertices,uint
         for(j=0;j<2;j++)if(!isfinite(vertices[i].uv[j]))return RF_FORMAT;
     }
     for(j=0;j<3;j++)normal_length+=normal[j]*normal[j];
-    if(!isfinite(normal_length) || normal_length<=1e-24)return RF_FORMAT;
+    if(!isfinite(normal_length))return RF_FORMAT;
+    /* Zero-area fragment (all corners collinear), left by overlapping jagged
+     * cutters: it is no surface, so it contributes nothing. Previously this
+     * refused the whole cut (Driller bites at slight angles, December 18). */
+    if(normal_length<=1e-24){*vertex_count=0;*fragment_count=0;return RF_OK;}
     /* A separating plane proves no intersection before other planes can
      * needlessly fragment a distant polygon. Coplanar policy still runs below. */
     for(i=0;i<plane_count;i++) {
@@ -1526,6 +1530,21 @@ static void reverse_vertices(rf_geomod_vertex *vertices,uint32_t count)
 }
 
 static int collision_mesh_face(const rf_geomod_mesh_view *,uint32_t,const rf_collision_face_filter *,rf_collision_face *);
+/* Edge (convexity) slack for collision admission. Authored and partitioned
+ * faces keep the strict 1e-5; meshes the cut pipeline itself generated use
+ * the same drift allowance as the plane test, because corners rebuilt from
+ * three support planes of overlapping Driller bites land up to ~7e-5 outside
+ * an edge, and one such face refused every later bite on that wall. The
+ * whole terrain rebuild (terrain_prepare) runs generated, which also covers
+ * the convex-piece checks of its repair/partition passes. */
+static int collision_generated_slack;
+static int collision_faces_generated(const rf_geomod_mesh_view *mesh,const rf_collision_face_filter *filters,
+    float (*positions)[3],uint32_t vc,rf_collision_face *faces,uint32_t fc)
+{
+    int status,saved=collision_generated_slack;collision_generated_slack=1;
+    status=rf_geomod_collision_faces(mesh,filters,positions,vc,faces,fc);
+    collision_generated_slack=saved;return status;
+}
 
 /* Join only convex, coplanar neighbors with one common reversed edge and a
  * common affine UV field. This removes partition seams without smoothing the
@@ -1662,6 +1681,156 @@ static int mesh_polygon_bounds_separated(const rf_geomod_mesh_view *mesh,const r
 /* Process one outward face through the cutter union. owner==UINT32_MAX is
  * original terrain; otherwise this is an outward cutter face, reversed only
  * after all exclusions, so the boundary policy sees the cutter's true normal. */
+/* Port fix for star-cut fragmentation (December 18). Subtracting a star
+ * cutter tetrahedron by tetrahedron leaves every tetra plane as a seam across
+ * the surviving surface, so one bite re-sliced earlier surfaces into many
+ * slivers (two Driller bites: 408 cutter faces for ~128 cutter triangles).
+ * The original CSG (4dbc50) does not produce this growth. Here the coplanar
+ * fragments of ONE input polygon are joined back together: T-vertices are
+ * first copied onto collinear edges so shared seams match vertex for vertex,
+ * then fragments sharing a seam chain are joined when the union stays convex.
+ * Only seams interior to the original polygon disappear; every boundary
+ * vertex and its exact coordinates survive, so neighbouring faces still meet
+ * watertight. Edge support IDs follow their edges. Any capacity miss leaves
+ * the fragments unchanged. */
+uint32_t geomod_merge_disabled; /* host comparison switch: 1 turns fragment joining off */
+#define GEOMOD_MERGE_POLYS 96u
+#define GEOMOD_MERGE_STRIDE 32u
+static struct {
+    rf_geomod_vertex v[GEOMOD_MERGE_POLYS][GEOMOD_MERGE_STRIDE];
+    uint16_t e[GEOMOD_MERGE_POLYS][GEOMOD_MERGE_STRIDE];
+    rf_geomod_vertex tv[GEOMOD_MERGE_STRIDE];uint16_t te[GEOMOD_MERGE_STRIDE];
+    uint32_t n[GEOMOD_MERGE_POLYS];uint8_t dead[GEOMOD_MERGE_POLYS],joined[GEOMOD_MERGE_POLYS];
+} geomod_merge;
+uint32_t rf_geomod_merge_stats[4]; /* calls, fragments in, fragments out, skipped */
+static int geomod_point_same(const float *a,const float *b){return a[0]==b[0]&&a[1]==b[1]&&a[2]==b[2];}
+static int geomod_merge_convex(const rf_geomod_vertex *p,uint32_t n,uint32_t u,uint32_t v,double sign)
+{
+    uint32_t k;double area=0;
+    if(n<3)return 0;
+    for(k=0;k<n;k++){
+        const float *a=p[(k+n-1)%n].position,*b=p[k].position,*c=p[(k+1)%n].position;
+        double e1u=(double)b[u]-a[u],e1v=(double)b[v]-a[v],e2u=(double)c[u]-b[u],e2v=(double)c[v]-b[v];
+        double l1=e1u*e1u+e1v*e1v,l2=e2u*e2u+e2v*e2v,cr=(e1u*e2v-e1v*e2u)*sign;
+        if(l1<=0||l2<=0)return 0;
+        if(cr< -1e-6*sqrt(l1*l2))return 0;
+        if(cr<=1e-6*sqrt(l1*l2) && e1u*e2u+e1v*e2v<=0)return 0; /* spike/backtrack */
+        area+=(double)b[u]*c[v]-(double)c[u]*b[v];
+    }
+    /* Same test as collision_mesh_face (every corner inside every edge),
+     * with ten times less slack so later corner rebuilds stay admissible. */
+    for(k=0;k<n;k++){
+        const float *a=p[k].position,*b=p[(k+1)%n].position;uint32_t q;
+        double eu=(double)b[u]-a[u],ev=(double)b[v]-a[v],len=sqrt(eu*eu+ev*ev);
+        for(q=0;q<n;q++){
+            const float *c=p[q].position;
+            if((eu*((double)c[v]-a[v])-ev*((double)c[u]-a[u]))*sign< -1e-6*len)return 0;
+        }
+    }
+    if(!(area*sign>0))return 0;
+    /* Exactly the admission the collision rebuild applies to every face. */
+    {rf_geomod_face face={0,n,0,UINT32_MAX};rf_geomod_mesh_view mesh={p,&face,n,1,0};
+     rf_collision_face_filter filter={0};rf_collision_face bound;
+     if(collision_mesh_face(&mesh,0,&filter,&bound))return 0;}
+    return 1;
+}
+static void geomod_merge_fragments(rf_geomod_multi_work *work,uint32_t *bank_io,uint32_t *pieces_io,
+    const rf_geomod_vertex *source,uint32_t source_count,int tracked)
+{
+    uint32_t bank=*bank_io,pieces=*pieces_io,next=bank^1,i,j,k,m,u,v,drop=0,total=0,out=0,changed;
+    double normal[3]={0,0,0},sign,best=-1;
+    if(pieces<2)return;
+    ++rf_geomod_merge_stats[0];rf_geomod_merge_stats[1]+=pieces;
+    if(pieces>GEOMOD_MERGE_POLYS){++rf_geomod_merge_stats[3];rf_geomod_merge_stats[2]+=pieces;return;}
+    for(k=0;k<source_count;k++){
+        const float *a=source[k].position,*b=source[(k+1)%source_count].position;
+        normal[0]+=((double)a[1]-b[1])*((double)a[2]+b[2]);normal[1]+=((double)a[2]-b[2])*((double)a[0]+b[0]);
+        normal[2]+=((double)a[0]-b[0])*((double)a[1]+b[1]);
+    }
+    for(k=0;k<3;k++)if(fabs(normal[k])>best){best=fabs(normal[k]);drop=k;}
+    if(!(best>0)){++rf_geomod_merge_stats[3];rf_geomod_merge_stats[2]+=pieces;return;}
+    u=(drop+1)%3;v=(drop+2)%3;sign=normal[drop]>0?1:-1;
+    for(i=0;i<pieces;i++){
+        const rf_geomod_fragment *f=work->fragments[bank]+i;
+        if(f->count>GEOMOD_MERGE_STRIDE){++rf_geomod_merge_stats[3];rf_geomod_merge_stats[2]+=pieces;return;}
+        memcpy(geomod_merge.v[i],work->vertices[bank]+f->first,f->count*sizeof(rf_geomod_vertex));
+        if(tracked)memcpy(geomod_merge.e[i],work->edges[bank]+f->first,f->count*sizeof(uint16_t));
+        else memset(geomod_merge.e[i],0,f->count*sizeof(uint16_t));
+        geomod_merge.n[i]=f->count;geomod_merge.dead[i]=geomod_merge.joined[i]=0;
+    }
+    /* Copy T-vertices onto collinear edges of every other fragment. */
+    for(i=0;i<pieces;i++){
+        uint32_t n=0,nk=geomod_merge.n[i];
+        for(k=0;k<nk;k++){
+            const rf_geomod_vertex *a=geomod_merge.v[i]+k,*b=geomod_merge.v[i]+(k+1)%nk;
+            double du=(double)b->position[u]-a->position[u],dv=(double)b->position[v]-a->position[v],len2=du*du+dv*dv;
+            float ts[GEOMOD_MERGE_STRIDE];const rf_geomod_vertex *ins[GEOMOD_MERGE_STRIDE];uint32_t ni=0,q,w,x;
+            if(n>=GEOMOD_MERGE_STRIDE){++rf_geomod_merge_stats[3];rf_geomod_merge_stats[2]+=pieces;return;}
+            geomod_merge.tv[n]=*a;geomod_merge.te[n++]=geomod_merge.e[i][k];
+            if(!(len2>0))continue;
+            for(q=0;q<pieces;q++)if(q!=i)for(w=0;w<geomod_merge.n[q];w++){
+                const rf_geomod_vertex *c=geomod_merge.v[q]+w;double cu,cv,t,cr;
+                if(geomod_point_same(c->position,a->position)||geomod_point_same(c->position,b->position))continue;
+                cu=(double)c->position[u]-a->position[u];cv=(double)c->position[v]-a->position[v];
+                t=(cu*du+cv*dv)/len2;if(t<=1e-6||t>=1-1e-6)continue;
+                cr=du*cv-dv*cu;if(cr*cr>1e-8*len2)continue; /* farther than 1e-4 from the edge line */
+                {double ad=(double)c->position[drop]-((double)a->position[drop]+t*((double)b->position[drop]-a->position[drop]));
+                 if(fabs(ad)>1e-3)continue;}
+                for(x=0;x<ni;x++)if(geomod_point_same(ins[x]->position,c->position))break;
+                if(x<ni)continue;
+                if(ni==GEOMOD_MERGE_STRIDE){++rf_geomod_merge_stats[3];rf_geomod_merge_stats[2]+=pieces;return;}
+                for(x=ni;x>0 && ts[x-1]>t;x--){ts[x]=ts[x-1];ins[x]=ins[x-1];}
+                ts[x]=(float)t;ins[x]=c;ni++;
+            }
+            for(x=0;x<ni;x++){
+                if(n>=GEOMOD_MERGE_STRIDE){++rf_geomod_merge_stats[3];rf_geomod_merge_stats[2]+=pieces;return;}
+                geomod_merge.tv[n]=*ins[x];geomod_merge.te[n++]=geomod_merge.e[i][k];
+            }
+        }
+        memcpy(geomod_merge.v[i],geomod_merge.tv,n*sizeof(rf_geomod_vertex));
+        memcpy(geomod_merge.e[i],geomod_merge.te,n*sizeof(uint16_t));geomod_merge.n[i]=n;
+    }
+    /* Greedy join across shared seam chains while the union stays convex. */
+    do{
+        changed=0;
+        for(i=0;i<pieces;i++)if(!geomod_merge.dead[i])for(j=i+1;j<pieces;j++)if(!geomod_merge.dead[j]){
+            uint32_t np=geomod_merge.n[i],nq=geomod_merge.n[j],found=0,L,c,n;
+            rf_geomod_vertex *P=geomod_merge.v[i],*Q=geomod_merge.v[j];uint16_t *EP=geomod_merge.e[i],*EQ=geomod_merge.e[j];
+            for(k=0;k<np && !found;k++)for(m=0;m<nq;m++)
+                if(geomod_point_same(P[k].position,Q[(m+1)%nq].position)&&geomod_point_same(P[(k+1)%np].position,Q[m].position)){found=1;break;}
+            if(!found)continue;
+            k--;
+            for(c=0;c<np && geomod_point_same(P[(k+np-1)%np].position,Q[(m+2)%nq].position);c++){k=(k+np-1)%np;m=(m+1)%nq;}
+            for(L=1;L<np && L<nq && geomod_point_same(P[(k+L+1)%np].position,Q[(m+nq-L)%nq].position);L++){}
+            if(np+nq<2*L+3)continue;
+            n=0;
+            for(c=0;c<=np-L;c++){uint32_t x=(k+L+c)%np;geomod_merge.tv[n]=P[x];geomod_merge.te[n]=EP[x];n++;}
+            geomod_merge.te[n-1]=EQ[(m+1)%nq];
+            for(c=0;c+L+1<nq;c++){uint32_t x=(m+2+c)%nq;
+                if(n>=GEOMOD_MERGE_STRIDE){n=0;break;}
+                geomod_merge.tv[n]=Q[x];geomod_merge.te[n]=EQ[x];n++;}
+            if(n<3 || !geomod_merge_convex(geomod_merge.tv,n,u,v,sign))continue;
+            memcpy(P,geomod_merge.tv,n*sizeof(rf_geomod_vertex));memcpy(EP,geomod_merge.te,n*sizeof(uint16_t));
+            geomod_merge.n[i]=n;geomod_merge.dead[j]=1;geomod_merge.joined[i]=1;changed=1;
+        }
+    }while(changed);
+    /* An unjoined fragment leaves exactly as it came: copied T-vertices only
+     * matched seams and may sit up to 1e-4 off its edge. Joined ones passed
+     * the collision admission above. */
+    for(i=0;i<pieces;i++)if(!geomod_merge.dead[i] && !geomod_merge.joined[i]){
+        const rf_geomod_fragment *f=work->fragments[bank]+i;geomod_merge.n[i]=f->count;
+        memcpy(geomod_merge.v[i],work->vertices[bank]+f->first,f->count*sizeof(rf_geomod_vertex));
+        if(tracked)memcpy(geomod_merge.e[i],work->edges[bank]+f->first,f->count*sizeof(uint16_t));
+    }
+    for(i=0;i<pieces;i++)if(!geomod_merge.dead[i]){
+        uint32_t n=geomod_merge.n[i];
+        if(n>RF_GEOMOD_WORK_VERTICES-total || out==RF_GEOMOD_WORK_FRAGMENTS){++rf_geomod_merge_stats[3];rf_geomod_merge_stats[2]+=pieces;return;}
+        memcpy(work->vertices[next]+total,geomod_merge.v[i],n*sizeof(rf_geomod_vertex));
+        if(tracked)memcpy(work->edges[next]+total,geomod_merge.e[i],n*sizeof(uint16_t));
+        work->fragments[next][out++]=(rf_geomod_fragment){total,n};total+=n;
+    }
+    rf_geomod_merge_stats[2]+=out;*bank_io=next;*pieces_io=out;
+}
 static int subtract_history_face_range(rf_geomod_storage *s,const rf_geomod_vertex *vertices,
     uint32_t count,uint32_t material,uint32_t source_face,uint32_t owner,
     const rf_geomod_mesh_view *cutters,uint32_t cutter_count,rf_geomod_multi_work *work,const uint16_t *edges,uint16_t face_id,uint32_t first_cutter,geomod_face_lineage *lineage,uint8_t birth)
@@ -1725,6 +1894,7 @@ static int subtract_history_face_range(rf_geomod_storage *s,const rf_geomod_vert
             }
             bank=next;pieces=next_pieces;
         }
+        if(!(geomod_merge_disabled&1))geomod_merge_fragments(work,&bank,&pieces,vertices,count,edges!=NULL);
     }
     for(i=0;i<pieces;i++) {
         const rf_geomod_fragment *f=work->fragments[bank]+i;
@@ -1769,7 +1939,7 @@ static inline int prepare_chronological_step_clipped(rf_geomod_storage *s,const 
     } else if(count!=1 || cavity || source.face_count>32)return RF_RANGE;
     status=rf_geomod_storage_view(s,&old);if(status)return status;
     if(clip_context) {
-        status=rf_geomod_collision_faces(&old,clip_context->filters,clip_context->positions,clip_context->vertex_capacity,
+        status=collision_faces_generated(&old,clip_context->filters,clip_context->positions,clip_context->vertex_capacity,
             clip_context->faces,clip_context->face_capacity);if(status)return status;
         if(clip_context->source_is_current)for(i=0;i<old.face_count;i++)
             memcpy(work->source_planes[i],clip_context->faces[i].plane,16);
@@ -2001,7 +2171,7 @@ static inline int extract_replay_components(rf_geomod_storage *s,rf_geomod_multi
     if(!view.vertex_count && !view.face_count){*removed=0;return RF_OK;}
     status=rf_geomod_mesh_components(&view,context->filters,scratch,words,labels,&count,&largest);if(status)return status;
     if(count<2){*removed=0;return RF_OK;}
-    status=rf_geomod_collision_faces(&view,context->filters,context->positions,context->vertex_capacity,
+    status=collision_faces_generated(&view,context->filters,context->positions,context->vertex_capacity,
         context->faces,context->face_capacity);if(status)return status;
     /* The graph scratch is no longer needed; reuse it for the acceptance plan.
      * Largest is swapped with the last raw label before ordered extraction. */
@@ -2349,7 +2519,10 @@ static int collision_mesh_face(const rf_geomod_mesh_view *mesh,uint32_t index,
     for(j=0;j<3;j++)plane[j]=normal[j]/length;
     plane[3]=0;for(j=0;j<3;j++)plane[3]-=plane[j]*mesh->vertices[f->first].position[j];
     for(j=0;j<3;j++)extent=fmax(extent,fmax(fabs((double)value.minimum[j]),fabs((double)value.maximum[j])));
-    tolerance=1e-5+extent*2.4e-7;
+    /* Corners rebuilt from three support planes of overlapping jagged
+     * cutters drift up to ~1e-4 at level scale (Driller bites): admit that
+     * off the plane (was 1e-5). */
+    tolerance=1.5e-4+extent*2.4e-7;
     for(i=0;i<f->count;i++) {
         const float *a=mesh->vertices[f->first+i].position,*b=mesh->vertices[f->first+(i+1)%f->count].position;
         double distance=plane[3],edge[3],size=0;uint32_t k;
@@ -2359,7 +2532,7 @@ static int collision_mesh_face(const rf_geomod_mesh_view *mesh,uint32_t index,
         for(k=0;k<f->count;k++) {
             const float *p=mesh->vertices[f->first+k].position;double inward=0;
             for(j=0;j<3;j++)inward+=plane[j]*(edge[(j+1)%3]*(p[(j+2)%3]-a[(j+2)%3])-edge[(j+2)%3]*(p[(j+1)%3]-a[(j+1)%3]));
-            if(inward< -1e-5*sqrt(size))return RF_FORMAT;
+            if(inward< -(collision_generated_slack?tolerance:1e-5)*sqrt(size))return RF_FORMAT;
         }
     }}
     value.count=f->count;value.filter=*filter;value.triangle_surface=1;*out=value;return RF_OK;
@@ -2678,6 +2851,8 @@ struct rf_geomod_terrain {
     rf_geomod_face cut_faces[RF_GEOMOD_CUT_LIMIT][RF_GEOMOD_STAR_FACE_LIMIT];
     rf_geomod_mesh_view cuts[RF_GEOMOD_CUT_LIMIT];
     float kernels[RF_GEOMOD_CUT_LIMIT][3];uint32_t star_mask,mapping_width,mapping_height;
+    uint32_t fold_mask; /* Driller bites/folded tunnel hulls that may be folded (saved as cut flag bit1) */
+    uint32_t fold_window; /* cut count at which the last bite needed a fold; 0 unknown (not saved) */
     rf_collision_face_filter original_filters[RF_GEOMOD_SOURCE_FACE_LIMIT],generated_filter,*filters;
     rf_collision_face *faces[2];float (*positions[2])[3];rf_collision_tree tree;
     uint32_t bank,count,cavity,vc,fc,base_bytes,budget,peak_bytes;
@@ -2732,7 +2907,7 @@ static int terrain_bind(rf_geomod_terrain *t,const rf_geomod_mesh_view *mesh,uin
             t->filters[i]=t->original_filters[j];
         }
     }
-    status=rf_geomod_collision_faces(mesh,t->filters,t->positions[bank],t->vc,t->faces[bank],t->fc);if(status)return status;
+    status=collision_faces_generated(mesh,t->filters,t->positions[bank],t->vc,t->faces[bank],t->fc);if(status)return status;
     used=t->base_bytes+t->tree.allocated_bytes;
     if(used>t->budget)return RF_RANGE;
     status=rf_collision_tree_open_scratch(t->faces[bank],mesh->face_count,t->budget-used,tree,t->work.vertices,sizeof(t->work.vertices));if(status)return status;
@@ -2900,7 +3075,7 @@ static void terrain_abort(rf_geomod_terrain *t,terrain_pending *pending)
 /* Last refused rebuild: stage (1 cut planes, 2 chronological mesh, 3 storage,
  * 4 collision bind), status, cut count. Observational only. */
 uint32_t rf_geomod_prepare_failure[3];
-static int terrain_prepare(rf_geomod_terrain *t,uint32_t count,terrain_pending *pending)
+static int terrain_prepare_generated(rf_geomod_terrain *t,uint32_t count,terrain_pending *pending)
 {
     uint32_t c,stage=1;int status;memset(pending,0,sizeof(*pending));pending->bank=t->bank^1;pending->count=count;
     for(c=0;c<count;c++) {
@@ -2931,6 +3106,12 @@ static int terrain_prepare(rf_geomod_terrain *t,uint32_t count,terrain_pending *
 failed:
     rf_geomod_prepare_failure[0]=stage;rf_geomod_prepare_failure[1]=(uint32_t)status;rf_geomod_prepare_failure[2]=count;
     terrain_abort(t,pending);return status;
+}
+static int terrain_prepare(rf_geomod_terrain *t,uint32_t count,terrain_pending *pending)
+{
+    int status,saved=collision_generated_slack;collision_generated_slack=1;
+    status=terrain_prepare_generated(t,count,pending);
+    collision_generated_slack=saved;return status;
 }
 static int terrain_commit(rf_geomod_terrain *t,terrain_pending *pending)
 {
@@ -2965,7 +3146,7 @@ int rf_geomod_terrain_cut_box_checked(rf_geomod_terrain *t,const float center[3]
         lo[j]=center[j]-extent[j];hi[j]=center[j]+extent[j];
         if(!isfinite(lo[j]) || !isfinite(hi[j]) || lo[j]>=hi[j])return RF_FORMAT;
     }
-    slot=t->count;t->star_mask&=~(1u<<slot);
+    slot=t->count;t->star_mask&=~(1u<<slot);t->fold_mask&=~(1u<<slot);
     for(axis=0;axis<3;axis++)for(side=0;side<2;side++) {
         uint32_t face=axis*2+side,a=(axis+1)%3,b=(axis+2)%3;
         t->cut_faces[slot][face]=(rf_geomod_face){face*4,4,material,UINT32_MAX};
@@ -2992,7 +3173,7 @@ int rf_geomod_terrain_cut_convex(rf_geomod_terrain *t,const rf_geomod_mesh_view 
     memcpy(t->cut_vertices[slot],cutter->vertices,cutter->vertex_count*sizeof(*cutter->vertices));
     memcpy(t->cut_faces[slot],cutter->faces,cutter->face_count*sizeof(*cutter->faces));
     for(i=0;i<cutter->face_count;i++)t->cut_faces[slot][i].source_face=UINT32_MAX;
-    t->star_mask&=~(1u<<slot);
+    t->star_mask&=~(1u<<slot);t->fold_mask&=~(1u<<slot);
     t->cuts[slot]=(rf_geomod_mesh_view){t->cut_vertices[slot],t->cut_faces[slot],cutter->vertex_count,cutter->face_count,0};
     return terrain_publish(t,t->count+1);
 }
@@ -3011,7 +3192,7 @@ int rf_geomod_terrain_cut_crater(rf_geomod_terrain *t,const float center[3],floa
     if(!t || !center || material==UINT32_MAX || t->count==RF_GEOMOD_CUT_LIMIT)return RF_RANGE;
     if(!isfinite(radius) || radius<=0)return RF_FORMAT;
     for(k=0;k<3;k++)if(!isfinite(center[k]) || !isfinite(center[k]-radius) || !isfinite(center[k]+radius))return RF_FORMAT;
-    slot=t->count;t->star_mask&=~(1u<<slot);
+    slot=t->count;t->star_mask&=~(1u<<slot);t->fold_mask&=~(1u<<slot);
     for(i=0;i<20;i++) {
         float normal[3],a[3],b[3];uint32_t u,v;
         for(k=0;k<3;k++){a[k]=points[triangles[i][1]][k]-points[triangles[i][0]][k];b[k]=points[triangles[i][2]][k]-points[triangles[i][0]][k];}
@@ -3039,7 +3220,7 @@ static int terrain_cut_star_checked(rf_geomod_terrain *t,
     memcpy(t->cut_vertices[slot],cutter->vertices,cutter->vertex_count*sizeof(rf_geomod_vertex));
     memcpy(t->cut_faces[slot],cutter->faces,cutter->face_count*sizeof(rf_geomod_face));
     for(i=0;i<cutter->face_count;i++)t->cut_faces[slot][i].source_face=UINT32_MAX;
-    memcpy(t->kernels[slot],kernel,12);t->star_mask|=1u<<slot;
+    memcpy(t->kernels[slot],kernel,12);t->star_mask|=1u<<slot;t->fold_mask&=~(1u<<slot);
     t->cuts[slot]=(rf_geomod_mesh_view){t->cut_vertices[slot],t->cut_faces[slot],cutter->vertex_count,cutter->face_count,0};
     return terrain_publish_checked(t,t->count+1,check,context);
 }
@@ -3322,6 +3503,81 @@ int rf_geomod_terrain_merge_template_checked(rf_geomod_terrain *t,const rf_geomo
     }
     return status;
 }
+typedef struct terrain_history_copy {
+    rf_geomod_vertex vertices[RF_GEOMOD_CUT_LIMIT][RF_GEOMOD_STAR_VERTEX_LIMIT];
+    rf_geomod_face faces[RF_GEOMOD_CUT_LIMIT][RF_GEOMOD_STAR_FACE_LIMIT];
+    float kernels[RF_GEOMOD_CUT_LIMIT][3];
+    uint32_t vc[RF_GEOMOD_CUT_LIMIT],fc[RF_GEOMOD_CUT_LIMIT],mask,count,fold;
+} terrain_history_copy;
+uint32_t rf_geomod_fold_stats[4]; /* folds, separate bites accepted, refusals after folding, restores */
+/* Fold the two oldest adjacent foldable cutters into one tunnel polytope
+ * (same circumscribing builder as the merge policy) and close the gap. The
+ * committed mesh is NOT republished here; the caller publishes the new list. */
+static int terrain_fold_oldest(rf_geomod_terrain *t,const float basis[9])
+{
+    rf_geomod_vertex vertices[RF_GEOMOD_STAR_VERTEX_LIMIT];rf_geomod_face faces[RF_GEOMOD_STAR_FACE_LIMIT];
+    static double points[2*RF_GEOMOD_STAR_VERTEX_LIMIT][3];
+    float kernel[3];uint32_t i,j,k,n=0,triangles=0,material,low,high;int status;
+    for(i=0;i+1<t->count;i++)if(((t->fold_mask&t->star_mask)>>i&3u)==3u)break;
+    if(i+1>=t->count)return RF_RANGE;
+    for(j=i;j<=i+1;j++)for(k=0;k<t->cuts[j].vertex_count;k++,n++){
+        points[n][0]=t->cut_vertices[j][k].position[0];points[n][1]=t->cut_vertices[j][k].position[1];points[n][2]=t->cut_vertices[j][k].position[2];}
+    material=t->cut_faces[i][0].material;
+    status=tunnel_polytope((const double (*)[3])points,n,basis,material,1,vertices,faces,kernel,&triangles);
+    if(status==RF_RANGE)status=tunnel_polytope((const double (*)[3])points,n,basis,material,0,vertices,faces,kernel,&triangles);
+    if(status)return status;
+    {rf_geomod_mesh_view mesh={vertices,faces,triangles*3,triangles,0};
+     status=star_mesh_planes(&mesh,kernel,t->work.star_planes[i]);if(status)return status;}
+    memcpy(t->cut_vertices[i],vertices,triangles*3*sizeof(*vertices));
+    memcpy(t->cut_faces[i],faces,triangles*sizeof(*faces));memcpy(t->kernels[i],kernel,12);
+    t->cuts[i]=(rf_geomod_mesh_view){t->cut_vertices[i],t->cut_faces[i],triangles*3,triangles,0};
+    for(j=i+1;j+1<t->count;j++){
+        memcpy(t->cut_vertices[j],t->cut_vertices[j+1],t->cuts[j+1].vertex_count*sizeof(rf_geomod_vertex));
+        memcpy(t->cut_faces[j],t->cut_faces[j+1],t->cuts[j+1].face_count*sizeof(rf_geomod_face));
+        memcpy(t->kernels[j],t->kernels[j+1],12);
+        t->cuts[j]=(rf_geomod_mesh_view){t->cut_vertices[j],t->cut_faces[j],t->cuts[j+1].vertex_count,t->cuts[j+1].face_count,0};
+    }
+    low=(1u<<(i+1))-1u;high=~((1u<<(i+2))-1u);
+    t->star_mask=(t->star_mask&low)|((t->star_mask&high)>>1)|(1u<<i);
+    t->fold_mask=(t->fold_mask&low)|((t->fold_mask&high)>>1)|(1u<<i);
+    t->count--;t->cuts[t->count].vertex_count=t->cuts[t->count].face_count=0;
+    ++rf_geomod_fold_stats[0];return RF_OK;
+}
+int rf_geomod_terrain_cut_template_folding(rf_geomod_terrain *t,const rf_geomod_template *shape,
+    const float center[3],const float basis[9],float scale,uint32_t material,
+    const rf_geomod_shallow_limit *limits,uint32_t limit_count,rf_geomod_terrain_check_fn check,void *context)
+{
+    terrain_history_copy *saved;uint32_t i,attempt,folded=0;int status=RF_RANGE;
+    if(!t || !basis)return RF_RANGE;
+    /* Without rollback space, fall back to a plain cut (a full wall refuses). */
+    saved=calloc(1,sizeof(*saved));if(!saved)return rf_geomod_terrain_cut_template_checked(t,shape,center,basis,scale,material,limits,limit_count,check,context);
+    memcpy(saved->vertices,t->cut_vertices,sizeof(saved->vertices));memcpy(saved->faces,t->cut_faces,sizeof(saved->faces));
+    memcpy(saved->kernels,t->kernels,sizeof(saved->kernels));
+    for(i=0;i<RF_GEOMOD_CUT_LIMIT;i++){saved->vc[i]=t->cuts[i].vertex_count;saved->fc[i]=t->cuts[i].face_count;}
+    saved->mask=t->star_mask;saved->fold=t->fold_mask;saved->count=t->count;
+    /* Skip the replay that would fail: last time a wall this full needed a fold. */
+    if(t->fold_window && t->count>=t->fold_window && !terrain_fold_oldest(t,basis))folded=1;
+    for(attempt=0;attempt<4;attempt++){
+        if(t->count<RF_GEOMOD_CUT_LIMIT){
+            status=rf_geomod_terrain_cut_template_checked(t,shape,center,basis,scale,material,limits,limit_count,check,context);
+            if(!status){t->fold_mask|=1u<<(t->count-1);++rf_geomod_fold_stats[1];t->fold_window=folded?t->count:0;break;}
+            if(status!=RF_RANGE)break;
+        }
+        /* Wall full: fold the oldest Driller bites behind the drill. */
+        status=terrain_fold_oldest(t,basis);if(status)break;
+        folded=1;status=RF_RANGE;
+    }
+    if(status && folded){
+        /* The committed mesh still matches the saved list: restore it. */
+        memcpy(t->cut_vertices,saved->vertices,sizeof(saved->vertices));memcpy(t->cut_faces,saved->faces,sizeof(saved->faces));
+        memcpy(t->kernels,saved->kernels,sizeof(saved->kernels));
+        for(i=0;i<RF_GEOMOD_CUT_LIMIT;i++)
+            t->cuts[i]=(rf_geomod_mesh_view){t->cut_vertices[i],t->cut_faces[i],saved->vc[i],saved->fc[i],0};
+        t->star_mask=saved->mask;t->fold_mask=saved->fold;t->count=saved->count;
+        ++rf_geomod_fold_stats[2];++rf_geomod_fold_stats[3];
+    }
+    free(saved);return status;
+}
 int rf_geomod_terrain_cut_template_limits(rf_geomod_terrain *t,const rf_geomod_template *shape,
     const float center[3],const float basis[9],float scale,uint32_t material,
     const rf_geomod_shallow_limit *limits,uint32_t limit_count)
@@ -3336,12 +3592,6 @@ int rf_geomod_terrain_cut_template(rf_geomod_terrain *t,const rf_geomod_template
     return rf_geomod_terrain_cut_template_scale(t,shape,center,basis,radius/shape->radius,material);
 }
 /* Portable committed-cutter checkpoint. Scratch doubles as rollback storage. */
-typedef struct terrain_history_copy {
-    rf_geomod_vertex vertices[RF_GEOMOD_CUT_LIMIT][RF_GEOMOD_STAR_VERTEX_LIMIT];
-    rf_geomod_face faces[RF_GEOMOD_CUT_LIMIT][RF_GEOMOD_STAR_FACE_LIMIT];
-    float kernels[RF_GEOMOD_CUT_LIMIT][3];
-    uint32_t vc[RF_GEOMOD_CUT_LIMIT],fc[RF_GEOMOD_CUT_LIMIT],mask,count;
-} terrain_history_copy;
 static void history_u32(unsigned char *p,uint32_t v)
 {p[0]=(unsigned char)v;p[1]=(unsigned char)(v>>8);p[2]=(unsigned char)(v>>16);p[3]=(unsigned char)(v>>24);}
 static void history_float(unsigned char *p,float v)
@@ -3361,7 +3611,9 @@ int rf_geomod_terrain_history_encode(const rf_geomod_terrain *t,void *data,uint3
     history_u32(p+16,t->cavity);history_u32(p+20,t->mapping_width);history_u32(p+24,t->mapping_height);p+=28;
     for(i=0;i<t->count;i++) {
         uint32_t star=(t->star_mask>>i)&1;
-        history_u32(p,star);history_u32(p+4,t->cuts[i].vertex_count);history_u32(p+8,t->cuts[i].face_count);
+        /* bit1: Driller bite or folded tunnel (port extension; old readers
+         * reject it, old saves never carry it). */
+        history_u32(p,star|(star?((t->fold_mask>>i)&1u)<<1:0));history_u32(p+4,t->cuts[i].vertex_count);history_u32(p+8,t->cuts[i].face_count);
         for(k=0;k<3;k++)history_float(p+12+k*4,star?t->kernels[i][k]:0);p+=24;
         for(j=0;j<t->cuts[i].vertex_count;j++,p+=20) {
             for(k=0;k<3;k++)history_float(p+k*4,t->cut_vertices[i][j].position[k]);
@@ -3390,6 +3642,7 @@ static void history_exchange(rf_geomod_terrain *t,terrain_history_copy *h)
         t->cuts[i].vertices=t->cut_vertices[i];t->cuts[i].faces=t->cut_faces[i];t->cuts[i].generation=0;
     }
     v=t->star_mask;t->star_mask=h->mask;h->mask=v;
+    v=t->fold_mask;t->fold_mask=h->fold;h->fold=v;
     v=t->count;t->count=h->count;h->count=v;
 }
 static int terrain_history_import(rf_geomod_terrain *t,const void *data,uint32_t bytes,
@@ -3411,6 +3664,7 @@ static int terrain_history_import(rf_geomod_terrain *t,const void *data,uint32_t
         rf_geomod_mesh_view mesh;uint32_t star,n;
         if(left<24){status=RF_FORMAT;goto done;}
         star=geomod_u32(p);h->vc[i]=geomod_u32(p+4);h->fc[i]=geomod_u32(p+8);
+        if(star==3){h->fold|=1u<<i;star=1;}
         if(star>1 || !h->vc[i] || h->vc[i]>(star?RF_GEOMOD_STAR_VERTEX_LIMIT:60u) || h->fc[i]<4 || h->fc[i]>(star?RF_GEOMOD_STAR_FACE_LIMIT:20u)){status=RF_FORMAT;goto done;}
         for(k=0;k<3;k++) {
             h->kernels[i][k]=geomod_float(p+12+k*4);
@@ -3468,7 +3722,7 @@ int rf_geomod_terrain_history_decode(rf_geomod_terrain *t,const void *data,uint3
 int rf_geomod_terrain_adopt(rf_geomod_terrain *t,const rf_geomod_terrain *old)
 {
     rf_geomod_storage *n;const rf_geomod_storage *o;terrain_pending pending;uint32_t i,src,next;int status;
-    if(!t || !old || t==old || t->count || t->star_mask || !t->mesh || !old->mesh || t->mesh->editing || old->mesh->editing)return RF_RANGE;
+    if(!t || !old || t==old || t->count || t->star_mask || t->fold_mask || !t->mesh || !old->mesh || t->mesh->editing || old->mesh->editing)return RF_RANGE;
     n=t->mesh;o=old->mesh;src=o->current;
     if(t->cavity!=old->cavity || t->vc!=old->vc || t->fc!=old->fc || t->mapping_width!=old->mapping_width ||
        t->mapping_height!=old->mapping_height || n->nv[2]!=o->nv[2] || n->nf[2]!=o->nf[2] ||
@@ -3490,13 +3744,13 @@ int rf_geomod_terrain_adopt(rf_geomod_terrain *t,const rf_geomod_terrain *old)
         t->cuts[i].vertex_count=old->cuts[i].vertex_count;t->cuts[i].face_count=old->cuts[i].face_count;
         t->cuts[i].vertices=t->cut_vertices[i];t->cuts[i].faces=t->cut_faces[i];t->cuts[i].generation=0;
     }
-    t->star_mask=old->star_mask;
+    t->star_mask=old->star_mask;t->fold_mask=old->fold_mask;
     memset(&pending,0,sizeof(pending));pending.bank=t->bank^1;pending.count=old->count;
     status=rf_geomod_storage_pending(n,&pending.mesh);
     if(!status)status=terrain_bind(t,&pending.mesh,pending.bank,&pending.tree);
     if(!status)status=terrain_commit(t,&pending);
     if(status) {
-        terrain_abort(t,&pending);t->star_mask=0;
+        terrain_abort(t,&pending);t->star_mask=t->fold_mask=0;
         for(i=0;i<RF_GEOMOD_CUT_LIMIT;i++)t->cuts[i].vertex_count=t->cuts[i].face_count=0;
         return status;
     }

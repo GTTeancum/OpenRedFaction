@@ -602,6 +602,17 @@ int rf_geomod_terrain_cut_template_checked(rf_geomod_terrain *,const rf_geomod_t
  * unchanged. RF_RANGE when there is no star cutter to extend. On any refusal
  * the previous cutter, mesh and collision are restored. Port policy for the
  * stacked-cut limit; the original keeps separate bites. */
+/* Driller bite as its own drill-bit-shaped star cutter (original 421310 keeps
+ * separate bites). When the wall's cutter list or surface capacity is full
+ * (RF_RANGE), the two oldest adjacent Driller bites are folded into one
+ * circumscribing tunnel polytope and the bite is retried (up to four folds).
+ * Port policy for the 64 MiB limit: the newest bites stay real drill-bit
+ * cuts; only bites behind the drill lose their jagged shape. On refusal the
+ * cutter list, mesh and collision are unchanged. Rocket and other cuts are
+ * never folded. Driller bites are saved with history cut flag bit1. */
+int rf_geomod_terrain_cut_template_folding(rf_geomod_terrain *,const rf_geomod_template *,
+    const float center[3],const float basis[9],float scale,uint32_t material,
+    const rf_geomod_shallow_limit *limits,uint32_t count,rf_geomod_terrain_check_fn check,void *context);
 int rf_geomod_terrain_merge_template_checked(rf_geomod_terrain *,const rf_geomod_template *,
     const float center[3],const float basis[9],float scale,uint32_t material,
     const rf_geomod_shallow_limit *limits,uint32_t count,rf_geomod_terrain_check_fn check,void *context);

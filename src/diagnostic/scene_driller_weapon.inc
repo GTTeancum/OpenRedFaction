@@ -15,6 +15,11 @@ typedef struct scene_driller_weapon {
     float damage,fire_seconds,start_seconds,radius;
     float held_seconds,damage_wait,contact_seconds,spin,phase;
     int32_t tags[2];uint32_t held,contact_active,accepted_cuts,contacts,damage_calls;
+    /* Per-tick feedback for the runtime (sounds, impact particles, HUD):
+     * terrain/object contacts this tick that reached the 421310 effect path,
+     * and whether the worn-bit gate (bites>=25) fired instead. */
+    uint32_t feedback_count,worn;float feedback_points[2][3],feedback_normals[2][3];
+    uint32_t bite_shape;float bite_center[3]; /* accepted bite this tick: 1 single, 2 double */
 } scene_driller_weapon;
 typedef struct scene_driller_weapon_backend {
     void *context;
@@ -103,6 +108,7 @@ static int scene_driller_weapon_tick(scene_driller_weapon *state,const rf_static
     memcpy(&speed_limit,&limit_bits,4);
     state->spin=fminf(speed_limit,fmaxf(0,state->spin+dt*speed_limit*(held?1.f:-.5f)));
     state->phase=fmodf(state->phase+dt*state->spin,6.283185307f);
+    state->feedback_count=state->worn=state->bite_shape=0;
     if(!held){state->held=0;state->held_seconds=state->damage_wait=state->contact_seconds=0;state->contact_active=0;return RF_OK;}
     state->held=1;state->held_seconds+=dt;
     if(state->held_seconds<state->start_seconds)return RF_OK;
@@ -112,8 +118,22 @@ static int scene_driller_weapon_tick(scene_driller_weapon *state,const rf_static
         float pose[12],end[3];uint32_t hit=0;
         status=rf_static_model_tag_place(tags,state->tags[i],basis,position,pose);if(status)return status;
         for(k=0;k<3;k++)end[k]=pose[9+k]+3.5f*forward[k];
-        status=backend->trace(backend->context,source,pose+9,end,state->radius,hits+count,&hit);if(status)return status;
-        if(hit){++count;++state->contacts;}
+        /* 421310 sweeps each bit with radius .4 (0x3ecccccd), not the table's
+         * $Collision Radius .2. */
+        status=backend->trace(backend->context,source,pose+9,end,.4f,hits+count,&hit);if(status)return status;
+        if(hit){
+            ++count;++state->contacts;
+            /* 421310: bites>24 -> grind sound and "drill bit maintenance
+             * required" at the first contacting bit, then return: no impact
+             * clips, no contact timer and no cut. */
+            if(state->accepted_cuts>=25){
+                state->worn=1;memcpy(state->feedback_points[0],hits[count-1].hit.point,12);
+                memcpy(state->feedback_normals[0],hits[count-1].hit.normal,12);state->feedback_count=1;
+                break;
+            }
+            memcpy(state->feedback_points[state->feedback_count],hits[count-1].hit.point,12);
+            memcpy(state->feedback_normals[state->feedback_count],hits[count-1].hit.normal,12);++state->feedback_count;
+        }
     }
     if(!count){state->contact_active=0;state->contact_seconds=0;return RF_OK;}
     if(state->damage_wait<=0){
@@ -123,6 +143,7 @@ static int scene_driller_weapon_tick(scene_driller_weapon *state,const rf_static
         }
         state->damage_wait=state->fire_seconds;
     }
+    if(state->worn){state->contact_active=0;state->contact_seconds=0;return RF_OK;}
     for(i=0;i<count;i++)if(hits[i].object==UINT32_MAX){
         ++terrain_count;for(k=0;k<3;k++)center[k]+=hits[i].hit.point[k];
     }
@@ -134,7 +155,7 @@ static int scene_driller_weapon_tick(scene_driller_weapon *state,const rf_static
         center[1]+=.78f;
         status=backend->cut(backend->context,center,basis,terrain_count==2?"bit_driller_double.v3d":"bit_driller_single.v3d",
             (float)terrain_count*10,0x3e,source,&accepted);if(status)return status;
-        if(accepted)++state->accepted_cuts;
+        if(accepted){++state->accepted_cuts;state->bite_shape=terrain_count;memcpy(state->bite_center,center,12);}
         state->contact_active=0;state->contact_seconds=0;
     }
     return RF_OK;

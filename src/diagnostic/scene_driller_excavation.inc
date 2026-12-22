@@ -205,7 +205,7 @@ static int scene_driller_excavate(scene_stream *s,uint32_t frame,rf_geomod_templ
 {
     rf_geomod_region_result region;rf_geomod_shallow_limit limits[2];
     rf_geomod_template *saved;
-    uint32_t count=0,prior[4],serial,i,k,before,merged;uint16_t packed[3];
+    uint32_t count=0,prior[4],serial,i,k,before,merged,tunnel_continues=0;uint16_t packed[3];
     float adjusted[3],radius,requested_scale,kernels_before[4][3];int status;
     if(!accepted || !postwork_status)return RF_RANGE;
     *accepted=0;*postwork_status=RF_OK;
@@ -252,12 +252,16 @@ static int scene_driller_excavate(scene_stream *s,uint32_t frame,rf_geomod_templ
             memcpy(s->drill_tunnel_forward,basis+6,12);s->drill_tunnel_serial=serial;
         }
     }
-    /* A bite near the previous one, along roughly the same heading, extends
-     * that tunnel instead of stacking a cutter (port policy; see geomod.h). */
+    /* Every Driller bite is its own drill-bit cut (folding policy, see
+     * rf_geomod_terrain_cut_template_folding). The old merge-into-one-blob
+     * tunnel is retired; the tunnel bookkeeping above only feeds reports.
+     * A bite near the previous one along the same heading is still counted
+     * as a tunnel continuation for those reports. */
     {double distance=0,heading=0;
      for(k=0;k<3;k++){double d=(double)adjusted[k]-s->drill_tunnel_center[k];distance+=d*d;heading+=(double)basis[6+k]*s->drill_tunnel_forward[k];}
-     s->terrain_merge_request=s->drill_tunnel_mask && s->drill_tunnel_serial==serial &&
-        distance<(double)(1.5f*radius)*(1.5f*radius) && heading>.8;}
+     tunnel_continues=s->drill_tunnel_mask && s->drill_tunnel_serial==serial &&
+        distance<(double)(1.5f*radius)*(1.5f*radius) && heading>.8;
+     s->terrain_merge_request=1;}
     before=scene_drill_tunnel_kernels(s,kernels_before);
     uint32_t clock_start=scene_drill_clock();
     /* Single-source rooms publish the bite over the next frames (see
@@ -269,7 +273,7 @@ static int scene_driller_excavate(scene_stream *s,uint32_t frame,rf_geomod_templ
     scene_terrain_edit_defer_request=s->terrain_source_count<=1;
     status=scene_terrain_authored_template_edit(s,adjusted,basis,region.hardness.scale,limits,count);
     scene_terrain_edit_defer_request=0;
-    merged=s->terrain_merge_request;s->terrain_merge_request=0;
+    merged=tunnel_continues;s->terrain_merge_request=0;
     s->terrain_template=saved; /* Restore before any error/cosmetic work. */
     {uint32_t *row=rf_scene_drill_trace+(status && status!=SCENE_TERRAIN_EDIT_DEFERRED?16:0);
      memcpy(row,center,12);memcpy(row+3,adjusted,12);memcpy(row+6,basis,36);row[15]=shape->face_count;}

@@ -7650,7 +7650,10 @@ static float player_damage_effect(void *context,rf_damage_object *object,float a
     object->health=campaign_player_damage.state.effects.health;object->flags=campaign_player_view.flags_7c;
     campaign_player_view.flags_810=campaign_player_damage.state.effects.flags_810;return result;
 }
-static int campaign_player_damage_apply(uint32_t handle,const rf_damage_request *request,float difficulty,
+/* Harness: player damage requests: count, last kind, source, amount bits,
+ * health bits after, caller address, frame of the request, caller of the caller. */
+uint32_t rf_scene_player_damage_last[8];
+__attribute__((noinline)) static int campaign_player_damage_apply(uint32_t handle,const rf_damage_request *request,float difficulty,
     uint32_t clock_bits,int32_t now_ms,rf_random_state *random,const rf_damage_effect_backend *effects,float *result)
 {
     campaign_player_damage_context c={0};float value;int status;
@@ -7661,12 +7664,16 @@ static int campaign_player_damage_apply(uint32_t handle,const rf_damage_request 
     if(!isfinite(request->amount) || !isfinite(difficulty))return RF_FORMAT;
     if(rf_entity_lookup(&campaign_entities,(int32_t)handle)!=&campaign_player_view ||
         campaign_player_damage.state.effects.handle!=handle){*result=0;return RF_OK;}
+    ++rf_scene_player_damage_last[0];rf_scene_player_damage_last[1]=(uint32_t)request->kind;
+    rf_scene_player_damage_last[2]=(uint32_t)request->source;memcpy(rf_scene_player_damage_last+3,&request->amount,4);
+    rf_scene_player_damage_last[5]=(uint32_t)(uintptr_t)__builtin_return_address(0);rf_scene_player_damage_last[6]=rf_scene_profile_stage[0];
     c.effects=effects;c.clock_bits=clock_bits;c.now_ms=now_ms;c.pain_random=random;
     c.object=(rf_damage_object){0,campaign_player_view.flags_7c,campaign_player_damage.state.effects.health};
     campaign_player_damage.state.effects.flags_810=campaign_player_view.flags_810;
     status=rf_damage_dispatch_sp(handle,request,difficulty,&backend,&value);
     campaign_player_damage.state.effects.health=c.object.health;campaign_player_damage.object_flags=c.object.flags;
     campaign_player_view.flags_7c=c.object.flags;
+    memcpy(rf_scene_player_damage_last+4,&campaign_player_damage.state.effects.health,4);
     if(c.status)return c.status;if(status)return status;*result=value;return RF_OK;
 }
 int rf_scene_player_damage(uint32_t handle,const rf_damage_request *request,float difficulty,
@@ -15362,6 +15369,7 @@ static int scene_checkpoint_materials_mode(const unsigned char *data,uint32_t by
     count=checkpoint_u32(data+12);if(count>RF_GEOMOD_CUT_LIMIT)return RF_FORMAT;
     for(i=0;i<count;i++) {
         uint32_t nv,nf,star;if(bytes-at<24)return RF_FORMAT;star=checkpoint_u32(data+at);nv=checkpoint_u32(data+at+4);nf=checkpoint_u32(data+at+8);
+        if(star==3)star=1; /* Driller fold flag (geomod.c history bit1) */
         if(star>1 || !nv || nv>(star?RF_GEOMOD_STAR_VERTEX_LIMIT:60u) || nf<4 ||
            nf>(star?RF_GEOMOD_STAR_FACE_LIMIT:20u) || bytes-at-24<nv*20+nf*16)return RF_FORMAT;
         at+=24+nv*20;
@@ -19634,10 +19642,20 @@ static uint32_t scene_npc_jeep_seat_save_dead_contact(
  * world updates in it (vehicles, turrets, NPC rounds, ambient audio, the
  * listener, fixtures and saves) run only for the primary player. */
 static uint32_t scene_follow_primary=1; /* declared earlier for the select callback */
+/* Harness: two-player cost split, CPU cycles: primary/second view build,
+ * primary/second draw preparation, primary/second sink, player exchanges. */
+uint64_t scene_split_cycles[8];
+static uint64_t scene_split_clock(void){uint32_t lo,hi;__asm__ volatile("rdtsc":"=a"(lo),"=d"(hi));return ((uint64_t)hi<<32)|lo;}
+static int scene_follow_build_view_body(scene_stream *stream,uint32_t frame,float position[3],float orientation[3][3],
+    const rf_scene_world_geometry *render_world,uint32_t terrain_cuts,uint32_t *world_clock_out,float view_basis[3][3]);
+static int scene_follow_build_view(scene_stream *stream,uint32_t frame,float position[3],float orientation[3][3],
+    const rf_scene_world_geometry *render_world,uint32_t terrain_cuts,uint32_t *world_clock_out,float view_basis[3][3])
+{uint64_t t=scene_split_clock();int status=scene_follow_build_view_body(stream,frame,position,orientation,render_world,terrain_cuts,world_clock_out,view_basis);
+ scene_split_cycles[scene_follow_primary?0:1]+=scene_split_clock()-t;return status;}
 /* Two-player stage 2: build the world draw list for one camera (visibility,
  * static world, movers, terrain) into stream->mesh, then the scope screens.
  * Returns the squeezed view basis used for drawing. */
-static int scene_follow_build_view(scene_stream *stream,uint32_t frame,float position[3],float orientation[3][3],
+static int scene_follow_build_view_body(scene_stream *stream,uint32_t frame,float position[3],float orientation[3][3],
     const rf_scene_world_geometry *render_world,uint32_t terrain_cuts,uint32_t *world_clock_out,float view_basis[3][3])
 {
     int status;uint32_t world_clock=*world_clock_out;
@@ -23583,6 +23601,8 @@ static void scene_player_select(uint32_t slot);static void scene_player_clone(vo
  * pre-pass and its physics step. [0] live, [1] passes, [2..4] its position,
  * [5..7] its view presentation step, status and frame (stage 4). */
 uint32_t rf_scene_split_test,rf_scene_split[10],rf_scene_split_failure[4];
+/* Harness: scene_split_cycles in kilocycles (733 per ms on the console), then the frame. */
+uint32_t rf_scene_split_times[8];
 static uint32_t scene_player_rehandle(uint32_t from,uint32_t to);
 static const rf_preview_mesh scene_player2_mesh={0};
 static void scene_player2_input(uint32_t frame)
@@ -23640,7 +23660,11 @@ uint32_t rf_scene_player_swap_test;
  * clutter, weapons, pickups, projectiles, effects, first-person weapon).
  * A secondary view skips draws that age or advance state when submitted
  * (debris, ripples). */
+static int scene_frame_draws_body(scene_stream *stream,uint32_t frame,uint32_t *presentation_clock,uint32_t primary);
 static int scene_frame_draws(scene_stream *stream,uint32_t frame,uint32_t *presentation_clock,uint32_t primary)
+{uint64_t t=scene_split_clock();int status=scene_frame_draws_body(stream,frame,presentation_clock,primary);
+ scene_split_cycles[primary?2:3]+=scene_split_clock()-t;return status;}
+static int scene_frame_draws_body(scene_stream *stream,uint32_t frame,uint32_t *presentation_clock,uint32_t primary)
 {
     int status;uint32_t i;(void)i;
     status=scene_npc_draw(stream,frame);presentation_mark(0,presentation_clock);if(status){rf_scene_profile_stage[1]=201;return status;}
@@ -23750,7 +23774,9 @@ static int scene_player2_present(scene_stream *stream,uint32_t frame,uint32_t *p
     if(!status){
         if(stream->glare_snapshot)stream->glare_snapshot->valid=0;
         particle_draw_stream=stream;
+        {uint64_t t=scene_split_clock();
         status=stream->sink(stream->context,frame,stream->mesh,stream->materials,stream->world);
+        scene_split_cycles[5]+=scene_split_clock()-t;}
         rf_scene_split[5]=3;rf_scene_split[6]=(uint32_t)status;
         particle_draw_stream=NULL;
         if(stream->glare_snapshot)stream->glare_snapshot->valid=0;
@@ -23763,6 +23789,8 @@ static int scene_frame(void *context,uint32_t frame,rf_preview_mesh *actor)
     /* Two-player stage 1 self-test: park the live player and restore it
      * twice; any table error changes single-player behaviour. */
     if(rf_scene_player_swap_test){scene_player_exchange();scene_player_exchange();scene_player_exchange();scene_player_exchange();scene_player_test_mark();}
+    {extern uint32_t rf_scene_split_times[8];uint32_t k;
+     for(k=0;k<7;k++)rf_scene_split_times[k]=(uint32_t)(scene_split_cycles[k]/1000);rf_scene_split_times[7]=frame;}
     scene_stream *stream=context;uint32_t i,slot;
     if(campaign_endgame.credits)return scene_credits_frame(stream,frame);
     profile_mark(4);
@@ -23843,7 +23871,9 @@ static int scene_frame(void *context,uint32_t frame,rf_preview_mesh *actor)
         rf_scene_update_monitor_images(NULL);
 #endif
         split_presented=!rf_scene_present_query || rf_scene_present_query(); /* decided until the sink */
+        {uint64_t t=scene_split_clock();
         status=stream->sink(stream->context,frame,stream->mesh,stream->materials,stream->world);
+        scene_split_cycles[4]+=scene_split_clock()-t;}
         particle_draw_stream=NULL;
         if(stream->glare_snapshot)stream->glare_snapshot->valid=0;presentation_mark(5,&presentation_clock);if(status){
             uint32_t failure[8]={2,(uint32_t)status,frame,stream->mesh->count,stream->mesh->bytes,

@@ -365,9 +365,15 @@ Differs from the PS2 or missing:
    do). Attack-update steps 6 and 7 (weapon seek, 1-in-64 roam) are now on
    (`SCENE_MP_WEAPON_SEEK` 1). dm01, 4 bots, 150 s: 434 bot shots and 25 bot
    kills with 22 weapon and 39 roam routes (207 and 13 with the seeks off;
-   38 and 2 with them on before route fighting). Still missing: steps 2 and
-   3 (the 1-in-64 move away from the target, the 1-in-4 `health` reaction)
-   and the hit reaction's `health` route; the melee-range stop.
+   38 and 2 with them on before route fighting). Steps 2 and 3 and the hit
+   reaction's `health` route have since been ported (scene_mp_route_tick,
+   scene_mp_hit). Close-range stop (December 19, scene_mp_fire_check):
+   after 12a960 allows a shot and 154a20 fires, 12ae50 calls 12f960 in
+   multiplayer; with the target under 3.0 (1fb9b0, plain distance; 18a870
+   excludes the player's own entity) it sets +0x484 0x08000000 and returns
+   1, which ends route following (1373c0). 131c10 (from 132080) then clears
+   the bit and runs the forced step-away 12f5f0(1). Port: "allowed to shoot"
+   is the target seen this update; the step-away is the marked one.
 4. Items: bots pick up health, armour, weapons and ammo (scene_mp_pickups.inc:
    16dfb0/16de80 class-maximum rule, 16d970 inventory add, then the forced
    12a700 preferred-weapon choice; 16cb00 back to fighting above 95%). dm01,
@@ -392,8 +398,17 @@ Differs from the PS2 or missing:
    match-over and winner lines missing.
 8. End screen: the port shows its own results list, not the PS2 layout
    (rank/total, winner art, continue fade).
-9. Bot weapon choice: the forced choice after a pickup is ported; the
-   unforced 1-in-8 choice inside 12a960 and the hits-landed stat are not.
+9. Bot weapon choice: the forced choice after a pickup is ported, and the
+   unforced one (December 19, scene_mp_fire_check): 12a960 calls 12a700
+   with a1 0 once its target is seen; that returns unless rand & 7 == 0,
+   then scans the bot's row like the forced choice (owned, 132a10; ammo,
+   12a680) and falls back to the forced call when nothing is usable. The
+   hits-landed stat is not ported.
+10. No-progress route give-up: the PS2 has none. 1373c0 checks only its
+   hold timer (+0x134, set with a facing at +0x138) and 137aa0's node
+   reached; 137aa0 only sets end-of-route waits (1ff980), it never tests a
+   timer. The port's give-up after 60 blocked movement frames stays, as
+   port practice.
 
 ### Port stand-ins to replace with PS2 behaviour (audit, 2026-11-02)
 

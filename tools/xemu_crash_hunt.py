@@ -270,6 +270,11 @@ def main():
         # PS2 menu/arena pack (tools/build_ps2_menu_pack.py); relink when rebuilt.
         ps2 = ROOT / 'build/data/ps2menu.vpp'
         dest = disc / 'ps2menu.vpp'
+        ps2_iso = ROOT / 'Red Faction (USA) (v2.00).iso'
+        if ps2_iso.exists() and not ps2.exists():
+            # Cleanup prunes the pack; without it the run would also remove the
+            # console's copy (sync deletes files the disc lacks).
+            subprocess.run([sys.executable, '-I', str(ROOT / 'tools/build_ps2_menu_pack.py'), str(ps2_iso), str(ps2)], check=True)
         if ps2.exists() and (not dest.exists() or not dest.samefile(ps2)):
             dest.unlink(missing_ok=True); dest.hardlink_to(ps2)
         # Shared PS2 movies (tools/extract_ps2_movies.py), linked like the pack.
@@ -689,7 +694,7 @@ dvd_path = '{iso.as_posix()}'
           counts['rf_scene_mp_bot_deaths']=3
           counts['rf_scene_mp_corpse_trace']=4
           counts['rf_scene_mp_pickups']=8
-          counts['rf_scene_mp_hits']=6
+          counts['rf_scene_mp_hits']=6;counts['rf_scene_mp_fire_checks']=2
           counts['rf_scene_mp_aim']=4
           counts['rf_scene_mp_aim_trace']=8
           counts['rf_scene_crash_bot_trace']=6

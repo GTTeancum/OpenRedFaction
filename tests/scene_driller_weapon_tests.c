@@ -6,7 +6,8 @@ static int trace(void *context,uint32_t source,const float *start,const float *e
     rf_weapon_flight_contact *out,uint32_t *matched)
 {
     fixture *f=context;uint32_t i;
-    if(source!=123||fabsf(radius-.2f)>.0001f||fabsf(end[2]-start[2]-3.5f)>.0001f)return RF_FORMAT;
+    /* 421310 sweeps each bit with radius .4 (0x3ecccccd), not the table's .2. */
+    if(source!=123||fabsf(radius-.4f)>.0001f||fabsf(end[2]-start[2]-3.5f)>.0001f)return RF_FORMAT;
     ++f->traces;*matched=f->mode!=0&&(f->mode!=3||(f->traces&1));
     if(*matched){memset(out,0,sizeof(*out));out->object=f->mode==2?42:UINT32_MAX;
         for(i=0;i<3;i++)out->hit.point[i]=(start[i]+end[i])*.5f;}
@@ -50,6 +51,7 @@ int main(void)
     f.mode=1;state.accepted_cuts=25;prior=f.cuts;
     for(i=0;i<20;i++)CHECK(!scene_driller_weapon_tick(&state,&tags,position,basis,123,1,.1f,&backend));
     CHECK(f.cuts==prior&&state.accepted_cuts==25);
+    CHECK(state.worn&&state.feedback_count==1&&!state.bite_shape); /* Grind and maintenance message, no clips. */
     rf_static_model_tags_close(&tags);rf_vpp_close(&meshes);rf_vpp_close(&tables);
-    puts("installed Drill fields/tags, held warmup, two-bit cut, release, victim dedup and cap pass; scene collision/CSG callbacks are fixtures");return 0;
+    puts("installed Drill fields/tags, held warmup, two-bit cut, release, victim dedup, cap and worn-bit feedback pass; scene collision/CSG callbacks are fixtures");return 0;
 }

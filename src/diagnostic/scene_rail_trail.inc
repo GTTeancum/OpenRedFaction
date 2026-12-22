@@ -19,6 +19,7 @@ static struct {float start[3],end[3],age;uint32_t active;} scene_rail_trails[SCE
 #define SCENE_RAIL_HIT_SECONDS 2.f
 static struct {float position[3],basis[9],age;uint32_t active;} scene_rail_hits[SCENE_RAIL_HITS];
 uint32_t rf_scene_rail_hit[4]; /* hits recorded, effects drawn, effect loaded, retired */
+uint32_t rf_scene_rail_object_hit[2]; /* flesh, other-object rail_rifle_hit effects */
 static rf_image scene_rail_trail_image;static uint32_t scene_rail_trail_ready;
 /* tracer01.tga (maps2.vpp, 64x64, black background): the player's tracer streak
  * drawn camera-facing (scene_player_rounds.inc), since Tracer01.VFX's planes lie
@@ -48,6 +49,28 @@ static void scene_rail_trail_close(void)
     if(scene_tracer_beam_ready)rf_image_close(&scene_tracer_beam_image);
     scene_rail_trail_ready=scene_tracer_beam_ready=0;memset(scene_rail_trails,0,sizeof(scene_rail_trails));
 }
+/* Record one rail_rifle_hit effect at a contact, facing back along the shot. */
+static void scene_rail_hit_record(const float point[3],const float path[3])
+{
+    float back[3],m[3][3];uint32_t h,k,slot=0;
+    for(k=0;k<3;k++)back[k]=-path[k];
+    if(rf_entity_navigation_basis(back,m))return;
+    for(h=0;h<SCENE_RAIL_HITS;h++){if(!scene_rail_hits[h].active){slot=h;break;}
+        if(scene_rail_hits[h].age>scene_rail_hits[slot].age)slot=h;}
+    memcpy(scene_rail_hits[slot].position,point,12);memcpy(scene_rail_hits[slot].basis,m,36);
+    scene_rail_hits[slot].age=0;scene_rail_hits[slot].active=1;++rf_scene_rail_hit[0];
+}
+/* Object hits (4c59f0 -> 4c8a10, the weapon's $Impact Vclips at the contact):
+ * a flesh target (object +1fc == 3) gets them when the weapon's damage
+ * (+0x14c) exceeds 1.0 (DAT_5893f8); any other object (vehicles, robots)
+ * gets them unless it is the local player (48aa30). Weapon flag +0x264 bit
+ * 0x40 suppresses both; rail_gun does not set it. */
+static void scene_rail_object_hit(const float point[3],const float path[3],uint32_t flesh,float damage)
+{
+    if(flesh && !(damage>1.f))return;
+    ++rf_scene_rail_object_hit[flesh?0:1];
+    scene_rail_hit_record(point,path);
+}
 /* Fire: world contact along the full shot path gets the impact; the beam ends there. */
 static void scene_rail_trail_fire(scene_stream *stream,int32_t weapon,const float eye[3],const float path[3])
 {
@@ -57,15 +80,7 @@ static void scene_rail_trail_fire(scene_stream *stream,int32_t weapon,const floa
     if(stream->collision && !rf_geometry_collision_ray(stream->collision,&campaign_movers,eye,end,0x26,&hit,&matched) && matched) {
         memcpy(end,hit.hit.point,12);++rf_scene_rail_trail[3];
         scene_weapon_impact_world(stream,weapon,eye,path,hit.hit.fraction);
-        {   float back[3],m[3][3];uint32_t h,slot=0;
-            for(k=0;k<3;k++)back[k]=-path[k];
-            if(!rf_entity_navigation_basis(back,m)) {
-                for(h=0;h<SCENE_RAIL_HITS;h++){if(!scene_rail_hits[h].active){slot=h;break;}
-                    if(scene_rail_hits[h].age>scene_rail_hits[slot].age)slot=h;}
-                memcpy(scene_rail_hits[slot].position,hit.hit.point,12);memcpy(scene_rail_hits[slot].basis,m,36);
-                scene_rail_hits[slot].age=0;scene_rail_hits[slot].active=1;++rf_scene_rail_hit[0];
-            }
-        }
+        scene_rail_hit_record(hit.hit.point,path);
     }
     if(rf_entity_navigation_basis(path,matrix))return;
     for(i=0;i<SCENE_RAIL_TRAILS;i++){if(!scene_rail_trails[i].active){oldest=i;break;}

@@ -15,6 +15,7 @@
 #include "scene_jeep_seats.inc"
 #include "scene_jeep_gunner_driver_transfer.inc"
 #include "scene_driller_audio.inc"
+#include "scene_driller_feedback.inc"
 #include "scene_driller_actor_collision.inc"
 #include "scene_driller_damage_runtime.inc"
 #include "scene_apc_exit_transition.inc"
@@ -969,7 +970,9 @@ static int scene_driller_runtime_tick(scene_stream *s,uint32_t frame)
     if(rf_scene_vehicle_enabled==1){scene_driller_weapon_backend weapon_backend={&r->contact,scene_driller_live_trace,scene_driller_live_damage,scene_driller_runtime_cut};
      status=scene_driller_weapon_tick(&s->driller_weapon,&s->driller->tags,r->physics.state.position,
         r->physics.state.orientation,r->entry.host.handle,controls && r->entry.session.active && r->entry.host.alive && (scene_vehicle_loadout_selected_mask()&1u) && player_input.fire,
-        frame?scene_step_seconds:0,&weapon_backend);if(status)goto fail;}
+        frame?scene_step_seconds:0,&weapon_backend);if(status)goto fail;
+     scene_driller_feedback_tick(s,&s->driller_weapon,r->physics.state.position,
+        r->entry.host.alive && scene_driller_visible(s),r->shapes);}
     ++rf_scene_drill_state[0];rf_scene_drill_state[1]=s->driller_weapon.contacts;
     rf_scene_drill_state[2]=s->driller_weapon.damage_calls;rf_scene_drill_state[3]=s->driller_weapon.accepted_cuts;
     rf_scene_drill_state[8]=s->driller_weapon.held;memcpy(rf_scene_drill_state+9,&s->driller_weapon.spin,4);
@@ -998,6 +1001,7 @@ fail:rf_scene_vehicle_state[5]=(uint32_t)status;fprintf(stderr,"DRILLER_RUNTIME_
 static int scene_driller_runtime_close(scene_stream *s)
 {
     int status=RF_OK;if(!s->driller_runtime)return RF_OK;
+    scene_driller_feedback_close();
     scene_vehicle_loop_audio_remove(s->driller_runtime->entry.host.handle);
     status=scene_driller_audio_close(&s->driller_runtime->audio);
     scene_driller_damage_runtime_close(&s->driller_runtime->damage);

@@ -749,6 +749,43 @@ static uint32_t scene_mp_hit(campaign_npc_body *npc,uint32_t source)
     if(scene_mp_routing[slot]==1){npc->script_move.active=0;npc->navigation.retained.count=0;scene_mp_routing[slot]=0;}
     ++rf_scene_mp_hits[2];return 0;
 }
+/* Unforced weapon choice and close-range step-away, counted for the harness. */
+uint32_t rf_scene_mp_fire_checks[2];
+static int32_t scene_mp_shot_weapon[SCENE_MP_BOTS],scene_mp_shot_loaded[SCENE_MP_BOTS];
+static int scene_mp_bot_choose_weapon(uint32_t slot);
+/* 12ae50 -> 12a960 while the bot's target is seen (+0x1ec/+0x1ed or the
+ * +0x484 0x1000 bit): 12a700 unforced (a1 0) returns at once unless
+ * rand & 7 == 0, then runs the same scan as the forced choice (the first
+ * row weapon owned with ammo, 132a10/12a680; nothing usable falls through
+ * to the forced call). In multiplayer, after 12a960 allows the shot and
+ * 154a20 fires, 12f960 measures the bot to its target (+0x480, 1fb9b0
+ * plain distance): under 3.0 it sets +0x484 0x08000000 and returns 1,
+ * which stops route following (1373c0); 131c10 then clears the bit and
+ * runs the forced step-away 12f5f0(1). Port: "allowed to shoot" is the
+ * target seen this update (the port's fire gates run in the shared combat
+ * update); "fired" is the held weapon's clip dropping since the last
+ * update; the step-away is the existing marked one (131ac0 path). */
+static int scene_mp_fire_check(uint32_t slot)
+{
+    campaign_npc_body *npc=campaign_npc_bodies+slot;const float *tp;float d=0;uint32_t k;
+    if(!npc->combat_alert || !(scene_mp_sight[slot][0] || scene_mp_sight[slot][1] || scene_mp_face_target[slot]))return RF_OK;
+    if(!(scene_mp_next()&7)){int status=scene_mp_bot_choose_weapon(slot);if(status)return status;++rf_scene_mp_fire_checks[0];}
+    {uint8_t was=scene_mp_routing[slot];scene_mp_routing[slot]=1;scene_mp_step_query=1;
+     tp=scene_mp_route_aim(npc);scene_mp_step_query=0;scene_mp_routing[slot]=was;}
+    if(!tp)return RF_OK;
+    /* Port: a shot shows as the held weapon's clip dropping since last update. */
+    {int32_t w=npc->view.weapons[0],loaded=w>=0 && w<64?npc->inventory.loaded[w]:-1,shot;
+     shot=w==scene_mp_shot_weapon[slot] && loaded>=0 && loaded<scene_mp_shot_loaded[slot];
+     scene_mp_shot_weapon[slot]=w;scene_mp_shot_loaded[slot]=loaded;
+     if(!shot)return RF_OK;}
+    for(k=0;k<3;k++)d+=(tp[k]-npc->body.state.position[k])*(tp[k]-npc->body.state.position[k]);
+    if(d<9.0f && !scene_mp_step_pending[slot]){
+        scene_mp_step_pending[slot]=1;++rf_scene_mp_fire_checks[1];
+        if(scene_mp_routing[slot]==1){npc->script_move.active=0;npc->navigation.retained.count=0;}
+        scene_mp_routing[slot]=0;
+    }
+    return RF_OK;
+}
 /* 12ffd0 tail for one live bot: 12f750 weapon seek, 12f8e0 roam. */
 static int scene_mp_route_tick(uint32_t slot)
 {
@@ -768,6 +805,7 @@ static int scene_mp_route_tick(uint32_t slot)
             scene_mp_routing[slot]=0;return RF_OK;
         }
     }
+    status=scene_mp_fire_check(slot);if(status)return status;status=RF_NOT_FOUND;
     if(scene_mp_routing[slot]){
         uint32_t walking;
         /* 137aa0 in multiplayer: each node reached flips the facing bit 1 in 2. */

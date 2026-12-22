@@ -19,9 +19,10 @@
  *    (0,98,626,235)+(0,333,598,24), red edge lines, stripstop (0,48),
  *    stripscorner (598,333), titlebar pieces (270,60)/(568,60);
  *  - colours 2a7b00/2a7c24 (rf/ps2_menu.h).
- * Port layout (not traced): popups, rows inside the options body, the load
- * list, the multiplayer setup screen and the pause items in the two empty
- * PS2 slots. The bottom-row template mirroring is inferred from the art.
+ *  - options rows, sliders and the button legend (see option_row);
+ *  - popups 1ecxxx/1ed110 (see popup).
+ * Port layout (not traced): the load list and the pause items in the two
+ * empty PS2 slots. The bottom-row template mirroring is inferred from the art.
  * Coordinates are the PS2's 640x448 screen, scaled to the 640x480 HUD space. */
 #define Y_SCALE (480.0f/448.0f)
 #define NORMAL_MODE (RF_PARTICLE_NORMAL_MODE&~(31u<<20))
@@ -282,7 +283,6 @@ static int slot_frame(rf_scene_particle_sink sink,void *context,uint32_t selecti
     }
     return RF_OK;
 }
-/* Port layout: a popup over the popup_strips frame, centred. */
 static int popup(rf_scene_particle_sink sink,void *context,const char *title,const char *const *items,
     uint32_t count,uint32_t selection,const uint32_t *enabled,const char *note)
 {
@@ -326,31 +326,66 @@ static int options_frame(rf_scene_particle_sink sink,void *context,const char *t
      * (287,58) in colour 2ac5d0 (230,230,230). */
     return text(sink,context,RF_PS2_FONT_TITLE,287,58,title,0xffe6e6e6u);
 }
-/* Port layout rows inside the options body (0,98)-(626,333). */
+/* Options rows, traced from the PS2 item classes (vtables 2ab600..2ab630,
+ * built at 2a7c00..2a87b4): an item holds x, y, width and flags; flag 1
+ * right-aligns the label on x, flag 2 centres it, otherwise it starts at x.
+ * Draw 1e32b0 (toggle), 1e2ee0 (slider), 1e3850 (button): when selected the
+ * marker 0xab (29dbc8) at (label-14, y-1) in 2ac5cc; label and value in
+ * 2ac5c8 (2ac5c4 when disabled); a toggle's value at x+width. GAME SETTINGS
+ * and AUDIO / VIDEO rows use x 322, width 36, 20 apart (y 132.., 164..).
+ * Port: our pages list their own rows from y 132; rows without a value are
+ * buttons centred on 322 (flag 2, as the MP START GAME button). */
+#define ROW_X 322
+#define ROW_VALUE_X (ROW_X+36)
+static float row_y(uint32_t row){return 132.0f+row*20.0f;}
 static int option_row(rf_scene_particle_sink sink,void *context,uint32_t row,const char *label,
     const char *value,uint32_t selected)
 {
-    float y=112.0f+row*26.0f;int status;
-    uint32_t color=selected?RF_PS2_COLOR_SELECTED:RF_PS2_COLOR_TEXT;
-    if(selected){status=rect(sink,context,40,y-3,546,22,0x60eaea53u&0x60ffffffu);if(status)return status;}
-    status=text(sink,context,RF_PS2_FONT_STANDARD,60,y,label,color);if(status)return status;
-    if(value){status=text(sink,context,RF_PS2_FONT_STANDARD,(int32_t)(560-width_of(RF_PS2_FONT_STANDARD,value)),y,value,color);if(status)return status;}
+    float y=row_y(row);int status;uint32_t w=width_of(RF_PS2_FONT_STANDARD,label);
+    int32_t x=value?ROW_X-(int32_t)w:ROW_X-(int32_t)(w/2);
+    if(selected){status=text(sink,context,RF_PS2_FONT_STANDARD,x-14,y-1,"\xab",RF_PS2_COLOR_SELECTED);if(status)return status;}
+    status=text(sink,context,RF_PS2_FONT_STANDARD,x,y,label,RF_PS2_COLOR_TEXT);if(status)return status;
+    if(value && *value){status=text(sink,context,RF_PS2_FONT_STANDARD,ROW_VALUE_X,y,value,RF_PS2_COLOR_TEXT);if(status)return status;}
     return RF_OK;
 }
+/* 1e2ee0: the arrows 0xac (29dbd0) at x+width and 0xab at x+width+130, in
+ * 2ac5cc when selected; the rail (-7cc4) at x+width+15 centred on the
+ * text height; the knob (-7cc0) along the rail by (value-lo)/(hi-lo) over
+ * the rail width less 5 (1e3070), also centred. No number is printed. */
 static int slider_row(rf_scene_particle_sink sink,void *context,uint32_t row,const char *label,
     uint32_t value,uint32_t lo,uint32_t hi,uint32_t selected)
 {
-    float y=112.0f+row*26.0f,x;int status;char number[16];
-    status=option_row(sink,context,row,label,NULL,selected);if(status)return status;
-    status=picture(sink,context,RF_PS2_SLIDER_RAIL,380,y+7,0xffffffffu,0);if(status)return status;
-    x=380.0f+110.0f*(float)(value-lo)/(float)(hi-lo)-8.0f;
-    status=picture(sink,context,RF_PS2_SLIDER_CONTROL,x,y,0xffffffffu,0);if(status)return status;
-    snprintf(number,sizeof(number),"%u%%",value);
-    return text(sink,context,RF_PS2_FONT_STANDARD,(int32_t)(560-width_of(RF_PS2_FONT_STANDARD,number)),y,number,
-        selected?RF_PS2_COLOR_SELECTED:RF_PS2_COLOR_TEXT);
+    float y=row_y(row),h=(float)rf_ps2_menu_font_height(ps2,RF_PS2_FONT_STANDARD),t;
+    uint32_t arrow=selected?RF_PS2_COLOR_SELECTED:RF_PS2_COLOR_TEXT;
+    rf_hud_sprite rail,knob;int status;
+    status=option_row(sink,context,row,label,"",selected);if(status)return status;
+    t=hi>lo?(float)((value<lo?lo:value>hi?hi:value)-lo)/(float)(hi-lo):0.0f;
+    status=rf_ps2_menu_picture(ps2,RF_PS2_SLIDER_RAIL,&rail);
+    if(status==RF_OK){
+        status=quad(sink,context,&rail,ROW_VALUE_X+15,y+(h-(float)rail.height)*.5f,(float)rail.width,(float)rail.height,0xffffffffu,0);if(status)return status;
+        status=rf_ps2_menu_picture(ps2,RF_PS2_SLIDER_CONTROL,&knob);
+        if(status==RF_OK){
+            float travel=(float)rail.width-5.0f;
+            status=quad(sink,context,&knob,ROW_VALUE_X+15+t*(travel>0?travel:0),y+(h-(float)knob.height)*.5f,(float)knob.width,(float)knob.height,0xffffffffu,0);if(status)return status;
+        }else if(status!=RF_NOT_FOUND)return status;
+    }else if(status!=RF_NOT_FOUND)return status;
+    status=text(sink,context,RF_PS2_FONT_STANDARD,ROW_VALUE_X,y,"\xac",arrow);if(status)return status;
+    return text(sink,context,RF_PS2_FONT_STANDARD,ROW_VALUE_X+130,y,"\xab",arrow);
 }
+/* Button legend of the options pages (1e8b10, 1e91a0, 1e9a00): the cross
+ * 0xad at (163,377) with "Modify" (144) at (189,379); "Done" (140) at
+ * (407,379) with the triangle 0xaf at (481,377); all 2ac5c8. Port: the Xbox
+ * A and B buttons in place of the PS2 glyphs. */
+static int legend(rf_scene_particle_sink sink,void *context)
+{
+    int status=text(sink,context,RF_PS2_FONT_STANDARD,163,377,"A",RF_PS2_COLOR_TEXT);if(status)return status;
+    status=text(sink,context,RF_PS2_FONT_STANDARD,189,379,str(144),RF_PS2_COLOR_TEXT);if(status)return status;
+    status=text(sink,context,RF_PS2_FONT_STANDARD,407,379,str(140),RF_PS2_COLOR_TEXT);if(status)return status;
+    return text(sink,context,RF_PS2_FONT_STANDARD,481,377,"B",RF_PS2_COLOR_TEXT);
+}
+/* Port: status lines centred above the legend, inside the options body. */
 static int footer(rf_scene_particle_sink sink,void *context,const char *hint)
-{return text(sink,context,RF_PS2_FONT_STANDARD,CENTER,380,hint,RF_PS2_COLOR_TEXT);}
+{return text(sink,context,RF_PS2_FONT_STANDARD,CENTER,312,hint,RF_PS2_COLOR_TEXT);}
 /* 1e3a70 prints its two prompt lines centred at y 320 and 338. */
 static int disconnected(rf_scene_particle_sink sink,void *context)
 {
@@ -482,7 +517,8 @@ int rf_xbox_ps2_draw_options(rf_scene_particle_sink sink,void *context,uint32_t 
         status=options_frame(sink,context,str(43));if(status)return status;
         for(i=0;i<RF_SCENE_OPTIONS_CATEGORY_COUNT;i++){
             const char *label=str(ids[i]);
-            status=option_row(sink,context,i,label,i==RF_SCENE_OPTIONS_CATEGORY_VIDEO?"Fixed":NULL,i==selection);
+            if(i==RF_SCENE_OPTIONS_CATEGORY_VIDEO){snprintf(value,sizeof(value),"%s (Fixed)",label);label=value;}
+            status=option_row(sink,context,i,label,NULL,i==selection);
             if(status)return status;
         }
     }else if(page==RF_SCENE_OPTIONS_PAGE_CONTROLS){
@@ -503,6 +539,7 @@ int rf_xbox_ps2_draw_options(rf_scene_particle_sink sink,void *context,uint32_t 
         status=option_row(sink,context,2,"Save Settings",NULL,selection==RF_SCENE_OPTIONS_SAVE);if(status)return status;
         status=option_row(sink,context,3,str(140),NULL,selection==RF_SCENE_OPTIONS_BACK);if(status)return status;
     }
+    status=legend(sink,context);if(status)return status;
     if(flags&RF_SCENE_OPTIONS_DISCONNECTED)return disconnected(sink,context);
     if(flags&RF_SCENE_OPTIONS_AUDIO_ERROR)return footer(sink,context,"Audio settings could not be applied.");
     return RF_OK;
@@ -521,6 +558,7 @@ int rf_xbox_ps2_draw_audio(rf_scene_particle_sink sink,void *context,uint32_t se
     status=option_row(sink,context,3,str(141),NULL,selection==RF_SCENE_AUDIO_DEFAULTS);if(status)return status;
     status=option_row(sink,context,4,"Save Settings",NULL,selection==RF_SCENE_AUDIO_SAVE);if(status)return status;
     status=option_row(sink,context,5,str(140),NULL,selection==RF_SCENE_AUDIO_BACK);if(status)return status;
+    status=legend(sink,context);if(status)return status;
     if(flags&RF_SCENE_OPTIONS_DISCONNECTED)return disconnected(sink,context);
     if(flags&RF_SCENE_OPTIONS_AUDIO_ERROR)return footer(sink,context,"Audio settings could not be applied.");
     return RF_OK;
@@ -540,6 +578,7 @@ int rf_xbox_ps2_draw_buttons(rf_scene_particle_sink sink,void *context,uint32_t 
         status=option_row(sink,context,i-first,label,i<RF_SCENE_BUTTON_ACTION_COUNT?controls[i]:NULL,i==selection);
         if(status)return status;
     }
+    status=legend(sink,context);if(status)return status;
     if(flags&RF_SCENE_OPTIONS_DISCONNECTED)return disconnected(sink,context);
     return RF_OK;
 }

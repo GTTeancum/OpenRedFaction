@@ -218,5 +218,6 @@ doubles).
   two players about 8, at 720p and at 480 alike. Game work per shown picture
   is more than three times one player's (two world builds and two draws).
 - Not measured on the console (its debug connection timed out that day).
+- Console (December 20, stock Xbox, dm05, 4 bots, bot pilot, 3,600 frames): one player about 56 fps (3,540 frames in 63 s, 720p); two players about 25 fps (3,540 frames in 143 s, 480), nearly every frame missing its refresh, worst 2 s stretch about 8 fps. Both views and HUDs seen on a console screen capture. Note: rf_scene_crash_activity counts once per human pass, so crash_frame_rate.py doubles two-player rates.
 - To come back: make the second view cheaper (shared visibility and world
   list, fewer per-view passes) before more two-player features.
