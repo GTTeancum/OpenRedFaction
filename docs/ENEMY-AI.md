@@ -673,3 +673,5 @@ python tools/xemu_render_check.py --spawn --level L2S2a.rfl --input artifacts/ar
 - Boarding: `4a1970` -> `42a130` refuses a craft with 810 bit 0x10000, set by the level for piloted craft. Port: `scene_vehicle_manned`; a Jeep still answers by seat.
 - L20S2 special cases in the original: `4b9820` teleports the craft with its player; `45bb00` deletes Fighters without a pilot when a cutscene starts; `4316a0` switches off trigger 18344 when it ends.
 - Snakes (class 728 bit 0x20): `41ee40` crushes the player along the fallen body, 1600 ms after death (2000 ms over radius 6). Port: `scene_snake_fall.inc`, for one second after landing.
+- Cutscene start: `45bb00` removes every object on the weapon list (`8723b4`) and `505c70`/`5059f0` stop every sound, loops too. A looping ambient sound stays quiet until the listener has left its range and returned (`505ec0`). Port: `scene_cutscene_shots.inc`, `scene_cutscene_mix_start`.
+- Room hearing reads the last drawn view's room flags. That view is freed with the level, so closing a level now clears the pointer (`scene_hearing_view_set(NULL)`).

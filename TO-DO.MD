@@ -38,9 +38,12 @@ Updated December 25. Finished work and old notes: `docs/TODO-HISTORY.md`.
 - Fixed, L20S2: Teleport_Player moves the craft with the player in it (tried with the L15S1 APC); the abandoned Fighter goes when the finale scene starts; the hangar lift trigger 18344 is off after it.
 - Fixed, L10S4: a dying rock snake crushes a player under it and shakes the screen.
 - Saves pass on all sections except L20S3 (bomb puzzle, no saving there).
-- Not run: flying from L20S1 into L20S2 and through the whole finale; abandoned Fighter removal; lift trigger; APC and submarine with the new movement; anything on the console.
+- Fixed: a crash after a quick load or level change when a character raised the alarm before the next picture was drawn (caught in L19S2B). Ten loads there since, no crash.
+- Fixed: a cutscene start now removes shots in flight and placed charges without exploding them, and stops looping sounds. A grenade in mid-air vanished; the sound side is from the log only.
+- Checked since: the L20S2 lift trigger goes off after the scene; an unpiloted Fighter is removed when the scene starts (log only); boarding the L1S3 enemy APC is refused, and works with its pilot switched off; that APC and the L5S4 submarine 3955 turn, move and fire.
+- In normal play the player cannot get a Fighter in L20S1 (clamped) or L20S2 (all piloted), so the Fighter rules of the finale are a safety net.
+- Not run: the finale played start to finish; anything on the console.
 - Unconfirmed: the original's maximum firing distance (weapon field +cc; its writer was not found). Ours fires within attack range.
-- Gap: projectiles and looping ambience at cutscene start.
 
 ### Engine audit from the single-player scripts, batch 5: chapters 15, 17, 18 (December 25)
 

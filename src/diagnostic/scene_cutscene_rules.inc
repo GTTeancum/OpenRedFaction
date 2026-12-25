@@ -27,9 +27,12 @@ static void scene_cutscene_mix_start(void)
         {"L14S3.rfl","RFCS_07_FinalMix.wav"},{"L15S4.rfl","RFCS_08_FinalMix.wav"},{"L17S4.rfl","RFCS_09_FinalMix.wav"},
         {"L20S3.rfl","RFCS_10_FinalMix.wav"}};
     uint32_t i;
-    /* One-shots only: looping ambience belongs to owners that keep their voice
-     * handles and would not start it again. */
-    for(i=0;i<RF_AUDIO_VOICES;i++)if(campaign_audio_mixer.voices[i].active&&!campaign_audio_mixer.voices[i].loop){
+    /* 505c70/5059f0 stop every voice, loops too. A looping ambient slot keeps
+     * its old handle, so (505ec0) it stays silent until the listener has been
+     * out of its range and comes back; weapon and drill loops start again with
+     * their next use. */
+    scene_weapon_loop_audio_close();
+    for(i=0;i<RF_AUDIO_VOICES;i++)if(campaign_audio_mixer.voices[i].active){
         uint32_t handle=campaign_audio_mixer.voices[i].handle;
         rf_audio_voice_stop(&campaign_audio_mixer,handle);
         if(campaign_audio_events.stop)campaign_audio_events.stop(campaign_audio_events_context,handle);
@@ -52,6 +55,8 @@ static void campaign_alarm_stop(void);
 static uint32_t scene_vehicle_manned(uint32_t);
 static int campaign_set_visible(void *,uint32_t,uint32_t);
 static uint32_t scene_cutscene_selected_fighter(uint32_t *handle);
+static uint32_t scene_cutscene_shots_due;
+static void scene_cutscene_shots_clear(scene_stream *);
 /* 45bb00, L20S2 only: every Fighter01 with nobody aboard (the one the player
  * left standing) is deleted before the picture starts. Port: hidden for good. */
 static void scene_cutscene_clear_fighters(void)
@@ -77,6 +82,7 @@ static void scene_cutscene_rules_begin(void)
 {
     scene_cutscene_clear_fighters();
     scene_cutscene_mix_start();
+    scene_cutscene_shots_due=1;
     campaign_alarm_stop();
     scene_corpse_carry_remove();
     if(scene_cutscene_frozen())for(uint32_t i=0;i<campaign_npc_body_count;i++)

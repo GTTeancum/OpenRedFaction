@@ -11835,6 +11835,7 @@ static int campaign_cutscene_tick(scene_stream *stream,int32_t now,uint32_t fram
 {
     uint32_t action,finished,i;int status;
     if(!campaign_cutscene_runtime.active)return RF_OK;
+    scene_cutscene_shots_clear(stream);
     status=rf_cutscene_step(&campaign_cutscene_runtime,now,scene_step_seconds,&action,&finished);
     if(status){++rf_scene_cutscene[9];return status;}
     if(action!=UINT32_MAX){status=campaign_cutscene_point_action(stream,action,now);if(status){++rf_scene_cutscene[9];return status;}}
@@ -22790,6 +22791,7 @@ static int scene_weapon_submit(void *context,uint32_t model,const rf_weapon_hand
 #include "scene_security_camera.inc"
 #include "scene_remote_checkpoint.inc"
 #include "scene_flame_canister_draw.inc"
+#include "scene_cutscene_shots.inc"
 #include "scene_driller_draw.inc"
 static int scene_passive_vehicle_draw(scene_stream *stream)
 {
@@ -26092,6 +26094,7 @@ done:
     rf_level_owned_items_close(&stream->pickups);free(stream->pickup_taken);free(stream->pickup_state);free(stream->pickup_slots);free(stream->pickup_draw_cache);
     scene_monitor_close(stream);
     free(stream->npc_memory);free(stream->npc_indices);free(stream->npc_pool);
+    scene_hearing_view_set(NULL); /* the stream and its room flags go away; the next rendered frame sets it again */
     rf_level_visibility_close(&stream->visibility);
     free(stream->light_scratch_memory);
     scene_light_regeneration_close(stream);
