@@ -8,6 +8,7 @@ static uint32_t scene_grenade_object_contact(void *context,const rf_weapon_fligh
     return tag==SCENE_AI_PROJECTILE_PLAYER || tag==SCENE_DRILLER_PROJECTILE_OWNER ||
         tag==SCENE_TURRET_PROJECTILE_OWNER ||
         (tag&0xffff0000u)==SCENE_ACTOR_ROCKET_OWNER ||
+        (tag&0xffff0000u)==SCENE_HUMAN_ROCKET_OWNER ||
         (tag&0xffff0000u)==SCENE_CLUTTER_PROJECTILE_OWNER;
 }
 static int scene_grenade_contact_damage(scene_stream *stream,uint32_t frame,
@@ -37,6 +38,8 @@ static int scene_grenade_contact_damage(scene_stream *stream,uint32_t frame,
             status=rf_scene_npc_death_entry(owner->registration.handle,&entered);if(status)return status;
             if(entered){status=combat_death_start(index);if(status)return status;}
         }
+    }else if((tag&0xffff0000u)==SCENE_HUMAN_ROCKET_OWNER){
+        ++rf_scene_human_hits[0];status=scene_human_other_damage(frame,damage,request.kind,source,&applied);if(status)return status;
     }else if(tag==SCENE_AI_PROJECTILE_PLAYER){
         status=rf_scene_player_damage(campaign_player_object.handle,&request,1,bits,&effects,&applied);if(status)return status;
     }else{

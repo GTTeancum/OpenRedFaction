@@ -338,18 +338,26 @@ def ps2_damage(text):
 
 
 def main():
-    from PIL import Image
-    import numpy as np
-    iso_path, out_path = Path(sys.argv[1]), Path(sys.argv[2])
     # Free replacement for the menu fonts at 720p (SIL OFL), kept outside
     # tracked source with its licence: local/fonts/orbitron/.
     ttf = Path(sys.argv[3]) if len(sys.argv) > 3 else         Path(__file__).resolve().parents[1] / 'local/fonts/orbitron/Orbitron[wght].ttf'
+    build(Path(sys.argv[1]), Path(sys.argv[2]), ttf)
+
+
+def build(iso_path, out_path, ttf):
     with iso_path.open('rb') as iso:
         files = iso_files(iso)
-        archive = vpp_entries(iso_read(iso, files, 'DATA/RF_PS2.VPP'))
-        tables = vpp_entries(iso_read(iso, files, 'DATA/TABLES.VPP'))
+        build_from(iso_read(iso, files, 'DATA/RF_PS2.VPP'), iso_read(iso, files, 'DATA/TABLES.VPP'), out_path, ttf)
+
+
+def build_from(archive, tables, out_path, ttf, progress=lambda part: None):
+    """archive and tables: the bytes of the disc's RF_PS2.VPP and TABLES.VPP."""
+    from PIL import Image
+    import numpy as np
+    archive, tables = vpp_entries(archive), vpp_entries(tables)
     out, seen = [], set()
-    for sheet in SHEETS:
+    for n, sheet in enumerate(SHEETS):
+        progress(.3 * n / len(SHEETS))
         data = archive[sheet]
         for e in ps2_peg.entries(data):
             name = e['name'].lower()
@@ -363,7 +371,8 @@ def main():
             out.append((name, tga(e['width'], e['height'], ps2_peg.decode(data, e))))
     data = archive[BACKDROP]
     frames = sorted(ps2_peg.entries(data), key=lambda e: e['name'])
-    for e in frames:
+    for n, e in enumerate(frames):
+        progress(.3 + .7 * n / len(frames))
         image = Image.frombytes('RGBA', (e['width'], e['height']), ps2_peg.decode(data, e))
         rgb = np.asarray(image.convert('RGB').resize(BACKDROP_SIZE, Image.LANCZOS))
         out.append((Path(e['name']).stem.lower() + '.dds', dds_dxt1(*BACKDROP_SIZE, dxt1(rgb))))

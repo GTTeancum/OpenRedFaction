@@ -219,7 +219,7 @@ static int scene_turret_combat_tick(uint32_t frame,const scene_turret_combat_bac
          status=be->blocked(be->context,s->handle,muzzle,ray,&blocked);if(status)goto fail;
          if(blocked){scene_turret_audio_stop(s->handle);++rf_scene_turret_combat[4];continue;}
          for(k=0;k<3;k++)ray[k]=delta[k]*(primary->ai_attack_range/sqrtf(distance));
-         status=campaign_enemy_cadence(primary,frame,&remaining,&due);if(status)goto fail;
+         status=campaign_npc_cadence(UINT32_MAX,o->view.weapons[0],primary,frame,&remaining,&due);if(status)goto fail;
          status=be->shot(be->context,s->handle,chosen.handle,o->view.weapons[0],eye,muzzle,ray,primary);
          if(status==RF_NOT_FOUND){scene_turret_audio_stop(s->handle);continue;}if(status)goto fail;
          s->burst=remaining;o->fire_due=due;++rf_scene_turret_combat[3];}

@@ -44,3 +44,6 @@ __pycache__/
 # Local PC quick-save slots
 /redfaction-save.0
 /redfaction-save.1
+
+# Runnable PC test build (game files and saves)
+/PC_Build/

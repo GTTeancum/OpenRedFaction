@@ -35,7 +35,7 @@ static int scene_turret_heap_launch(scene_stream *stream,uint32_t sourcehost,
     shot.weapon=rf_weapon_name_find(&campaign_weapon_supply.names,"HEAP");
     if(shot.weapon<0)return scene_turret_heap_error(RF_NOT_FOUND);
     shot.damage=damage_source==campaign_player_object.handle?primary->damage:combat_enemy_primary_damage(primary);
-    degrees=damage_source==campaign_player_object.handle?primary->spread_degrees:primary->ai_spread_degrees;
+    degrees=damage_source==campaign_player_object.handle?primary->spread_degrees:combat_enemy_spread_degrees(NULL,primary);
     shot.blast=explosive->damage_radius;shot.crater=explosive->crater_radius;
     shot.impact=explosive->impact_count?explosive->impact_radius[0]:2.f;
     if(!isfinite(shot.damage)||shot.damage<0||!isfinite(shot.blast)||shot.blast<0||

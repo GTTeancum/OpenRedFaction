@@ -62,7 +62,7 @@ static int campaign_drop_npc_weapon(void *context,uint32_t handle)
        !o->combat_reload_due && !o->combat_reload_pending && !o->script_once.count && !o->script_shoot.active){
         status=scene_medic_syringe_delete(o);if(status)goto fail;
         scene_pursuit_return_receipt_clear(&o->pursuit_return);
-        ++rf_scene_scripted_disarm[3];scene_scripted_disarm_sample();return RF_OK;
+        ++rf_scene_scripted_disarm[3];scene_held_props_drop(handle);scene_scripted_disarm_sample();return RF_OK;
     }
     status=scene_medic_syringe_delete_validate(o);if(status)goto fail;
     /* Stage only local state. The reset primitive's resources are read-only;
@@ -116,6 +116,7 @@ static int campaign_drop_npc_weapon(void *context,uint32_t handle)
         memcpy(before+28,o->body.state.position,12);before[31]=o->script_shoot.active;
         memcpy(rf_scene_scripted_disarm_apply,before,sizeof(before));scene_scripted_disarm_actor=handle;
     }
+    scene_held_props_drop(handle);
     scene_scripted_disarm_sample();return RF_OK;
 fail:
     ++rf_scene_scripted_disarm[4];rf_scene_scripted_disarm[7]=(uint32_t)status;rf_scene_scripted_disarm[8]=reason;return status;

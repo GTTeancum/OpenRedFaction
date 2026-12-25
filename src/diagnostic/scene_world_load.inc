@@ -233,6 +233,8 @@ static int scene_world_load(scene_stream *stream,const rf_level *level,const cha
     phase=scene_world_load_phase("continuous_charge_legacy");v=envelope.sections+RF_WORLD_PROJECTILES-1;
     status=scene_continuous_charge_checkpoint_preflight(v->data,v->bytes);if(status)goto done;
     if(envelope.sections[RF_WORLD_SWITCHES-1].bytes){status=RF_NOT_FOUND;goto done;}
+    phase=scene_world_load_phase("vehicle_carry");
+    status=scene_vehicle_carry_checkpoint_strip(&envelope.sections[RF_WORLD_VEHICLE-1],NULL);if(status)goto done;
     phase=scene_world_load_phase("vehicle_switch");v=envelope.sections+RF_WORLD_VEHICLE-1;
 #ifdef RF_IMAGE_XBOX_NATIVE
     status=scene_vehicle_switch_checkpoint_prepare_accounted(stream,v->data,v->bytes,budget-cost,&vehicle_switch,&vehicle_data,&vehicle_bytes,&world_memory);

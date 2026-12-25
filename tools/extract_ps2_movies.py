@@ -32,7 +32,9 @@ def records(iso):
             i += length
 
 def main():
-    iso, out = sys.argv[1], sys.argv[2]
+    extract(sys.argv[1], sys.argv[2])
+
+def extract(iso, out):
     os.makedirs(out, exist_ok=True)
     found = {}
     for name, ext, size in records(iso):

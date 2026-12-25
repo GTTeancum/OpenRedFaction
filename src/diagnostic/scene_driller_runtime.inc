@@ -670,6 +670,11 @@ static int scene_driller_runtime_open(scene_stream *s)
     stage=4;status=scene_driller_damage_runtime_open(&r->damage,&r->entry,&r->player,&authored_damage);if(status)goto fail;
     stage=5;status=scene_vehicle_loadout_apply(s,rf_scene_vehicle_enabled,(uint32_t)campaign_authored_vehicle_uid,&r->entry.view);if(status)goto fail;
     r->entry.host.alive=!authored_damage.destroyed&&authored_damage.state.effects.health>0;
+    if(campaign_authored_vehicle_uid){ /* 464010: authored never-leave */
+        uint32_t slot,locked=0;
+        if(scene_seed_uid_find((uint32_t)campaign_authored_vehicle_uid,&slot)==1&&campaign_seeds.records.items[slot].raw&&
+           !rf_level_entity_never_leave_read(campaign_seeds.records.items+slot,&locked)&&locked)r->entry.view.flags_814|=0x80u;
+    }
     /* Ambient slots are initialized later in level startup. Bind the idle
      * voice only after that reset and its initial authored scheduling. */
     s->driller_runtime=r;scene_vehicle_entry_collision_bind(s);memset(rf_scene_jeep_seats,0,sizeof(rf_scene_jeep_seats));memset(rf_scene_drill_state,0,sizeof(rf_scene_drill_state));memset(rf_scene_vehicle_state,0,sizeof(rf_scene_vehicle_state));
@@ -694,6 +699,19 @@ static void scene_driller_runtime_audio_start(scene_stream *s)
         (void)scene_driller_audio_tick(&r->audio,r->physics.state.position,r->physics.state.velocity,r->physics.parameters.maximum_speed,1);
 }
 #include "scene_vehicle_ai_mode.inc"
+/* RF.exe 40bb70/40b2e0: a Jeep or APC turns for its next node once it is 3 units
+ * away, or inside the node's own radius less the hull's (within half the
+ * node's height). It never slows for a node; 40b6d0 only scales the throttle
+ * by how squarely the hull faces the target. The class tables give neither
+ * hull a movement radius, so the 2-unit collision radius stands in for it. */
+static uint32_t scene_vehicle_ground_node_reached(const rf_entity_navigation_candidate *node,const float position[3],float distance)
+{
+    float inside;
+    if(distance<3.f)return 1;
+    inside=node->radius*node->radius-4.f;
+    return inside>0&&distance*distance<inside&&fabsf(node->position[1]-position[1])<=node->height*.5f;
+}
+static float scene_vehicle_ground_throttle(float angle){return fmaxf(0.f,cosf(angle));}
 /* Shared rigid owner follows the event's authored waypoint path. This is a
  * bounded first-pass driver command; the rigid solver still owns contact,
  * suspension and speed. It does not teleport between authored nodes. */
@@ -712,7 +730,7 @@ static int scene_campaign_vehicle_route_command(const scene_driller_runtime *r,r
         dx=target[0]-r->physics.state.position[0];dz=target[2]-r->physics.state.position[2];
         distance=sqrtf(dx*dx+dz*dz);
         if(!isfinite(distance))return RF_FORMAT;
-        if(distance>1.5f)break;
+        if(!scene_vehicle_ground_node_reached(&campaign_navigation.nodes[node].candidate,r->physics.state.position,distance))break;
         ++rf_scene_vehicle_route_state[4];
         if(campaign_vehicle_route.reverse){
             if(campaign_vehicle_route.index) --campaign_vehicle_route.index;
@@ -734,13 +752,12 @@ static int scene_campaign_vehicle_route_command(const scene_driller_runtime *r,r
     dx=target[0]-r->physics.state.position[0];dz=target[2]-r->physics.state.position[2];
     distance=sqrtf(dx*dx+dz*dz);
     if(!isfinite(distance))return RF_FORMAT;
-    if(distance<=1.5f){command->controlled=1;command->turn=command->throttle=0;return RF_OK;}
     forward_x=r->physics.state.orientation[6];forward_z=r->physics.state.orientation[8];
     angle=atan2f(forward_z*dx-forward_x*dz,forward_x*dx+forward_z*dz);
     if(!isfinite(angle))return RF_FORMAT;
     command->controlled=1;
     command->turn=fmaxf(-1.f,fminf(1.f,angle/.7f));
-    command->throttle=fabsf(angle)>1.5f?0.f:fabsf(angle)>.8f?.2f:fminf(1.f,distance/4.f);
+    command->throttle=scene_vehicle_ground_throttle(angle);
     ++rf_scene_vehicle_route_state[3];return RF_OK;
 }
 /* Authored Goto and Goto_Player orders drive the same submerged body as the
@@ -838,6 +855,8 @@ static int scene_campaign_fighter_route_command(const scene_driller_runtime *r,
 uint32_t rf_scene_vehicle_rest[8]; /* skipped resting steps, full steps, reserved..., rest steps (last tick) */
 static int scene_vehicle_vector_small(const float v[3],float limit)
 {return fabsf(v[0])<=limit && fabsf(v[1])<=limit && fabsf(v[2])<=limit;}
+static int scene_vehicle_carry_board(scene_stream *,uint32_t *);
+static int scene_vehicle_crush_flush(uint32_t frame);
 static int scene_driller_runtime_tick(scene_stream *s,uint32_t frame)
 {
     scene_driller_runtime *r;rf_vehicle_rigid_command command={0};rf_vehicle_rigid_backend backend;
@@ -868,9 +887,10 @@ static int scene_driller_runtime_tick(scene_stream *s,uint32_t frame)
         status=scene_driller_damage_runtime_tick(&r->damage,&changed);if(status)goto fail;
         if(r->entry.host.alive&&can_use&&!changed){
             uint32_t handled=0,use_changed=0;
-            status=scene_jeep_npc_gunner_use(&r->entry,s->driller,&r->jeep_seat.role,
+            if(scene_vehicle_carry_pending){status=scene_vehicle_carry_board(s,&use_changed);if(status)goto fail;handled=use_changed;}
+            if(!handled)status=scene_jeep_npc_gunner_use(&r->entry,s->driller,&r->jeep_seat.role,
                 use_input,campaign_player_damage.state.effects.health>0,&use_changed,&handled);
-            if(!status&&!handled)status=scene_driller_entry_exit_use(&r->entry,
+            if(!status&&!handled&&(was||!scene_vehicle_manned((uint32_t)campaign_authored_vehicle_uid)))status=scene_driller_entry_exit_use(&r->entry,
                 use_input,campaign_player_damage.state.effects.health>0,&use_changed);
             if(status)goto fail;
             if(use_changed&&!was&&r->entry.session.active){
@@ -919,6 +939,7 @@ static int scene_driller_runtime_tick(scene_stream *s,uint32_t frame)
             if(controls&&!r->entry.session.active&&!campaign_vehicle_route.active){
                 status=scene_vehicle_ai_steer(r->entry.host.handle,&r->physics.state,&sub);if(status)goto fail;
             }
+            r->fighter.collision.crusher=rf_scene_vehicle_enabled==5&&r->entry.host.alive?r->entry.host.handle:0;
             status=rf_vehicle_submersible_step(&r->physics.state,&r->submarine_parameters,&sub,scene_step_seconds,&wet_backend,&result);
         }else {uint32_t physics_clock=profile_clock&&profile_active?profile_clock():0;
             /* Resting chassis sleep, like the original rest/coast handling: an
@@ -930,6 +951,7 @@ static int scene_driller_runtime_tick(scene_stream *s,uint32_t frame)
             rf_vehicle_rigid_state *v=&r->physics.state;
             int idle=!command.controlled && command.throttle==0 && command.turn==0 &&
                 scene_vehicle_vector_small(v->force,0) && scene_vehicle_vector_small(v->torque,0);
+            r->collision.crusher=rf_scene_vehicle_enabled!=4&&r->entry.host.alive?r->entry.host.handle:0;
             if(idle && r->rest_steps>=2 && frame%30){
                 memset(v->velocity,0,12);memset(v->momentum,0,12);++rf_scene_vehicle_rest[0];status=RF_OK;
             } else {float before[12];uint32_t k,still=1;
@@ -941,6 +963,7 @@ static int scene_driller_runtime_tick(scene_stream *s,uint32_t frame)
                 ++rf_scene_vehicle_rest[1];}
             rf_scene_vehicle_rest[7]=r->rest_steps;
             prestep_profile_mark(7,&physics_clock);} /* row7: rigid vehicle physics step */
+        if(!status)status=scene_vehicle_crush_flush(frame);
         if(status)goto fail;
     }
     stage=3;

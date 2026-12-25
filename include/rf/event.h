@@ -142,6 +142,7 @@ typedef struct rf_runtime_event {
     /* Alarm_Siren45: persistent active latch, transient nonnegative audio ID.
      * A completed successful ID stays retained until OFF; it is not a loop. */
     uint32_t siren_active;int32_t siren_voice;
+    int32_t shield_deadline; /* Make_Invulnerable24: timed protection ends here; -1 none. */
 } rf_runtime_event;
 typedef struct rf_campaign_countdown {
     float remaining;
@@ -412,6 +413,9 @@ typedef struct rf_runtime_triggers {
     /* First-pass visibility service. NOT_FOUND skips unsupported targets. */
     int (*set_visible)(void *context,uint32_t handle,uint32_t visible);
     void *visibility_context;
+    /* 4bcdf0: may a linked target appear now? 0 keeps the UnHide request
+     * pending for its next 500 ms retry. Optional; absent admits everything. */
+    uint32_t (*unhide_admits)(void *context,uint32_t handle);
     int (*set_invulnerable)(void *context,uint32_t handle,uint32_t enabled);
     void *invulnerability_context;
     /* Borrowed deletion service for non-event objects; owns their lifetime or
@@ -422,6 +426,7 @@ typedef struct rf_runtime_triggers {
     int (*remove_item)(void *context,uint32_t authored_uid);
     void *removal_item_context;
     int (*slay_object)(void *context,uint32_t handle,uint32_t source,int32_t now);
+    const char *slay_action; /* Death animation named by the firing Slay_Object1; borrowed for the call. */
     void *slay_context;
     /* Play_Sound0 service; on/off owns a voice keyed by authored event UID. */
     int (*play_sound)(void *,const rf_level_event *,int32_t,uint32_t);

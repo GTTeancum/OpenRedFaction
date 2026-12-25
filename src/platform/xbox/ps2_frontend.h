@@ -27,6 +27,10 @@ enum {RF_XBOX_PS2_MP_CHARACTER,RF_XBOX_PS2_MP_ENVIRONMENT,RF_XBOX_PS2_MP_BOTS,
     RF_XBOX_PS2_MP_START,RF_XBOX_PS2_MP_ROWS};
 typedef struct rf_xbox_ps2_multi {
     uint32_t step,selection,values[RF_XBOX_PS2_MP_ROWS],loading,level;const char *name;
+    /* Port: BOT MATCH asks for one player or two (split screen). second_ready:
+     * a second controller is there. player: whose screen it is (0 or 1);
+     * the second human's character and name. */
+    uint32_t players,second_ready,player,second_character;const char *second_name;
 } rf_xbox_ps2_multi;
 /* Entries in a row's list; BOTS is the environment's $Num bots + 1 (aba78,
  * 26ab50), clamped 1..7. */
@@ -40,8 +44,9 @@ uint32_t rf_xbox_ps2_multi_skill(const rf_xbox_ps2_multi *m);
  * cursor row 0-5 and column 0-12 of the letter grid, done (accepted),
  * fade level 0-255. rf_xbox_ps2_mp_name_char gives the grid character;
  * rf_xbox_ps2_mp_name_width the name's standard-font width. */
-int rf_xbox_ps2_draw_mp_name(rf_scene_particle_sink sink,void *context,const char *name,uint32_t row,uint32_t col,uint32_t done,uint32_t level);
-int rf_xbox_ps2_mp_name_frame(const char *name,uint32_t row,uint32_t col,uint32_t done,uint32_t level);
+/* player: 0 for a one-player match, else 1 or 2 for whose name it is. */
+int rf_xbox_ps2_draw_mp_name(rf_scene_particle_sink sink,void *context,uint32_t player,const char *name,uint32_t row,uint32_t col,uint32_t done,uint32_t level);
+int rf_xbox_ps2_mp_name_frame(uint32_t player,const char *name,uint32_t row,uint32_t col,uint32_t done,uint32_t level);
 unsigned char rf_xbox_ps2_mp_name_char(uint32_t row,uint32_t col);
 uint32_t rf_xbox_ps2_mp_name_width(const char *name);
 /* PS2 MP STATS screen after a match (2399a0): rows from rf_scene_mp_stats,

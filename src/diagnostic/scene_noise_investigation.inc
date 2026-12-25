@@ -76,7 +76,6 @@ static int scene_noise_owner(uint32_t slot,uint32_t active)
     if(!scene_npc_reload_standalone(o)||o->registration.handle==campaign_player_object.handle||
        !isfinite(o->damage.effects.health)||o->damage.effects.health<=0||o->damage.effects.affiliation!=0||
        (o->object_flags&(2u|0x4000u))||(o->view.flags_810&1u)||
-       ((o->view.flags_814|o->damage.effects.flags_814)&0x10u)||
        (flags&(SCENE_NPC_GOTO_AI_SUPPRESSION|0x800u|0x800000u))||!scene_guard_retreat_canonical(o)||
        o->view.action_520!=o->ai_mode.action_280||
        (active?o->ai_mode.action_280!=6:(o->ai_mode.action_280!=0&&o->ai_mode.action_280!=2))||
@@ -153,7 +152,7 @@ static int scene_noise_candidate(uint32_t slot,const rf_npc_checkpoint_record *r
      /* These retained flags/overrides are not erased by an incoming living
       * row. Refuse resurrection or an inherited nonrepresentable owner. */
      if(o->registration.handle==campaign_player_object.handle||(o->object_flags&2u)||
-        (o->view.flags_810&1u)||((o->view.flags_814|o->damage.effects.flags_814)&0x10u)||
+        (o->view.flags_810&1u)||
         ((o->ai_mode.flags_530|o->view.flags_7d0|o->firing.flags_7d0)&(0x800u|0x800000u))||
         !scene_guard_retreat_canonical(o))return RF_NOT_FOUND;
      for(uint32_t j=0;j<64;j++)if(o->firing.active[j])return RF_NOT_FOUND;}

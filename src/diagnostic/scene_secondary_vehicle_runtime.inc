@@ -196,6 +196,7 @@ static int scene_secondary_vehicle_bind(scene_stream *stream,scene_secondary_veh
     r->collision.spheres=r->physics.collision;r->collision.count=r->physics.sphere_count;
     r->collision.radius=r->physics.radius;r->collision.flags=4;
     r->collision.query=scene_secondary_vehicle_collision_query;r->collision.query_context=&r->query;
+    r->collision.crusher=r->profile!=4&&!r->retired?r->handle:0;
     r->support.stream=stream;r->support.collision=&r->collision;r->support.physics=&r->physics;
     if(scene_secondary_vehicle_flight_profile(r->profile)){
         r->liquids.items=stream->liquid_rooms;r->liquids.count=stream->swim_room_count;r->liquids.bytes=stream->swim_bytes;
@@ -596,7 +597,7 @@ static int scene_secondary_vehicle_tick(scene_stream *stream,uint32_t frame)
     for(uint32_t slot=0;campaign_secondary_vehicles&&slot<campaign_secondary_vehicle_capacity;slot++){
         scene_secondary_vehicle_runtime *r=campaign_secondary_vehicles[slot];if(!r)continue;
         if(r->slot!=slot)return RF_FORMAT;
-        int status=scene_secondary_vehicle_owner_tick(stream,r,frame);if(status)return status;
+        int status=scene_secondary_vehicle_owner_tick(stream,r,frame);if(!status)status=scene_vehicle_crush_flush(frame);if(status)return status;
     }
     return RF_OK;
 }

@@ -79,6 +79,10 @@ void rf_xbox_scene_stream_close(void);
  * device is closed and reopens in the new mode at the next frame. Returns 0
  * when already in that mode, 1 when changed, an error when refused. */
 int rf_xbox_video_mode_change(int width,int height,int bpp);
+/* Loading wheel on a black screen from power-on until the renderer opens. */
+void rf_xbox_boot_wheel_start(void);
+void rf_xbox_boot_wheel_stop(void);
+extern uint32_t rf_xbox_boot_wheel[4];
 /* PS2 movies (docs/FMV-PLAN.md). The picture is two linear textures in
  * contiguous write-combined memory, kept until close: Y (one byte a pixel,
  * width x height) and chroma (U then V byte pairs, width/2 x height/2).

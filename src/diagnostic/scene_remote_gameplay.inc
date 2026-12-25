@@ -39,6 +39,12 @@ static int scene_remote_host(scene_stream *s,uint32_t tag,uint32_t expected,rf_r
         if(campaign_seeds.items && index<campaign_seeds.records.count && campaign_seeds.items[index].class_index<campaign_seeds.class_count)
             host->class_flags=campaign_seeds.classes[campaign_seeds.items[index].class_index].physics.flags;
         memcpy(host->position,owner->body.state.position,12);memcpy(host->orientation,owner->body.state.orientation,36);
+    }else if((tag&0xffff0000u)==SCENE_HUMAN_ROCKET_OWNER){
+        scene_human_ref human; /* two-player: stuck to the other human */
+        if(!scene_human_get(index,&human) || (expected!=UINT32_MAX && expected!=human.handle))return RF_OK;
+        host->handle=human.handle;host->found=host->entity=1;host->entity_flags=human.health<=0?1u:0u;host->class_flags=human.class_flags;
+        memcpy(host->position,human.position,12);
+        memcpy(host->orientation,human.live?scene_actor_body.state.orientation:scene_human_other_body()->state.orientation,36);
     }else if((tag&0xffff0000u)==SCENE_MOVER_ROCKET_OWNER){
         const rf_collision_solid_view *view;if(index>=campaign_movers.count)return RF_OK;view=campaign_movers.views+index;
         /* A tag fallback is level-local, never a generic registry handle. */
@@ -208,16 +214,19 @@ static int scene_remote_hand_draw(scene_stream *s,const rf_player_weapon *w,cons
 }
 static int scene_remote_draw(scene_stream *stream)
 {
-    scene_weapon_context c={0};uint32_t i,state[20]={0},model;int status;
-    if(campaign_remote_id<0 || !rf_scene_remote[4])return RF_OK;
+    scene_weapon_context c={0};uint32_t i,human,state[20]={0},model;int status;
+    if(campaign_remote_id<0 || (!rf_scene_remote[4] && !scene_player2_live))return RF_OK;
     model=campaign_weapon_models.weapons[campaign_remote_id].model;if(!model)return RF_NOT_FOUND;
     c.stream=stream;c.pickup=1;state[0]=0x80;
     c.buffers.cache=stream->npc_memory;c.buffers.clip=(float(*)[3])((uint8_t*)stream->npc_memory+4096*32);
     c.buffers.vertices=(uint8_t(*)[40])((uint8_t*)stream->npc_memory+4096*56);c.buffers.capacity=4096;
     c.attributes=(rf_model_render_output){1,{255,255,255},255,1,1};c.lights.ambient[0]=40;c.lights.ambient[1]=50;c.lights.ambient[2]=60;
     c.planes.near_depth=.1f;c.planes.far_depth=1000;c.projection.scale[0]=320;c.projection.scale[1]=240;c.projection.clamp=1;
-    for(i=0;i<RF_REMOTE_CHARGE_CAPACITY;i++)if(scene_remote_charges[i].flight.lifecycle.active){
-        rf_weapon_hand_placement pose={0};memcpy(pose.position,scene_remote_charges[i].flight.position,12);memcpy(pose.basis,scene_remote_charges[i].orientation,36);
+    /* Each human owns its charges; both see all of them. */
+    for(human=0;human<=scene_player2_live;human++)for(i=0;i<RF_REMOTE_CHARGE_CAPACITY;i++){
+        const rf_remote_charge *charge=(human?(const rf_remote_charge *)scene_player_other(scene_remote_charges):scene_remote_charges)+i;
+        rf_weapon_hand_placement pose={0};if(!charge->flight.lifecycle.active)continue;
+        memcpy(pose.position,charge->flight.position,12);memcpy(pose.basis,charge->orientation,36);
         status=scene_weapon_submit(&c,model,&pose,state);if(status)return status;}
     return RF_OK;
 }

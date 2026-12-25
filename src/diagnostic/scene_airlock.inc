@@ -14,7 +14,7 @@ typedef struct scene_airlock_chamber {
     uint32_t uid,room,door[2],destination[2],portals[2],initial_pressure,pressure;
 } scene_airlock_chamber;
 typedef struct scene_airlock_controller {
-    uint32_t handle,entry,room; /* UINT32_MAX means never resolved. */
+    uint32_t handle,entry,room,home; /* home: room of the authored (shut) pose. */
 } scene_airlock_controller;
 typedef struct scene_airlock_trigger {
     uint32_t handle,index,chamber,first_controller,controller_count;
@@ -186,6 +186,7 @@ static int scene_airlock_open(void)
                 status=scene_airlock_locate(s->collision,entry->pose.public_position,&controller.room);if(status){break;}
                 for(n=0;n<2;n++){if(chamber.door[n]==controller.room){break;}}
                 if(n==2||(side!=UINT32_MAX&&side!=n)){room_unproven=1;status=RF_NOT_FOUND;break;}side=n;
+                controller.home=controller.room;
                 s->controllers_state[s->controller_count++]=controller;++row.controller_count;
             }
             if(status){break;}
@@ -403,7 +404,10 @@ static int scene_airlock_checkpoint_admit(const rf_geometry_collision_world *wor
         const rf_group_runtime_entry *entry;
         status=scene_airlock_controller_identity(s->controllers_state+i,&entry);if(status){return status;}
         status=scene_airlock_locate(world,entry->pose.public_position,&room);if(status){return status;}
-        if(room==UINT32_MAX||room!=s->controllers_state[i].room){return RF_NOT_FOUND;}
+        /* An open door stands inside the wall, in no room: 48a190 keeps the
+         * room it came from, and loading rebuilds exactly that one. */
+        if(room==UINT32_MAX){room=s->controllers_state[i].home;}
+        if(room!=s->controllers_state[i].room){return RF_NOT_FOUND;}
     }
     return RF_OK;
 }
@@ -458,7 +462,7 @@ static int scene_airlock_restore_prepare(const rf_campaign_triggers *history,
         if(r->entry>=entry_count){return RF_FORMAT;}candidate=entries+r->entry;
         if(candidate->source!=live->source||candidate->kind!=live->kind){return RF_FORMAT;}
         status=scene_airlock_locate(world,candidate->pose.public_position,&r->room);if(status){return status;}
-        if(r->room==UINT32_MAX){return RF_NOT_FOUND;}
+        if(r->room==UINT32_MAX){r->room=r->home;}
     }
     return RF_OK;
 }

@@ -125,7 +125,7 @@ static int scene_ai_spit_begin(uint32_t source_slot,uint32_t target,uint32_t fra
     if(status)return status;
     primary=&profile->flight.primary;
     remaining=owner->combat_burst_remaining;due=owner->combat_due;
-    status=campaign_enemy_cadence(primary,frame,&remaining,&due);
+    status=campaign_npc_cadence(source_slot,next.weapon,primary,frame,&remaining,&due);
     if(status)return status;
     /* Callback-free acceptance: no failed operation follows the real debit
      * before cadence and reservation publication. Release never checks reserve. */

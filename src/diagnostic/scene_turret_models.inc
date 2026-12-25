@@ -2,7 +2,7 @@
  * after campaign_seeds, scene_stream and dependent-class resolver declarations.
  * Geometry/tags/material rows are
  * level-owned; texture pixels transfer to the ordinary scene materials owner. */
-enum {SCENE_TURRET_MODEL_LIMIT=6,SCENE_TURRET_CLASS_LIMIT=3,
+enum {SCENE_TURRET_MODEL_LIMIT=8,SCENE_TURRET_CLASS_LIMIT=4,
       SCENE_TURRET_MODEL_BUDGET=2*1024*1024};
 typedef struct scene_turret_model_resource {
     char name[64];
@@ -80,8 +80,8 @@ static int scene_turret_models_open(rf_vpp *meshes,rf_vpp *maps,uint32_t map_cou
         /* The dependent Head has a real class but no authored record. Admit it
          * once in this same budgeted pass, before publishing texture slots;
          * no late generated-owner callback or duplicate resource load needed. */
-        {const char *names[3]={"Stationary Turret","Stationary Turret_Plain","Auto Turret Head"};
-         if(rf_emitter_name_lookup(names,3,name)<0)continue;}
+        {const char *names[4]={"Stationary Turret","Stationary Turret_Plain","Auto Turret Head","camera2"};
+         if(rf_emitter_name_lookup(names,4,name)<0)continue;}
         if(scene_turret_model_pair_count==SCENE_TURRET_CLASS_LIMIT){status=RF_RANGE;goto fail;}
         if(!file){file=malloc(sizeof(*file));if(!file){status=RF_IO;goto fail;}}
         pair=scene_turret_model_pairs+scene_turret_model_pair_count;pair->class_index=cls;

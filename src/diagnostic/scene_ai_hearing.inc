@@ -22,6 +22,7 @@ static int campaign_enemy_hear_player_shot(scene_stream *stream,const float posi
            !scene_sight_hostile(owner->damage.effects.affiliation,campaign_player_damage.state.effects.affiliation) ||
            owner->combat_alert || owner->combat_scripted || !campaign_enemy_mode_admits(owner,0,1))continue;
         /* 408280 room limits; the source entity is the player (react 1). */
+        if(owner->view.flags_7d0&0x800u)continue; /* authored deaf */
         if(!scene_hearing_admits(owner,scene_hearing_player_room(),1,radius,&heard))continue;
         if(stream){uint32_t handled;
             status=scene_noise_hear_player_shot(stream,position,heard,frame,source,epoch,i,&handled);if(status)return status;

@@ -46,7 +46,7 @@ uint32_t rf_xbox_audio_diagnostic[12],rf_xbox_audio_close_phase;
  * until the APU reports the voice idle, so replacing or stopping a voice
  * stalls the game thread. */
 uint32_t rf_xbox_audio_time[4];
-static inline uint64_t audio_clock(void){uint32_t lo,hi;__asm__ volatile("rdtsc":"=a"(lo),"=d"(hi));return ((uint64_t)hi<<32)|lo;}
+static inline uint64_t audio_clock(void){return __builtin_ia32_rdtsc();}
 static void audio_time(uint32_t row,uint64_t start)
 {uint32_t spent=(uint32_t)((audio_clock()-start)>>10);rf_xbox_audio_time[row]+=spent;if(row<2 && spent>rf_xbox_audio_time[3])rf_xbox_audio_time[3]=spent;}
 uint16_t rf_xbox_audio_snapshot[4096];

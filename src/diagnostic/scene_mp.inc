@@ -36,6 +36,8 @@
  *    the same lines as the PS2 .vse files).
  * Port deviations still open: see docs/MP-BOTS-PS2.md section 12 (audit). */
 uint32_t rf_scene_mp_bots,rf_scene_mp_kill_limit,rf_scene_mp_time_limit;
+uint32_t rf_scene_mp_players=1;char rf_scene_mp_second_name[32],rf_scene_mp_second_class[32],rf_scene_mp_second_skin[32];
+static uint32_t scene_mp_second_class_flags;
 /* active, bots, player kills, player deaths, bot respawns, seconds left, match over, player respawns */
 uint32_t rf_scene_mp[8];
 /* Bot creation trace: step reached, status. */
@@ -149,7 +151,9 @@ static int scene_mp_bot_seeds(const rf_level *level,rf_vpp *tables)
     memset(scene_mp_aim_applied,0,sizeof(scene_mp_aim_applied));memset(scene_mp_sight,0,sizeof(scene_mp_sight));
     memset(scene_mp_state,0,sizeof(scene_mp_state));memset(scene_mp_out,0,sizeof(scene_mp_out));memset(rf_scene_mp_attack,0,sizeof(rf_scene_mp_attack));memset(scene_mp_sight_due,0,sizeof(scene_mp_sight_due));memset(scene_mp_lost_due,0,sizeof(scene_mp_lost_due));
     {rf_entity_seed_class def;memset(&def,0,sizeof(def));scene_mp_player_class_flags=0;
-     if(!rf_entity_seed_class_read(tables,rf_scene_mp_player_class[0]?rf_scene_mp_player_class:"miner2",&def))scene_mp_player_class_flags=def.physics.flags;}
+     if(!rf_entity_seed_class_read(tables,rf_scene_mp_player_class[0]?rf_scene_mp_player_class:"miner2",&def))scene_mp_player_class_flags=def.physics.flags;
+     memset(&def,0,sizeof(def));scene_mp_second_class_flags=0;
+     if(rf_scene_mp_players==2 && !rf_entity_seed_class_read(tables,rf_scene_mp_second_class[0]?rf_scene_mp_second_class:"miner2",&def))scene_mp_second_class_flags=def.physics.flags;}
     memset(scene_mp_aim_clock,0,sizeof(scene_mp_aim_clock));memset(rf_scene_mp_aim_trace,0,sizeof(rf_scene_mp_aim_trace));memset(scene_mp_aim_on,0,sizeof(scene_mp_aim_on));memset(scene_mp_aim_active,0,sizeof(scene_mp_aim_active));
     rf_scene_mp_seed_trace[0]=1;
     status=scene_mp_spawns_read(level);rf_scene_mp_seed_trace[1]=(uint32_t)status;if(status)return status;
@@ -203,6 +207,22 @@ static uint32_t scene_mp_first_shot(uint32_t frame){return rf_scene_mp[0]?frame:
 /* Corpse removal (campaign_remove_object): 2748f0 respawns the bot. */
 static void scene_mp_bot_removed(uint32_t slot)
 {if(rf_scene_mp[0] && slot<SCENE_MP_BOTS && rf_scene_mp_roster[slot].used)rf_scene_mp_roster[slot].respawn_pending=1;}
+/* Harness: clip uses counted at respawns; audits; clips whose use count was
+ * below / above the slots really playing them, at the last audit. */
+uint32_t rf_scene_mp_clip_refs[4];
+static void scene_mp_clip_audit(void)
+{
+    uint32_t m,r,o,k;++rf_scene_mp_clip_refs[1];rf_scene_mp_clip_refs[2]=rf_scene_mp_clip_refs[3]=0;
+    for(m=0;m<campaign_playback_resources.model_count;m++)for(r=0;r<campaign_playback_resources.models[m].count;r++){
+        int32_t used=0,counted=campaign_playback_resources.models[m].resources[r].references;
+        for(o=0;o<campaign_model_owner_count;o++){
+            const rf_entity_pose *pose=campaign_model_owners[o].registration.loaded?campaign_model_owners[o].pose:NULL;
+            if(!pose || pose->skeleton!=m)continue;
+            for(k=0;k<pose->playback.completion.active.count && k<16;k++)used+=pose->playback.completion.active.slots[k].motion==(int32_t)r;
+        }
+        if(counted<used)++rf_scene_mp_clip_refs[2];else if(counted>used)++rf_scene_mp_clip_refs[3];
+    }
+}
 /* Death hands the model to a corpse owner (rf_scene_model_detach). Release
  * it, restore the saved pose (its matrices live in the shared pose block) and
  * register the model again as campaign_models_open does at load. */
@@ -219,7 +239,17 @@ static int scene_mp_model_revive(uint32_t slot,const float position[3])
     owner->room=scene_mp_model[slot].room;owner->appearance=scene_mp_model[slot].appearance;
     memcpy(owner->basis,scene_mp_model[slot].basis,36);memcpy(owner->position,position,12);
     owner->pose=pose;owner->registration.loaded=1;owner->registration.active=&pose->playback.completion.active;
+    /* The restored pose plays its first-frame clips again: count them, so a
+     * clip in use is never released or driven below zero by its removal. */
+    {
+        const rf_motion_slot_state *active=&pose->playback.completion.active;rf_entity_playback_model *model;uint32_t k;
+        if(pose->skeleton>=campaign_playback_resources.model_count || active->count>16)return RF_RANGE;
+        model=campaign_playback_resources.models+pose->skeleton;
+        for(k=0;k<active->count;k++)if(active->slots[k].motion<0 || (uint32_t)active->slots[k].motion>=model->count)return RF_RANGE;
+        for(k=0;k<active->count;k++){++model->resources[active->slots[k].motion].references;++rf_scene_mp_clip_refs[0];}
+    }
     status=rf_model_skeletal_register(&owner->registration,&campaign_model_head,campaign_model_owner_count);if(status)return status;
+    scene_mp_clip_audit();
     rf_scene_mp_seed_trace[1]=0x430+slot;
     return rf_entity_collision_cache_open(pose,(uint32_t)sizeof(*campaign_collision_caches)+pose->bone_count*50,campaign_collision_caches+slot);
 }
@@ -297,6 +327,8 @@ static void scene_mp_round_count(uint32_t source,uint32_t hit)
     uint32_t i;
     if(!rf_scene_mp[0] || rf_scene_mp[6])return;
     if(source==campaign_player_object.handle){++rf_scene_mp_player_stats[hit?1:2];return;}
+    {scene_human_ref human;if(scene_human_find(source,&human)){
+        ++((uint32_t *)scene_player_other(rf_scene_mp_player_stats))[hit?1:2];return;}}
     for(i=0;i<campaign_npc_body_count && i<SCENE_MP_BOTS;i++)
         if(rf_scene_mp_roster[i].used && campaign_npc_bodies[i].registration.handle==source){
             if(hit)++rf_scene_mp_roster[i].hits;else ++rf_scene_mp_roster[i].shots;return;
@@ -312,6 +344,13 @@ uint32_t rf_scene_mp_stats(rf_scene_mp_stats_row *rows,uint32_t capacity)
     memcpy(rows[0].name,rf_scene_mp_player_name,sizeof(rows[0].name)-1); /* +0x144 */
     rows[0].kills=(int32_t)rf_scene_mp[2];rows[0].deaths=(int32_t)rf_scene_mp[3];rows[0].longest=rf_scene_mp_player_stats[0];
     rows[0].accuracy=scene_mp_accuracy(rf_scene_mp_player_stats[1],rf_scene_mp_player_stats[2]);n=1;
+    if(scene_player2_live && n<capacity) {
+        /* The first human is live here: the second's name and counts are parked. */
+        const uint32_t *stats=scene_player_other(rf_scene_mp_player_stats);
+        memcpy(rows[n].name,scene_player_other(rf_scene_mp_player_name),sizeof(rows[n].name)-1);
+        rows[n].kills=(int32_t)rf_scene_mp_human2[0];rows[n].deaths=(int32_t)rf_scene_mp_human2[1];rows[n].longest=rf_scene_mp_human2[3];
+        rows[n].accuracy=scene_mp_accuracy(stats[1],stats[2]);++n;
+    }
     for(i=0;i<SCENE_MP_BOTS && n<capacity;i++)if(rf_scene_mp_roster[i].used){
         const scene_mp_bot *b=rf_scene_mp_roster+i;
         strncpy(rows[n].name,rf_scene_mp_bot_name(i),31);
@@ -817,9 +856,9 @@ static int scene_mp_route_tick(uint32_t slot)
         if(walking)return RF_OK;
         scene_mp_routing[slot]=0;++rf_scene_mp_routes[3];
     }
-    {scene_human_ref human;uint32_t human_dead=scene_human_find(npc->combat_target,&human)?human.health<=0:
-         campaign_player_damage.state.effects.health<=0;
-     if(npc->combat_scripted==1 || human_dead){scene_mp_had_target[slot]=(uint8_t)target;return RF_OK;}}
+    if(npc->combat_scripted==1){scene_mp_had_target[slot]=(uint8_t)target;return RF_OK;}
+    /* A dead human is no target: the bot roams on and fights the others. */
+    {scene_human_ref human;if(target && scene_human_find(npc->combat_target,&human) && human.health<=0)target=0;}
     if(target){
         /* 131ac0 (a marked step-away) and attack-update step 2 (12f5f0,
          * rand & 0x3f == 0) come first; a started step-away ends the update. */
@@ -985,11 +1024,13 @@ uint32_t rf_scene_mp_results_audio(void)
 uint32_t rf_scene_mp_ps2_hud;
 uint32_t rf_scene_mp_hud_values(int32_t *health,int32_t *armor,int32_t *kills,uint32_t *rank,uint32_t *total,uint32_t *seconds)
 {
-    uint32_t i;
+    uint32_t i;int32_t own;
     if(!rf_scene_mp[0] || rf_scene_mp[6] || campaign_player_damage.state.effects.health<=0)return 0;
     *health=(int32_t)campaign_player_damage.state.effects.health;*armor=(int32_t)campaign_player_damage.state.effects.armor;
-    *kills=(int32_t)rf_scene_mp[2];*rank=1;*total=1;
-    for(i=0;i<SCENE_MP_BOTS;i++)if(rf_scene_mp_roster[i].used){++*total;if(rf_scene_mp_roster[i].kills>(int32_t)rf_scene_mp[2])++*rank;}
+    /* Two-player: the live human's own score; the other one is a rival. */
+    own=(int32_t)(rf_scene_player_context[0]&1u?rf_scene_mp_human2[0]:rf_scene_mp[2]);*kills=own;*rank=1;*total=1;
+    if(scene_player2_live){++*total;if((int32_t)(rf_scene_player_context[0]&1u?rf_scene_mp[2]:rf_scene_mp_human2[0])>own)++*rank;}
+    for(i=0;i<SCENE_MP_BOTS;i++)if(rf_scene_mp_roster[i].used){++*total;if(rf_scene_mp_roster[i].kills>own)++*rank;}
     *seconds=rf_scene_mp_time_limit?rf_scene_mp[5]:UINT32_MAX;
     return 1;
 }
@@ -997,14 +1038,17 @@ uint32_t rf_scene_mp_hud_values(int32_t *health,int32_t *armor,int32_t *kills,ui
 static int32_t scene_mp_leader_score(void)
 {
     int32_t best=(int32_t)rf_scene_mp[2];uint32_t i;
+    if(scene_player2_live && (int32_t)rf_scene_mp_human2[0]>best)best=(int32_t)rf_scene_mp_human2[0];
     for(i=0;i<SCENE_MP_BOTS;i++)if(rf_scene_mp_roster[i].used && rf_scene_mp_roster[i].kills>best)best=rf_scene_mp_roster[i].kills;
     return best;
 }
-/* 1ddb60: the player's rank, 1 + everyone with more kills. */
+/* 1ddb60: the player's rank, 1 + everyone with more kills. Two humans on
+ * one screen: the better placed of them. */
 static uint32_t scene_mp_player_rank(void)
 {
-    uint32_t i,rank=1;
-    for(i=0;i<SCENE_MP_BOTS;i++)if(rf_scene_mp_roster[i].used && rf_scene_mp_roster[i].kills>(int32_t)rf_scene_mp[2])++rank;
+    uint32_t i,rank=1;int32_t own=(int32_t)rf_scene_mp[2];
+    if(scene_player2_live && (int32_t)rf_scene_mp_human2[0]>own)own=(int32_t)rf_scene_mp_human2[0];
+    for(i=0;i<SCENE_MP_BOTS;i++)if(rf_scene_mp_roster[i].used && rf_scene_mp_roster[i].kills>own)++rank;
     return rank;
 }
 uint32_t rf_scene_mp_rank(void){return rf_scene_mp[0]?scene_mp_player_rank():0;}

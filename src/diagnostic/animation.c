@@ -545,6 +545,7 @@ static int animation_run(const char *meshes_path,const char *motions_path,uint32
                 if(!status) {
                     rf_model_projection second_view=placement->world_view;
                     second->published=published;second->published.matrices=(const float (*)[12])second->matrices;second->published.playback=&second->state;
+                    if(placement->secondary_model)*placement->secondary_model=&second->published;
                     if(placement->published_model)*placement->published_model=&second->published;
                     if(placement->prepare_view)status=placement->prepare_view(placement->view_context,frame,&second->controller,&second_view);
                     if(placement->published_model)*placement->published_model=&published;
@@ -599,6 +600,7 @@ static int animation_run(const char *meshes_path,const char *motions_path,uint32
 done:
     rf_animation_progress[2]=(uint32_t)status;
     if(placement && placement->published_model)*placement->published_model=NULL;
+    if(placement && placement->secondary_model)*placement->secondary_model=NULL;
     free(second);
     animation_motion_close(player_motion_cache);
     free(motion_cache);

@@ -1158,6 +1158,10 @@ static inline void scene_npc_checkpoint_restore_assign(const scene_npc_checkpoin
             o->damage.effects.flags_810=(o->damage.effects.flags_810&~0x800u)|(o->view.flags_810&0x800u);
             o->firing.flags_810=(o->firing.flags_810&~0x800u)|(o->view.flags_810&0x800u);
             o->firing.flags_7d0=(o->firing.flags_7d0&~0x200u)|(o->view.flags_7d0&0x200u);
+            o->ai_mode.flags_530=(o->ai_mode.flags_530&~0x200u)|(o->view.flags_7d0&0x200u);
+            if(!(o->view.flags_7d0&0x200u)){ /* already drawn when saved */
+                o->view.flags_7d0&=~0x100u;o->firing.flags_7d0&=~0x100u;o->ai_mode.flags_530&=~0x100u;
+            }
         }
         memset(&o->script_animation,0,sizeof(o->script_animation));
         if(e->saved.animation_present){
@@ -1216,6 +1220,9 @@ static inline void scene_npc_checkpoint_restore_assign(const scene_npc_checkpoin
                 m->retained_nodes[j]==UINT32_MAX-1?&o->navigation.goal:e->move_nodes[j];
         }
         o->ai_mode.action_280=e->effective_ai_mode;o->ai_mode.clock_288=stage->now;
+        /* An idle waiting actor was woken for good; one saved mid-order sleeps
+         * again afterwards if it is authored asleep. */
+        if(e->effective_ai_mode!=1&&!e->saved.move.active&&!e->saved.look.active&&!e->saved.combat.active)scene_npc_sleep_mode(o,0);
         o->view.action_520=e->effective_ai_mode;
         if(e->effective_ai_mode==6){
             o->ai_mode.state_2b4=e->saved.move.retry?12:1;

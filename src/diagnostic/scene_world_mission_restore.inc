@@ -67,12 +67,17 @@ static inline int scene_world_mission_prepare_with_movers_storage_accounted(scen
     status=scene_airlock_restore_prepare(&s->triggers,airlock_entries,airlock_entry_count,airlock_world,&s->airlock);if(status){rf_scene_world_mission_reject[0]=__LINE__;rf_scene_world_mission_reject[1]=(uint32_t)status;goto fail;}
     for(i=0;i<s->trigger_count;i++){
         scene_world_mission_trigger *r=s->live_triggers+i;rf_runtime_trigger *t=campaign_triggers.items+i;
-        if(!t->authored||rf_object_registry_lookup(&campaign_registry,t->handle)!=t){status=RF_FORMAT;{rf_scene_world_mission_reject[0]=__LINE__;rf_scene_world_mission_reject[1]=(uint32_t)status;goto fail;}}
+        /* A Remove_Object reached from the first frame (player start inside its
+         * trigger) can retire this owner before the load runs. That is only
+         * compatible with a save in which it is removed too. */
+        void *registered=rf_object_registry_lookup(&campaign_registry,t->handle);
+        if(!t->authored||(registered&&registered!=t)){status=RF_FORMAT;{rf_scene_world_mission_reject[0]=__LINE__;rf_scene_world_mission_reject[1]=(uint32_t)status;goto fail;}}
         for(j=0;j<i;j++)if(campaign_triggers.items[j].authored->record.uid==t->authored->record.uid){status=RF_FORMAT;{rf_scene_world_mission_reject[0]=__LINE__;rf_scene_world_mission_reject[1]=(uint32_t)status;goto fail;}}
         status=scene_world_mission_key(s->triggers.levels,s->triggers.level_count,s->triggers.items,s->triggers.count,(uint32_t)t->authored->record.uid,&slot);if(status){rf_scene_world_mission_reject[0]=__LINE__;rf_scene_world_mission_reject[1]=(uint32_t)status;goto fail;}
         if(!s->triggers.items[slot].retired){status=RF_FORMAT;{rf_scene_world_mission_reject[0]=__LINE__;rf_scene_world_mission_reject[1]=(uint32_t)status;goto fail;}}
         {rf_campaign_trigger_state saved=s->triggers.states[slot];
             r->removed=!!(saved.object_flags&SCENE_WORLD_TRIGGER_REMOVED);
+            if(!registered&&!r->removed){status=RF_FORMAT;{rf_scene_world_mission_reject[0]=__LINE__;rf_scene_world_mission_reject[1]=(uint32_t)status;goto fail;}}
             /* The marker belongs to RFTC, never to the live trigger flags. */
             saved.object_flags&=~SCENE_WORLD_TRIGGER_REMOVED;
             if(r->removed&&(!(saved.flags&16u)||!(saved.object_flags&2u))){status=RF_FORMAT;{rf_scene_world_mission_reject[0]=__LINE__;rf_scene_world_mission_reject[1]=(uint32_t)status;goto fail;}}
@@ -119,7 +124,8 @@ static inline int scene_world_mission_validate(const scene_world_mission_stage *
     if(scene_airlock_restore_validate(&s->airlock))return RF_FORMAT;
     if(memcmp(campaign_pickup_states,s->pickup_states_before,sizeof(s->pickup_states_before)))return RF_FORMAT;
     for(i=0;i<s->trigger_count;i++)if(memcmp(s->trigger_owner+i,&s->live_triggers[i].before,sizeof(rf_runtime_trigger))||
-        rf_object_registry_lookup(&campaign_registry,s->trigger_owner[i].handle)!=s->trigger_owner+i)return RF_FORMAT;
+        (rf_object_registry_lookup(&campaign_registry,s->trigger_owner[i].handle)!=s->trigger_owner+i&&
+         (!s->live_triggers[i].removed||rf_object_registry_lookup(&campaign_registry,s->trigger_owner[i].handle))))return RF_FORMAT;
     for(i=0;i<s->pickup_count;i++)if(s->live_pickups[i].uid!=(uint32_t)s->stream->pickups.items[i].uid||
         s->live_pickups[i].before_slot!=s->slot_owner[i]||s->live_pickups[i].before_taken!=s->taken_owner[i]||
         s->live_pickups[i].before_state!=(s->state_owner?s->state_owner[i]:0))return RF_FORMAT;

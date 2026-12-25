@@ -139,7 +139,7 @@ static int scene_ai_flame_fire(scene_stream *stream,uint32_t slot,uint32_t frame
         }
     }
     burst=owner->combat_burst_remaining;
-    if(!once){status=campaign_enemy_cadence(selected.primary,frame,&owner->combat_burst_remaining,&owner->combat_due);if(status)return status;}
+    if(!once){status=campaign_npc_cadence(slot,campaign_npc_bodies[slot].view.weapons[0],selected.primary,frame,&owner->combat_burst_remaining,&owner->combat_due);if(status)return status;}
     fuel=owner->inventory.loaded[weapon]<5?(uint32_t)owner->inventory.loaded[weapon]:5u;
     owner->inventory.loaded[weapon]-=(int32_t)fuel;
     request=(rf_damage_request){combat_enemy_primary_damage(selected.primary),source,4,0,UINT32_MAX,0};

@@ -35,7 +35,7 @@ static int campaign_enemy_shotgun_fire(scene_stream *stream,campaign_npc_body *o
            (victim?victim->damage.effects.health:
             vehicle_target?vehicle_health:campaign_player_damage.state.effects.health)<=0)break;
         ++rf_scene_enemy_spread[0];
-        status=rf_weapon_spread_ray(ray,definition->ai_spread_degrees,&campaign_enemy_spread_random,spread);
+        status=rf_weapon_spread_ray(ray,combat_enemy_spread_degrees(owner,definition),&campaign_enemy_spread_random,spread);
         rf_scene_enemy_spread[7]=(uint32_t)status;if(status)return status;
         if(definition->ai_spread_degrees>0)++rf_scene_enemy_spread[1];
         rf_scene_enemy_spread[5]=campaign_enemy_spread_random.value;

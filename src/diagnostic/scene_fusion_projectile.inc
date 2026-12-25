@@ -59,6 +59,8 @@ static int scene_fusion_projectile_tick_owned(scene_stream *stream,uint32_t fram
         const uint64_t epoch=scene_robot_death_epoch;
         rf_weapon_flight_liquid_policy policy={0,0,-1,-1};scene_ai_projectile_query query={stream,shot->source};
         if(!shot->flight.active)continue;
+        /* Two-player: the second human's shots fly in its own pass. */
+        if(scene_player2_live && (shot->source==scene_human_handle[1])==!!scene_follow_primary)continue;
         status=rf_weapon_flight_step_liquid(&shot->flight,1.f/60,&shot->liquid,&policy,scene_ai_projectile_sweep,&query,&movement);if(status)return status;
         if(movement.has_liquid){combat_sound("Medium Water Splash",movement.liquid_contact.hit.point);scene_ripple_start(stream,movement.liquid_contact.hit.point,frame,0);}
         if(movement.terminal.kind==2)++rf_scene_fusion_projectiles[2];
@@ -82,6 +84,8 @@ static int scene_fusion_projectile_tick_owned(scene_stream *stream,uint32_t fram
             status=visual(stream,contact,frame,shot->definition.impact_radius[0]);if(status)return status;
             if(tag!=UINT32_MAX && (tag&SCENE_DETACHED_ROCKET_OWNER)){
                 status=scene_detached_sources_damage(stream,(tag>>16)&0x7fff,tag&0xffff,shot->damage);if(status)return status;}
+            if((tag&0xffff0000u)==SCENE_HUMAN_ROCKET_OWNER){
+                status=scene_human_other_damage(frame,shot->damage,3,shot->source,NULL);if(status)return status;}
             if(tag==SCENE_AI_PROJECTILE_PLAYER || (tag&0xffff0000u)==SCENE_ACTOR_ROCKET_OWNER){
                 uint32_t index=tag&0xffffu,target,entered,bits;float applied=0,seconds=(float)frame/60;
                 combat_feedback feedback={(int32_t)((uint64_t)frame*1000/60),0};

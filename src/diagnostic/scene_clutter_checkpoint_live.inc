@@ -35,7 +35,8 @@ static int scene_clutter_checkpoint_identity(const unsigned char source[32],unsi
             checkpoint_sha_add(&hash,"RFPC absent class v1",20);checkpoint_sha_word(&hash,r->uid);
             checkpoint_sha_add(&hash,r->class_name,(uint32_t)strlen(r->class_name)+1);
             for(j=0;j<3;j++){if(!isfinite(r->position[j]))return RF_FORMAT;checkpoint_sha_float(&hash,r->position[j]);}
-            for(j=0;j<9;j++){if(!isfinite(r->matrix[j/3][j%3]))return RF_FORMAT;checkpoint_sha_float(&hash,r->matrix[j/3][j%3]);}
+            /* Level-file row order (forward, right, up), so existing saves keep their identity. */
+            for(j=0;j<9;j++){float cell=r->matrix[(j/3+2)%3][j%3];if(!isfinite(cell))return RF_FORMAT;checkpoint_sha_float(&hash,cell);}
             continue;
         }
         if(!scene_clutter_damage_identity(&campaign_registry,owner)||owner->uid!=r->uid||
@@ -55,7 +56,8 @@ static int scene_clutter_checkpoint_identity(const unsigned char source[32],unsi
         for(j=0;j<11;j++)checkpoint_sha_float(&hash,p->damage_factors[j]);
         checkpoint_sha_float(&hash,p->break_radius);checkpoint_sha_float(&hash,p->break_damage);
         for(j=0;j<3;j++){checkpoint_sha_float(&hash,r->position[j]);checkpoint_sha_float(&hash,p->break_offset[j]);}
-        for(j=0;j<9;j++){if(!isfinite(r->matrix[j/3][j%3]))return RF_FORMAT;checkpoint_sha_float(&hash,r->matrix[j/3][j%3]);}
+        /* Level-file row order (forward, right, up), so existing saves keep their identity. */
+            for(j=0;j<9;j++){float cell=r->matrix[(j/3+2)%3][j%3];if(!isfinite(cell))return RF_FORMAT;checkpoint_sha_float(&hash,cell);}
     }
     checkpoint_sha_end(&hash,out);return RF_OK;
 }

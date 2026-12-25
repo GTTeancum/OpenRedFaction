@@ -151,7 +151,7 @@ static int retained_model_cache(const rf_model_geometry *geometry,uint32_t batch
             }
         } else if(parts!=entry.part_count){status=RF_FORMAT;goto failed;}
     }
-    __asm__ volatile("sfence" ::: "memory");retained_models[*slot]=entry;retained_model_bytes+=entry.bytes;
+    __builtin_ia32_sfence();retained_models[*slot]=entry;retained_model_bytes+=entry.bytes;
     if(entry.bounds)rf_xbox_model_visibility[5]+=sizeof(rf_model_bounds)+bones*48;
     ++rf_xbox_retained_models[2];rf_xbox_retained_models[3]=retained_model_bytes;return RF_OK;
 failed:

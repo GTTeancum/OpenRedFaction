@@ -67,8 +67,10 @@ static int scene_driller_player_shape(scene_driller_entry_exit *c,scene_vehicle_
     return scene_vehicle_collision_valid(query);
 }
 #include "scene_vehicle_seated_clearance.inc"
+/* 4a1970 -> 427240 seats the player with no fit test at all once Use picked the
+ * vehicle. A landed Fighter's seat (L7S2) puts a standing body in the floor. */
 static uint32_t scene_driller_seated_head(const scene_driller_entry_exit *c)
-{return !strcmp(c->resource->model,"Jeep01.v3m")||!strcmp(c->resource->model,"APC.v3m");}
+{return !strcmp(c->resource->model,"Jeep01.v3m")||!strcmp(c->resource->model,"APC.v3m")||!strcmp(c->resource->model,"Fighter01.v3m");}
 /* First Jeep admission: attempts, stage(range1/path2), allowed, status,
  * distance squared, radius, player xyz, host xyz. Floats are bitcasts. */
 uint32_t rf_scene_jeep_entry_probe[12];
@@ -170,12 +172,11 @@ static int scene_driller_exit_pose(void *context,uint32_t player,uint32_t host,s
     /* Use an upright saved body basis for exit; the seat camera may pitch. */
     memcpy(candidate.basis,c->session.saved.pose.basis,36);
     /* The landed Fighter's authored seat is also below standing floor height.
-     * Use the existing actual-head seated transit only for its exit; boarding
-     * keeps its full-body guard. Standing floor/host/final placement below are
+     * Standing floor/host/final placement below are
      * still mandatory. This is a practical posture policy, not recovered
      * retail sphere selection. Original 0x427b85 clamps candidate Y upward;
      * 0x427bc7/0x427be8 require object/world clearance before 0x427c1e detaches. */
-    head_transit=scene_driller_seated_head(c)||!strcmp(c->resource->model,"Fighter01.v3m");
+    head_transit=scene_driller_seated_head(c);
     drop=c->physics->radius*2+4;trace[6]=head_transit;memcpy(trace+7,&drop,4);
     memcpy(trace+8,seat.position,12);memcpy(trace+11,c->physics->state.position,12);trace[14]=body.count;
     for(i=0;i<body.count;++i){float y=-spheres[i].radius;

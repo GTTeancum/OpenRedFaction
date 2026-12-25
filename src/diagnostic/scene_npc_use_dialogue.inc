@@ -9,7 +9,10 @@
 static uint32_t *scene_npc_use_groups;
 /* personas.tbl $Alert/$Under Alert per class (two 10-bit lanes, group+1),
  * for the 403bb0 target-spotted shout. Same class count as the Use groups. */
+static int32_t scene_security_camera_alert=-1; /* camera2 persona $Alert group */
 static uint32_t *scene_npc_alert_groups;
+/* Two words per class: $Cower,$Flee,$Fight Single / $Fight Mult,$Panic. */
+static uint32_t *scene_npc_action_groups;
 static uint32_t scene_npc_use_group_count;
 static rf_random_state scene_npc_use_random;
 /* classes,bytes,bound,metadata failures,requests,starts,busy,ineligible,
@@ -23,7 +26,8 @@ static void scene_npc_use_dialogue_close(void)
 {
     free(scene_npc_use_groups);scene_npc_use_groups=NULL;
     free(scene_npc_alert_groups);scene_npc_alert_groups=NULL;
-    scene_npc_use_group_count=0;
+    free(scene_npc_action_groups);scene_npc_action_groups=NULL;
+    scene_npc_use_group_count=0;scene_security_camera_alert=-1;
     rf_scene_npc_use_dialogue[0]=rf_scene_npc_use_dialogue[1]=0;
 }
 static void scene_npc_use_dialogue_reset(void)
@@ -50,6 +54,7 @@ static void scene_npc_use_dialogue_load(rf_vpp *tables,const void *entity_text,u
     scene_npc_use_groups=malloc(count*sizeof(*scene_npc_use_groups));
     if(!scene_npc_use_groups){++rf_scene_npc_use_dialogue[3];free(text);return;}
     scene_npc_alert_groups=calloc(count,sizeof(*scene_npc_alert_groups)); /* optional: NULL stays silent */
+    scene_npc_action_groups=calloc(count,2*sizeof(*scene_npc_action_groups));
     for(i=0;i<count;i++) {
         const char *name;int32_t groups[3]={-1,-1,-1};uint32_t packed=0,k;
         uint32_t medic=campaign_seeds.classes[i].physics.use_kind==6;
@@ -59,6 +64,11 @@ static void scene_npc_use_dialogue_load(rf_vpp *tables,const void *entity_text,u
             if(!rf_entity_startle_sound_group_read(entity_text,entity_bytes,name,&campaign_foley,&startle)&&
                startle>=0&&startle<640)scene_npc_alert_groups[i]|=(uint32_t)(startle+1)<<20;
         }
+        if(!scene_turret_class_name(&campaign_seeds,i,&name) && !strcmp(name,"camera2")) {
+            int32_t alert[2]={-1,-1}; /*404700: the camera's own persona $Alert. */
+            if(!rf_entity_persona_alert_groups_read(entity_text,entity_bytes,name,text,entry.size,&campaign_foley,alert)&&
+               alert[0]>=0&&alert[0]<640)scene_security_camera_alert=alert[0];
+        }
         if(!medic && !(campaign_seeds.classes[i].physics.flags&0x20000u))continue;
         status=scene_turret_class_name(&campaign_seeds,i,&name);
         if(!status && scene_npc_alert_groups && (campaign_seeds.classes[i].physics.flags&0x20000u)) {
@@ -66,6 +76,12 @@ static void scene_npc_use_dialogue_load(rf_vpp *tables,const void *entity_text,u
             if(!rf_entity_persona_alert_groups_read(entity_text,entity_bytes,name,text,entry.size,&campaign_foley,alert)&&
                alert[0]>=-1&&alert[0]<640&&alert[1]>=-1&&alert[1]<640)
                 scene_npc_alert_groups[i]|=(uint32_t)(alert[0]+1)|((uint32_t)(alert[1]+1)<<10);
+        }
+        if(!status && scene_npc_action_groups) {
+            int32_t lines[5]={-1,-1,-1,-1,-1};
+            if(!rf_entity_persona_action_groups_read(entity_text,entity_bytes,name,text,entry.size,&campaign_foley,lines))
+                for(k=0;k<5;k++)if(lines[k]>=0&&lines[k]<640)
+                    scene_npc_action_groups[i*2+k/3]|=(uint32_t)(lines[k]+1)<<(k%3*10);
         }
         if(!status)status=rf_entity_persona_groups_read(entity_text,entity_bytes,name,
             text,entry.size,&campaign_foley,medic,groups);
@@ -82,6 +98,7 @@ static void scene_npc_use_dialogue_load(rf_vpp *tables,const void *entity_text,u
     rf_scene_npc_use_dialogue[0]=count;rf_scene_npc_use_dialogue[1]=count*sizeof(*scene_npc_use_groups);
     rf_scene_foley[3]+=rf_scene_npc_use_dialogue[1];
     if(scene_npc_alert_groups)rf_scene_foley[3]+=count*sizeof(*scene_npc_alert_groups);
+    if(scene_npc_action_groups)rf_scene_foley[3]+=count*2*sizeof(*scene_npc_action_groups);
     if(rf_scene_foley[3]+entity_bytes+entry.size>rf_scene_foley[4])
         rf_scene_foley[4]=rf_scene_foley[3]+entity_bytes+entry.size;
 }
@@ -131,6 +148,21 @@ static int32_t scene_npc_alert_choose(campaign_npc_body *owner,uint32_t lane)
     cls=campaign_seeds.items[index].class_index;
     if(!scene_npc_alert_groups || cls>=scene_npc_use_group_count)return -1;
     group=(int32_t)((scene_npc_alert_groups[cls]>>(lane*10))&1023u)-1;
+    if(group<0)return -1;
+    sample=campaign_pain_audio_resolve(&audio,group);
+    if(audio.status || sample<0 || (uint32_t)sample>=campaign_audio_bank.count)return -1;
+    return sample;
+}
+/* Lanes 0..4: $Cower 430510, $Flee 430540, $Fight Single 430660,
+ * $Fight Mult 430690, $Panic 4306c0. */
+static int32_t scene_npc_action_choose(campaign_npc_body *owner,uint32_t lane)
+{
+    campaign_pain_audio_context audio={&scene_npc_use_random,0,rf_scene_npc_use_audio,0};
+    uint32_t index=(uint32_t)(owner-campaign_npc_bodies),cls;int32_t group,sample;
+    if(lane>=5 || index>=campaign_npc_body_count || index>=campaign_seeds.records.count || !scene_medic_live(owner))return -1;
+    cls=campaign_seeds.items[index].class_index;
+    if(!scene_npc_action_groups || cls>=scene_npc_use_group_count)return -1;
+    group=(int32_t)((scene_npc_action_groups[cls*2+lane/3]>>(lane%3*10))&1023u)-1;
     if(group<0)return -1;
     sample=campaign_pain_audio_resolve(&audio,group);
     if(audio.status || sample<0 || (uint32_t)sample>=campaign_audio_bank.count)return -1;

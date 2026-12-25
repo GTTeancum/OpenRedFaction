@@ -30,6 +30,7 @@ static int campaign_holster_npc_weapon(void *context,uint32_t handle)
 static uint32_t campaign_npc_holster_blocks_fire(const campaign_npc_body *owner)
 {
     const rf_entity_view *linked;
+    if(owner->view.flags_7d0&0x100u){++rf_scene_authored_holster[3];return 1;} /* still unholstering */
     if(!(owner->view.flags_810&0x800u))return 0;
     linked=rf_entity_lookup(&campaign_entities,owner->view.linked_handle);
     if(linked && linked->class_type==4)return 0;

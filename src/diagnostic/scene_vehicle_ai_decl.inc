@@ -15,6 +15,7 @@ static int scene_vehicle_ai_draw(scene_stream *);
 static uint32_t scene_vehicle_ai_rocket_count(void);
 static const rf_weapon_flight *scene_vehicle_ai_rocket(uint32_t,float *);
 static uint32_t scene_vehicle_ai_source_admits(uint32_t);
+static uint32_t scene_vehicle_manned(uint32_t);
 static uint32_t scene_vehicle_ai_primary_supply(uint32_t,int32_t *);
 static uint32_t scene_vehicle_ai_bytes(const scene_vehicle_ai_stage *);
 static void scene_vehicle_ai_stage_close(scene_vehicle_ai_stage **);

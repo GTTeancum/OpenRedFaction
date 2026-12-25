@@ -83,9 +83,13 @@ static void scene_monitor_close(scene_stream *s)
 }
 static int scene_monitor_camera_pose(uint32_t uid,rf_level *view)
 {
-    uint32_t i,j;const campaign_npc_body *body=NULL;
+    uint32_t i,j;const campaign_npc_body *body=NULL;const scene_turret_owner *fixture;
     if(!scene_seed_uid_find(uid,&i))return RF_NOT_FOUND;
-    if(i<campaign_npc_body_count && campaign_npc_bodies){
+    if((fixture=scene_turret_lookup(scene_turret_uid_handle(uid)))!=NULL){
+        uint32_t affiliation,alive;int status=scene_turret_target(fixture->registration.handle,view->player_position,&affiliation,&alive);
+        if(status)return status;if(!alive)return RF_NOT_FOUND;
+        memcpy(view->player_orientation,fixture->basis,36);
+    }else if(i<campaign_npc_body_count && campaign_npc_bodies){
         body=campaign_npc_bodies+i;
         if(body->persistence_registered && rf_scene_defeated_actors.items[body->persistence_slot].retired)return RF_NOT_FOUND;
         memcpy(view->player_position,body->eye_position,12);

@@ -6,7 +6,7 @@
  * synthetic damage notification or a new perception/target/persistence bank.
  * Include after scene_medic_flight.inc. Armed hearing and its alert count are
  * independent. Radius 40 (425830), room-limited as in 408280. */
-static uint32_t scene_civilian_noise_owner(const campaign_npc_body *o)
+static uint32_t scene_civilian_idle_owner(const campaign_npc_body *o)
 {
     uint32_t slot,cls,flags;
     if(!scene_civilian_flight_owner(o)||!scene_medic_flight_live(o)||
@@ -14,7 +14,6 @@ static uint32_t scene_civilian_noise_owner(const campaign_npc_body *o)
        (o->object_flags&(2u|0x4000u))||(o->view.flags_810&1u)||
        o->registration.handle==campaign_player_object.handle||
        o->ai_mode.action_280!=2||o->view.action_520!=2||o->flight.entered||
-       o->damage.effects.affiliation==2||
        ((o->view.flags_814|o->damage.effects.flags_814)&0x10u)||
        o->script_animation.active||o->script_animation.freeze||
        o->scripted_physics||o->scripted_physics_seen||o->attachment_75c!=-1||
@@ -33,6 +32,34 @@ static uint32_t scene_civilian_noise_owner(const campaign_npc_body *o)
      * qualification already proves grounded/sentient/humanoid/no Alarm. */
     return !(campaign_seeds.classes[cls].physics.flags&0x2000u)&&
         isfinite(campaign_seeds.classes[cls].physics.mass)&&campaign_seeds.classes[cls].physics.mass>0;
+}
+static uint32_t scene_civilian_noise_owner(const campaign_npc_body *o)
+{return scene_civilian_idle_owner(o)&&o->damage.effects.affiliation!=2;}
+/* 4085f0(player, seconds) for one idle unarmed character, whatever its side:
+ * the fear reactions of scene_npc_fear.inc. *started reports acceptance. */
+static int scene_civilian_flee_player(scene_stream *stream,uint32_t index,uint32_t frame,float seconds,uint32_t *started)
+{
+    campaign_npc_body *o;scene_medic_flight_threat_view threat={0};scene_npc_reload_player_receipt player;
+    uint32_t supported=0,handle;uint64_t lifetime;int status;
+    if(started)*started=0;
+    if(!stream||index>=campaign_npc_body_count||!isfinite(seconds)||seconds<=0||seconds>120.5f)return RF_RANGE;
+    o=campaign_npc_bodies+index;
+    if(!frame||scene_medic_flight_restoring||stream!=scene_actor_collision_owner||!scene_civilian_idle_owner(o))return RF_OK;
+    status=scene_npc_reload_player_admit(stream,&player);if(status==RF_NOT_FOUND)return RF_OK;if(status)return status;
+    threat.handle=player.player;threat.view=&campaign_player_view;
+    memcpy(threat.position,rf_scene_actor_pose.public_position,12);
+    status=scene_medic_player_eye(frame,threat.eye);if(status==RF_NOT_FOUND)return RF_OK;if(status)return status;
+    threat.model_radius=campaign_player_geometry.model_radius;
+    status=scene_medic_flight_visibility_admit(stream,o,&threat,&supported);
+    if(status==RF_NOT_FOUND||(!status&&!supported))return RF_OK;if(status)return status;
+    handle=o->registration.handle;lifetime=scene_medic_flight_lifetime;
+    status=scene_civilian_flight_resources(index);if(status==RF_NOT_FOUND)return RF_OK;if(status)return status;
+    if(scene_npc_reload_player_seal(stream,&player)||lifetime!=scene_medic_flight_lifetime||
+       o->registration.handle!=handle||!scene_civilian_idle_owner(o))return RF_OK;
+    rf_scene_medic_flight[10]=threat.handle;
+    status=scene_medic_flight_request(stream,o,&threat,scene_medic_now(frame),seconds);
+    if(!status&&started)*started=1;
+    return status;
 }
 static int scene_civilian_hear_player_shot(scene_stream *stream,const float position[3],
     float radius,uint32_t frame,uint32_t source,uint64_t epoch)

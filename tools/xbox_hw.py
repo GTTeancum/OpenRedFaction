@@ -82,6 +82,20 @@ class Xbdm:
         if not line.startswith(b'200'):
             raise RuntimeError('sendfile %s: %r' % (remote, line))
 
+    def getfile(self, remote):
+        """The bytes of one console file, or None when it is not there."""
+        self.s.sendall(('getfile name="%s"' % remote).encode() + b'\r\n')
+        status = self.f.readline()
+        if status[:3] in (b'402', b'404'):
+            return None
+        if status[:3] != b'203':
+            raise RuntimeError('getfile: %r' % status)
+        size = struct.unpack('<I', self.f.read(4))[0]
+        data = self.f.read(size)
+        if len(data) != size:
+            raise RuntimeError('getfile truncated')
+        return data
+
     def screenshot(self):
         """xbdm 'screenshot': 203 binary reply, one key=value header line
         (pitch, width, height, format, framebuffersize), then the pixels of
@@ -143,7 +157,7 @@ def sync_disc(host, local, remote, manifest_path):
             manifest = {}
         files = {p.name: p for p in Path(local).iterdir() if p.is_file()}
         for name in listing:
-            if name not in files and not listing[name][1]:
+            if name not in files and not listing[name][1] and name.lower() != 'prop-marks.txt':  # the player's marks
                 x.ok('delete name="%s"' % (remote + name))
                 manifest.pop(name, None)
         for name, path in sorted(files.items()):

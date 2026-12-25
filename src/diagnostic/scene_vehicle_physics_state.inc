@@ -84,6 +84,39 @@ static int scene_vehicle_physics_state(scene_stream *s,uint32_t handle,uint32_t 
  * step. Frozen chassis has no final-step movement to defer. A blocked living
  * exit retains ownership, no artificial host death and no forced relocation.
  * Existing projectile flights must continue in their normal weapon ticks. */
+static int scene_vehicle_teleport_exit_pose(void *context,uint32_t player,uint32_t host,scene_vehicle_pose *pose,uint32_t *clear)
+{
+    scene_driller_entry_exit *e=context;int status;(void)player;
+    status=scene_driller_entry_seat(e,host,pose);if(status)return status;
+    memcpy(pose->basis,e->session.saved.pose.basis,36);*clear=1;return RF_OK;
+}
+/* 4b9820/45bb00 call 4279d0: out of the seat at once, with no search for a
+ * free spot, because the caller places the player elsewhere in the same frame. */
+static int scene_vehicle_teleport_exit(scene_stream *s,uint32_t *exited)
+{
+    scene_driller_runtime *r=s?s->driller_runtime:NULL;scene_driller_entry_exit *e;scene_vehicle_possession_ops ops;int status;
+    *exited=0;if(!r||!r->entry.session.active)return RF_NOT_FOUND;
+    e=&r->entry;if(scene_jeep_npc_gunner_active(e))return RF_NOT_FOUND;
+    ops=(scene_vehicle_possession_ops){scene_driller_entry_allowed,scene_driller_entry_seat,scene_vehicle_teleport_exit_pose,e};
+    status=scene_vehicle_unpossess(&e->session,&e->player,&e->host,1,&ops,exited);if(status||!*exited)return status;
+    e->player_view->linked_handle=-1;e->occupant=-1;r->scripted_exit_pending=0;++rf_scene_vehicle_state[2];
+    status=scene_driller_player_publish(&r->player,e,1);if(status)return status;
+    return rf_scene_vehicle_enabled==3?scene_jeep_seats_open(&r->jeep_seat,s->driller):RF_OK;
+}
+/* 4b9820 in L20S2.rfl only: 48a230 moves the craft with the player in it and
+ * keeps its speed. The event's frame becomes the hull's. */
+static int scene_vehicle_teleport_host(scene_stream *s,const rf_level_event *event)
+{
+    scene_driller_runtime *r=s?s->driller_runtime:NULL;float basis[9];uint32_t i;int status;
+    if(!event||!r||!r->entry.session.active||!r->entry.host.alive)return RF_NOT_FOUND;
+    memcpy(basis,event->orientation_disk+3,24);memcpy(basis+6,event->orientation_disk,12);
+    for(i=0;i<9;i++)if(!isfinite(basis[i])||(i<3&&!isfinite(event->position[i])))return RF_FORMAT;
+    memcpy(r->physics.state.position,event->position,12);memcpy(r->physics.state.orientation,basis,36);
+    r->rest_steps=0;
+    status=scene_driller_player_publish(&r->player,&r->entry,1);if(status)return status;
+    memcpy(s->driller_position,r->physics.state.position,12);memcpy(s->driller_basis,r->physics.state.orientation,36);
+    return RF_OK;
+}
 static int scene_vehicle_physics_exit_tick(scene_stream *s,uint32_t *changed)
 {
     scene_driller_runtime *r=s?s->driller_runtime:NULL;scene_driller_entry_exit *e;

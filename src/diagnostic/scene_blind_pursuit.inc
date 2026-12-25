@@ -20,7 +20,9 @@ static int scene_blind_weapon(int32_t weapon)
         const rf_weapon_acquire_definition *ammo;
         if((uint32_t)weapon>=campaign_weapon_supply.names.count)return RF_FORMAT;
         ammo=campaign_weapon_supply.definitions+weapon;
-        status=ammo->ammo_type<0||ammo->ammo_type>=32||ammo->magazine<=0?RF_FORMAT:RF_OK;
+        /* Grenades have no magazine: they are thrown from the reserve. */
+        status=ammo->ammo_type<0||ammo->ammo_type>=32||
+            (ammo->magazine<=0&&(weapon!=campaign_grenade_id||ammo->magazine<0))?RF_FORMAT:RF_OK;
     }
     return status;
 }

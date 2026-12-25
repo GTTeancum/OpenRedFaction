@@ -38,7 +38,7 @@ static int scene_vehicle_selection_grouped(const rf_level *level,uint32_t uid,ui
  * record parsers validate every string/field and exact record exhaustion.
  * The separate64KiB scratch cap bounds modified records on stock64MiB. */
 static int scene_vehicle_selection_metadata(const rf_level *level,const rf_level_section *section,
-    const rf_level_entity *record,rf_level_entity_spawn *spawn,rf_level_entity_vitals *vitals)
+    const rf_level_entity *record,rf_level_entity_spawn *spawn,rf_level_entity_vitals *vitals,uint32_t *locked)
 {
     rf_level_owned_entity owned;unsigned char *raw;int status;
     if(!record->bytes||record->bytes>64u*1024u)return RF_RANGE;
@@ -48,6 +48,7 @@ static int scene_vehicle_selection_metadata(const rf_level *level,const rf_level
     status=rf_level_read(level,section,record->offset,raw,record->bytes);
     if(!status)status=rf_level_entity_spawn_read(&owned,spawn);
     if(!status)status=rf_level_entity_vitals_read(&owned,vitals);
+    if(!status&&locked)status=rf_level_entity_never_leave_read(&owned,locked);
     free(raw);return status;
 }
 static int scene_vehicle_select(const rf_level *level,scene_vehicle_selection *out)
@@ -77,6 +78,12 @@ static int scene_vehicle_select(const rf_level *level,scene_vehicle_selection *o
     while((status=rf_level_entity_next(&reader,&record))==RF_OK){
         rf_level_entity_spawn spawn;rf_level_entity_vitals vitals;uint32_t profile,grouped;double distance=0;
         ++rf_scene_vehicle_selection[0];profile=scene_vehicle_selection_profile(record.class_name);
+        if(!strcmp(record.class_name,"Fighter01")){
+            /* A Fighter authored never-leave (464010, +814 bit 0x80) only makes
+             * sense with the player in it: the one that ends L7S2. */
+            uint32_t locked=0;status=scene_vehicle_selection_metadata(level,&reader.section,&record,&spawn,&vitals,&locked);if(status)goto done;
+            if(locked)profile=5;
+        }
         if(!profile){
             /* Fighter allegiance cannot establish manual-use eligibility:
              * player8955 and hostile L12S1 Fighters both have friendliness0.
@@ -86,7 +93,7 @@ static int scene_vehicle_select(const rf_level *level,scene_vehicle_selection *o
             continue;
         }
         ++rf_scene_vehicle_selection[1];if(record.uid<=0){status=RF_FORMAT;goto done;}
-        status=scene_vehicle_selection_metadata(level,&reader.section,&record,&spawn,&vitals);if(status)goto done;
+        status=scene_vehicle_selection_metadata(level,&reader.section,&record,&spawn,&vitals,NULL);if(status)goto done;
         if(spawn.creation_flags&2u){++rf_scene_vehicle_selection[2];continue;}
         if(spawn.seat_host_uid!=-1){++rf_scene_vehicle_selection[4];continue;}
         if(vitals.health<=0&&vitals.health!=-1){++rf_scene_vehicle_selection[5];continue;}

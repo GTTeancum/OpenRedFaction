@@ -88,7 +88,7 @@ int rf_event_checkpoint_encode_mapped(const unsigned char identity[32],const rf_
     const rf_event_checkpoint_refs *refs,void *output,uint32_t capacity)
 {
     unsigned char *p=output;uint32_t source_kind,source_uid,actor_kind,actor_uid;
-    int32_t cycle_remaining=-1,unhide_remaining=-1,common_remaining=-1;int status;
+    int32_t cycle_remaining=-1,unhide_remaining=-1,common_remaining=-1,shield_remaining=-1;int status;
     if(!identity||!output||capacity<192)return RF_RANGE;
     status=owner_valid(e,now);if(status)return status;
     status=remaining(e->state.deadline,now,&common_remaining);if(status)return status;
@@ -101,9 +101,10 @@ int rf_event_checkpoint_encode_mapped(const unsigned char identity[32],const rf_
     if(e->state.type==84&&(e->countdown_armed>1||e->countdown_fired>1))return RF_FORMAT;
     if(e->state.type==32&&e->switch_state->unlimited>255)return RF_FORMAT;
     if(e->state.type==50){status=remaining(e->unhide.deadline,now,&unhide_remaining);if(status)return status;}
+    if(e->state.type==24){status=remaining(e->shield_deadline,now,&shield_remaining);if(status)return status;}
     status=encode_ref(e->state.source,refs,&source_kind,&source_uid);if(status)return status;
     status=encode_ref(e->state.actor,refs,&actor_kind,&actor_uid);if(status)return status;
-    memset(p,0,192);memcpy(p,"RFEC",4);put(p+4,e->state.type==45?4:3);put(p+8,192);put(p+16,e->authored->record.uid);put(p+20,e->state.type);memcpy(p+24,identity,32);
+    memset(p,0,192);memcpy(p,"RFEC",4);put(p+4,e->state.type==45?4:shield_remaining>=0?5:3);put(p+8,192);put(p+16,e->authored->record.uid);put(p+20,e->state.type);memcpy(p+24,identity,32);
     put(p+64,e->state.flags);put(p+68,e->state.mode);put(p+72,e->death_fired);put(p+76,e->death_time);
     if(e->state.type==20){put(p+80,(uint32_t)cycle_remaining);put(p+84,(uint32_t)e->cycle.period_ms);put(p+88,(uint32_t)e->cycle.limit);
         put(p+92,e->cycle.count);put(p+96,e->cycle.enabled);put(p+100,e->cycle.unlimited);}
@@ -114,26 +115,31 @@ int rf_event_checkpoint_encode_mapped(const unsigned char identity[32],const rf_
     if(e->state.type==50){put(p+156,(uint32_t)unhide_remaining);put(p+164,e->unhide.on);put(p+168,e->unhide.off);}
     if(e->state.type==84){put(p+172,e->countdown_armed);put(p+176,e->countdown_fired);}
     if(e->state.type==45)put(p+172,e->siren_active);
+    if(shield_remaining>=0)put(p+172,(uint32_t)shield_remaining); /* RFEC5: running Make_Invulnerable24 timer */
     put(p+160,(uint32_t)common_remaining);
     put(p+12,hash(p));return RF_OK;
 }
-typedef struct event_checkpoint_resolved {uint32_t source,actor;int32_t cycle_deadline,unhide_deadline,common_deadline;} event_checkpoint_resolved;
+typedef struct event_checkpoint_resolved {uint32_t source,actor;int32_t cycle_deadline,unhide_deadline,common_deadline,shield_deadline;} event_checkpoint_resolved;
 static int validate(const void *data,uint32_t bytes,const unsigned char identity[32],
     const rf_runtime_event *e,int32_t now,const rf_event_checkpoint_refs *refs,event_checkpoint_resolved *resolved)
 {
     const unsigned char *p=data;uint32_t type,i,version;int32_t left;int status;
     if(!data||!identity)return RF_RANGE;
     status=owner_valid(e,now);if(status)return status;
-    if(bytes!=192||memcmp(p,"RFEC",4)||(word(p+4)!=2&&word(p+4)!=3&&word(p+4)!=4)||word(p+8)!=192||word(p+12)!=hash(p)||
+    if(bytes!=192||memcmp(p,"RFEC",4)||(word(p+4)<2||word(p+4)>5)||word(p+8)!=192||word(p+12)!=hash(p)||
        memcmp(p+24,identity,32)||word(p+16)!=e->authored->record.uid||word(p+20)!=e->state.type||word(p+56)||word(p+60)||word(p+132))return RF_FORMAT;
     version=word(p+4);type=word(p+20);
-    if(version==4&&type!=45)return RF_FORMAT;
-    for(i=version==2?160:type==84?180:version==4?176:172;i<192;i+=4)if(word(p+i))return RF_FORMAT;
+    if((version==4&&type!=45)||(version==5&&type!=24))return RF_FORMAT;
+    for(i=version==2?160:type==84?180:version>=4?176:172;i<192;i+=4)if(word(p+i))return RF_FORMAT;
     if(word(p+72)>1||word(p+76)>(uint32_t)RF_TIMER_PERIOD||word(p+112)>1||
        (word(p+112)&&(!(word(p+64)&1)||word(p+72)!=1)))return RF_FORMAT;
-    resolved->cycle_deadline=resolved->unhide_deadline=resolved->common_deadline=-1;
+    resolved->cycle_deadline=resolved->unhide_deadline=resolved->common_deadline=resolved->shield_deadline=-1;
     if(type==84&&(version<3||word(p+172)>1||word(p+176)>1))return RF_FORMAT;
     if(version==4&&(word(p+172)>1||(word(p+112)&&word(p+172))))return RF_FORMAT;
+    if(version==5){
+        left=signed_word(p+172);if(left<0||left>RF_TIMER_PERIOD||word(p+112))return RF_FORMAT;
+        status=rf_timer_set(&resolved->shield_deadline,now,left);if(status)return status;
+    }
     if(version>=3){
         left=signed_word(p+160);if(left<-1||left>RF_TIMER_PERIOD||(word(p+112)&&left>=0))return RF_FORMAT;
         if(left>=0){status=rf_timer_set(&resolved->common_deadline,now,left);if(status)return status;}
@@ -171,6 +177,7 @@ int rf_event_checkpoint_restore_mapped(const void *data,uint32_t bytes,const uns
     if(e->state.type==20){e->cycle.deadline=resolved.cycle_deadline;e->cycle.count=word(p+92);e->cycle.enabled=word(p+96);}
     if(e->state.type==87||e->state.type==88)e->threshold.fired=word(p+108);
     if(e->state.type==84){e->countdown_armed=word(p+172);e->countdown_fired=word(p+176);}
+    if(e->state.type==24)e->shield_deadline=resolved.shield_deadline;
     if(e->state.type==45){e->siren_active=word(p+4)>=4?word(p+172):0;e->siren_voice=-1;}
     if(e->state.type==32){e->switch_state->disabled=word(p+136);e->switch_state->activations=word(p+148);}
     if(e->state.type==50){e->unhide.deadline=resolved.unhide_deadline;e->unhide.on=(uint8_t)word(p+164);e->unhide.off=(uint8_t)word(p+168);}

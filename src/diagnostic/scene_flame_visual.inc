@@ -45,6 +45,9 @@ static int scene_flame_visual_same_bitmap(const char *a,const char *b)
 /* Last frame each flame trail entry was aimed; entries idle for more than a
  * couple of frames belong to a shooter that stopped and are released. */
 static uint32_t scene_flame_stream_frame[SCENE_TRAIL_ENTRIES];
+/* Shooter number of the second human's stream (0 is the first human, NPCs
+ * follow from 1). */
+#define SCENE_HUMAN2_FLAME_SHOOTER 0x4000u
 /* streams aimed, emitters created, create misses, particles created, releases */
 uint32_t rf_scene_flame_stream[5];
 static int scene_flame_stream_stop(scene_stream *s,uint32_t shooter)

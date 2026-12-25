@@ -39,6 +39,7 @@ static int scene_ai_projectile_sweep(void *context,const float *start,const floa
         if(!scene_rocket_body_hit(body,start,delta,radius,*matched?out->hit.fraction:1,&body_hit) || (*matched && body_hit.fraction>=out->hit.fraction))continue;
         out->hit=body_hit;out->object=tag;out->room=room;out->face=UINT32_MAX;*matched=1;*liquid=0;
     }
+    {scene_human_ref other;if(scene_human_other(&other) && other.handle!=q->source)scene_human_other_sweep(start,delta,radius,out,liquid,matched);}
     status=scene_driller_projectile_compose(q->source,start,delta,radius,out,liquid,matched);if(status)return status;
     return scene_clutter_projectile_compose(q->source,start,delta,radius,out,liquid,matched);
 }

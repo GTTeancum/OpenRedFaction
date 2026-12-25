@@ -115,7 +115,7 @@ static int retained_terrain_build(uint32_t slot,const rf_geomod_mesh_view *s,con
         }
         ++used;
     }
-    __asm__ volatile("sfence" ::: "memory");
+    __builtin_ia32_sfence();
     if(retained_terrain[slot].gpu)rf_xbox_gpu_free(retained_terrain[slot].gpu); /* GPU may still read last frame's copy. */
     free(retained_terrain[slot].table);
     retained_terrain[slot].gpu=gpu;retained_terrain[slot].table=table;retained_terrain[slot].count=at;

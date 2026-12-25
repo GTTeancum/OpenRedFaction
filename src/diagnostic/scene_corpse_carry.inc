@@ -117,6 +117,16 @@ static void scene_corpse_carry_tick(void)
     if(campaign_player_damage.state.effects.health<=0){(void)scene_corpse_carry_drop(NULL,NULL,0);return;}
     if(!scene_player_weapon_holstered())scene_player_holster_set(1);
 }
+/* 42cd60: the carried body is deleted, not put down, and the hands are free. */
+static void scene_corpse_carry_remove(void)
+{
+    rf_corpse_owned *o=scene_corpse_carried();
+    if(!o)return;
+    o->corpse.update.fade.object_flags_7c|=2u;
+    scene_corpse_carry_slot=-1;scene_corpse_carry_handle=0;
+    if(campaign_player_damage.state.effects.health>0)scene_corpse_carry_holster(NULL,0);
+    ++rf_scene_cutscene_rules[3];
+}
 /* Use-press handling. Called from scene_use_prepare once the eye pose is
  * known. Returns 1 when the press was handled here. */
 static int scene_corpse_carry_use(scene_stream *s,const float eye[3],const float forward[3],float *best,uint32_t *handled)

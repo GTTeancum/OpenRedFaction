@@ -147,7 +147,11 @@ static int scene_player_rocket_lock_scan(scene_stream *s,const float position[3]
         if(i<campaign_npc_body_count)handle=campaign_npc_bodies[i].registration.handle;
         else if(i<campaign_npc_body_count+campaign_passive_vehicle_count)
             handle=campaign_passive_vehicles[i-campaign_npc_body_count].handle;
-        else handle=scene_turrets[i-campaign_npc_body_count-campaign_passive_vehicle_count].registration.handle;
+        else {
+            const scene_turret_owner *o=scene_turrets+(i-campaign_npc_body_count-campaign_passive_vehicle_count);
+            if(o->uid!=UINT32_MAX&&scene_turret_seed_camera(o->seed))continue; /* no saved lock identity */
+            handle=o->registration.handle;
+        }
         status=scene_player_rocket_lock_candidate(s,handle,position,forward,&alignment,&accepted);if(status)return status;
         if(accepted && alignment>=best_alignment){best=handle;best_alignment=alignment;}
     }

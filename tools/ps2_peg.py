@@ -16,8 +16,11 @@ Formats:
      header, then one MPEG sequence per tile, tiles row-major in 256-pixel
      columns (the last column narrower), each frame cropped to its tile.
 """
+from pathlib import Path
 import re
 import struct
+import subprocess
+import tempfile
 
 
 def entries(data):
@@ -70,29 +73,37 @@ def _indexed(data, entry):
     return bytes(out)
 
 
+# rf_ps2_tiles (tools/ps2_tiles.c), our own MPEG-2 picture decoder; the
+# packaged installer points this at its bundled copy.
+TILES = Path(__file__).resolve().parents[1] / 'build/tools/Release/rf_ps2_tiles.exe'
+
+
 def _mpeg(data, entry):
-    import av
     from PIL import Image
     w, h = entry['width'], entry['height']
     blob = data[entry['offset'] + 16:entry['end']]
-    starts = [m.start() for m in re.finditer(b'\x00\x00\x01\xb3', blob)]
+    starts = [m.start() for m in re.finditer(b'\x00\x00\x01\xb3', blob)] + [len(blob)]
+    # Each sequence ends at its end code; some carry leftover bytes after it.
+    chunks = [blob[a:b].split(b'\x00\x00\x01\xb7')[0] for a, b in zip(starts, starts[1:])]
+    with tempfile.TemporaryDirectory() as folder:
+        source, result = Path(folder) / 'in', Path(folder) / 'out'
+        source.write_bytes(struct.pack('<I', len(chunks)) + b''.join(struct.pack('<I', len(c)) + c for c in chunks))
+        run = subprocess.run([str(TILES), str(source), str(result)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        if run.returncode:
+            raise ValueError('%s: %s' % (entry['name'], run.stdout.decode('latin1').strip()))
+        pixels = result.read_bytes()
     canvas = Image.new('RGBA', (w, h))
-    x = y = row_h = 0
-    for i, s in enumerate(starts):
-        chunk = blob[s:starts[i + 1] if i + 1 < len(starts) else len(blob)]
-        codec = av.CodecContext.create('mpeg2video', 'r')
-        frames = []
-        for packet in codec.parse(chunk + b'\0\0\1\xb7'):
-            frames += codec.decode(packet)
-        frames += codec.decode(None)
-        if len(frames) != 1:
-            raise ValueError('tile %d of %s decoded %d frames' % (i, entry['name'], len(frames)))
-        tile = frames[0].to_image().convert('RGBA')
+    x = y = at = row_h = 0
+    for _ in chunks:
+        tw, th = struct.unpack_from('<II', pixels, at)
+        tile = Image.frombytes('RGB', (tw, th), pixels[at + 8:at + 8 + tw * th * 3])
+        at += 8 + tw * th * 3
         if x >= w:
             x, y = 0, y + row_h
-        canvas.paste(tile, (x, y))
-        x += tile.width
-        row_h = tile.height
+        canvas.paste(tile.convert('RGBA'), (x, y))
+        x += tw
+        row_h = th
     return canvas.tobytes()
 
 

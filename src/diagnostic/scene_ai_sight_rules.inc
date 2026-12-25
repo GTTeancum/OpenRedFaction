@@ -108,6 +108,36 @@ static uint32_t scene_sight_cone(const campaign_npc_body *o,const float target[3
     if(!isfinite(fov_cos))fov_cos=0; /* unset: 180 degrees */
     return forward>=fov_cos*sqrtf(len);
 }
+/* 402180 -> 40c5b0 (AI+0x29e, tested by 401580): no new shot while a live,
+ * visible character of the shooter's own affiliation (outcasts excepted) has a
+ * body sphere on the line from the muzzle to the target. The shooter, the
+ * target and a carrier of the shooter are skipped. */
+static uint32_t scene_sight_body_on_line(const rf_physics_body *body,const float from[3],const float to[3])
+{
+    float point[3],center[3];
+    if(!body->spheres.items||!isfinite(body->state.bounds.radius)||
+       !rf_collision_segment_sphere(from,to,body->state.position,body->state.bounds.radius,point))return 0;
+    for(uint32_t n=0;n<body->spheres.count;n++){
+        for(uint32_t k=0;k<3;k++)center[k]=body->state.position[k]+body->spheres.items[n].center[k];
+        if(rf_collision_segment_sphere(from,to,center,body->spheres.items[n].radius,point))return 1;
+    }
+    return 0;
+}
+static uint32_t scene_sight_friend_blocks(const campaign_npc_body *self,uint32_t target,const float to[3])
+{
+    const uint32_t side=self->damage.effects.affiliation;const float *from=self->eye_position;
+    if(rf_scene_mp[0]||side==3u)return 0;
+    for(uint32_t i=0;i<campaign_npc_body_count;i++){
+        const campaign_npc_body *o=campaign_npc_bodies+i;
+        if(o==self||!o->registration.view||o->registration.handle==target||o->damage.effects.affiliation!=side||
+           !(o->damage.effects.health>0)||(o->view.flags_810&1u)||(o->object_flags&(2u|0x4000u))||
+           self->view.linked_handle==(int32_t)o->registration.handle)continue;
+        if(scene_sight_body_on_line(&o->body,from,to))return 1;
+    }
+    return campaign_player_object.view==&campaign_player_view&&campaign_player_object.handle!=target&&
+        campaign_player_damage.state.effects.affiliation==side&&campaign_player_damage.state.effects.health>0&&
+        scene_sight_body_on_line(&scene_actor_body,from,to);
+}
 /* 401f9a..401fd3: alternate self's body origin and eye for each cast. */
 static const float *scene_sight_origin(const campaign_npc_body *o)
 {
@@ -177,12 +207,12 @@ static uint32_t scene_sight_player_candidate(const campaign_npc_body *self,float
     *distance=d;return 1;
 }
 /* 408280 listener filter shared by every broadcast: modes 2/4, able to
- * attack, not friendly, idle. Deaf classes (40a240/40a2a0) are not
- * distinguished by the port's class data. */
+ * attack, not friendly, idle, not authored deaf (7d0 bit 0x800). Deaf classes
+ * (40a240/40a2a0) are not distinguished by the port's class data. */
 static uint32_t scene_sight_listener(const campaign_npc_body *o,const campaign_npc_body *source)
 {
     return o!=source&&o->registration.view&&isfinite(o->damage.effects.health)&&o->damage.effects.health>0&&
-       !(o->object_flags&(2u|0x4000u))&&!(o->view.flags_810&1u)&&o->view.weapons[0]>=0&&
+       !(o->object_flags&(2u|0x4000u))&&!(o->view.flags_810&1u)&&!(o->view.flags_7d0&0x800u)&&o->view.weapons[0]>=0&&
        o->damage.effects.affiliation!=2&&!o->combat_alert&&!o->combat_scripted&&!o->alarm.present&&
        !campaign_npc_ai_suppressed(o)&&campaign_enemy_mode_admits(o,0,1);
 }
@@ -239,11 +269,19 @@ static void scene_sight_player_footstep(uint32_t frame)
     n=scene_sight_player_alert(NULL,scene_actor_body.state.position,3.f,frame);
     ++rf_scene_sight_noise[0];rf_scene_sight_noise[1]+=n;
 }
+/* 46ac8e: a door, lift or other mover the player sets off is heard within ten
+ * metres of it, under the same disguise exemption. */
+static void scene_sight_player_mover(const float position[3],uint32_t frame)
+{
+    if(rf_scene_mp[0]||((campaign_player_view.flags_7d0&0x10000u)&&scene_player_weapon_holstered()&&!rf_scene_alarm[4]))return;
+    ++rf_scene_sight_noise[0];rf_scene_sight_noise[1]+=scene_sight_player_alert(NULL,position,10.f,frame);
+}
 /* 425830 actor gunfire -> 408280(shooter, point, 40.0, react) unless the
  * weapon is silent (4c9260: flags264 bit15) or melee (bit5). */
 static void scene_sight_actor_gunfire(campaign_npc_body *shooter,uint32_t frame)
 {
     int32_t weapon=shooter?shooter->view.weapons[0]:-1,reset;uint32_t n;
+    if(shooter)scene_npc_shout_arm(shooter,frame); /* 401bb5/406543 */
     if(rf_scene_mp[0]||weapon<0||weapon>=64||(uint32_t)weapon>=campaign_weapon_supply.names.count)return;
     reset=rf_weapon_name_find(&campaign_weapon_reset.names,campaign_weapon_supply.names.names[weapon]);
     if(reset>=0&&(uint32_t)reset<campaign_weapon_reset.names.count&&

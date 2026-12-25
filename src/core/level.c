@@ -414,6 +414,79 @@ int rf_level_entity_headlamp_read(const rf_level_owned_entity *entity,uint32_t *
     *enabled=entity->raw[at+1]==1;return RF_OK;
 }
 
+/* Offsets of the fixed blocks between a record's strings: the relationship
+ * integers, the 29 early bytes, the 18 AI bytes and the 17 late switches. */
+static int entity_raw_blocks(const uint8_t *raw,uint32_t size,uint32_t at[4])
+{
+    static const uint32_t strings[4]={0,2,7,0},bytes[4]={13,29,18,17};uint32_t cursor=4,i,j;int status;
+    status=entity_raw_string(raw,size,&cursor);if(!status)status=entity_raw_skip(size,&cursor,48);
+    if(!status)status=entity_raw_string(raw,size,&cursor);if(status)return status;
+    for(i=0;i<4;i++){
+        for(j=0;j<strings[i];j++){status=entity_raw_string(raw,size,&cursor);if(status)return status;}
+        at[i]=cursor;status=entity_raw_skip(size,&cursor,bytes[i]);if(status)return status;
+    }
+    return RF_OK;
+}
+int rf_level_entity_never_leave_read(const rf_level_owned_entity *entity,uint32_t *locked)
+{
+    rf_level_entity_spawn checked;uint32_t at[4];int status;
+    if(!locked)return RF_RANGE;
+    status=entity_spawn_read(entity,&checked,0);if(status)return status;
+    status=entity_raw_blocks(entity->raw,entity->record.bytes,at);if(status)return status;
+    *locked=entity->raw[at[3]+12]==1;return RF_OK;
+}
+static void put32(uint8_t *p,uint32_t v){p[0]=(uint8_t)v;p[1]=(uint8_t)(v>>8);p[2]=(uint8_t)(v>>16);p[3]=(uint8_t)(v>>24);}
+int rf_level_entities_add_vehicle(const rf_level *level,const char *class_name,int32_t uid,
+    const float position[3],const float orientation[9],uint32_t locked,uint32_t budget,void **data,uint32_t *bytes)
+{
+    rf_level_entity_reader reader;rf_level_entity record,source={0};uint8_t *out,*p;uint32_t at[4],i,bits,found=0,size;int status;
+    if(!level||!class_name||!position||!orientation||!data||!bytes||uid<=0)return RF_RANGE;
+    for(i=0;i<12;i++)if(!isfinite(i<3?position[i]:orientation[i-3]))return RF_FORMAT;
+    status=rf_level_entities_begin(level,&reader);if(status)return status;
+    size=reader.section.size;
+    while((status=rf_level_entity_next(&reader,&record))==RF_OK){
+        if(record.uid==uid)return RF_FORMAT;
+        if(!found&&!strcmp(record.class_name,class_name)){source=record;found=1;}
+    }
+    if(status!=RF_NOT_FOUND)return status;if(!found)return RF_NOT_FOUND;
+    if(size>budget||source.bytes>budget-size)return RF_RANGE;
+    out=malloc((size_t)size+source.bytes);if(!out)return RF_IO;
+    status=rf_level_read(level,&reader.section,0,out,size);if(status){free(out);return status;}
+    p=out+size;memcpy(p,out+source.offset,source.bytes);
+    status=entity_raw_blocks(p,source.bytes,at);if(status){free(out);return status;}
+    put32(out,reader.count+1);put32(p,(uint32_t)uid);
+    i=4+2+(p[4]|(uint32_t)p[5]<<8); /* position and matrix follow the class name */
+    for(uint32_t k=0;k<12;k++){
+        const float v=k<3?position[k]:orientation[((k-3)/3+2)%3*3+(k-3)%3];
+        memcpy(&bits,&v,4);put32(p+i+k*4,bits);
+    }
+    put32(p+at[0]+5,1);                 /* friendly to the player */
+    memset(p+at[1]+1,0,5);              /* no early switches, so no pilot of its own */
+    {const float full=-1;memcpy(&bits,&full,4);put32(p+at[1]+17,bits);put32(p+at[1]+21,bits);}
+    p[at[2]]=1;                         /* waiting */
+    for(i=0;i<3;i++)put32(p+at[2]+6+i*4,UINT32_MAX); /* no host, alert or event link */
+    p[at[3]+1]=p[at[3]+3]=0;p[at[3]+12]=locked?1:0;   /* visible, not mission critical */
+    *data=out;*bytes=size+source.bytes;return RF_OK;
+}
+
+int rf_level_entity_camera_read(const rf_level_owned_entity *entity,rf_level_entity_camera *result)
+{
+    rf_level_entity_spawn checked;rf_level_entity_camera value;const uint8_t *raw;uint32_t at=4,size,start,i;int status;
+    if(!result)return RF_RANGE;
+    status=entity_spawn_read(entity,&checked,0);if(status)return status;
+    raw=entity->raw;size=entity->record.bytes;
+    status=entity_raw_string(raw,size,&at);if(status)return status;
+    status=entity_raw_skip(size,&at,48);if(status)return status;
+    status=entity_raw_string(raw,size,&at);if(status)return status;
+    status=entity_raw_skip(size,&at,13);if(status)return status;
+    for(i=0;i<2;i++){status=entity_raw_string(raw,size,&at);if(status)return status;}
+    start=at;status=entity_raw_skip(size,&at,29);if(status)return status;
+    value.minimum_yaw=(int32_t)le32(raw+start+6);value.maximum_yaw=(int32_t)le32(raw+start+10);
+    for(i=0;i<7;i++){status=entity_raw_string(raw,size,&at);if(status)return status;}
+    start=at;status=entity_raw_skip(size,&at,18);if(status)return status;
+    value.alert_uid=le32(raw+start+10);value.event_uid=le32(raw+start+14);
+    *result=value;return RF_OK;
+}
 int rf_level_entity_ai_read(const rf_level_owned_entity *entity,rf_level_entity_ai *result)
 {
     rf_level_entity_spawn checked;rf_level_entity_ai value;
@@ -452,6 +525,82 @@ int rf_level_entity_chatter_flags_read(const rf_level_owned_entity *entity,uint3
     return RF_OK;
 }
 
+int rf_level_entity_run_read(const rf_level_owned_entity *entity,uint32_t *run)
+{
+    rf_level_entity_spawn checked;const uint8_t *raw;uint32_t at=4,size,start,i;int status;
+    if(!run)return RF_RANGE;
+    status=entity_spawn_read(entity,&checked,0);if(status)return status;
+    raw=entity->raw;size=entity->record.bytes;
+    status=entity_raw_string(raw,size,&at);if(status)return status;
+    status=entity_raw_skip(size,&at,48);if(status)return status;
+    status=entity_raw_string(raw,size,&at);if(status)return status;
+    status=entity_raw_skip(size,&at,13);if(status)return status;
+    for(i=0;i<2;i++){status=entity_raw_string(raw,size,&at);if(status)return status;}
+    status=entity_raw_skip(size,&at,29);if(status)return status;
+    for(i=0;i<7;i++){status=entity_raw_string(raw,size,&at);if(status)return status;}
+    status=entity_raw_skip(size,&at,18);if(status)return status;
+    start=at;status=entity_raw_skip(size,&at,17);if(status)return status;
+    *run=raw[start]==1;return RF_OK;
+}
+int rf_level_entity_switches_read(const rf_level_owned_entity *entity,uint32_t *switches)
+{
+    rf_level_entity_spawn checked;const uint8_t *raw,*early,*late;uint32_t at=4,size,i;int status;
+    if(!switches)return RF_RANGE;
+    status=entity_spawn_read(entity,&checked,0);if(status)return status;
+    raw=entity->raw;size=entity->record.bytes;
+    status=entity_raw_string(raw,size,&at);if(status)return status;
+    status=entity_raw_skip(size,&at,48);if(status)return status;
+    status=entity_raw_string(raw,size,&at);if(status)return status;
+    status=entity_raw_skip(size,&at,13);if(status)return status;
+    for(i=0;i<2;i++){status=entity_raw_string(raw,size,&at);if(status)return status;}
+    early=raw+at;status=entity_raw_skip(size,&at,29);if(status)return status;
+    for(i=0;i<7;i++){status=entity_raw_string(raw,size,&at);if(status)return status;}
+    status=entity_raw_skip(size,&at,18);if(status)return status;
+    late=raw+at;status=entity_raw_skip(size,&at,17);if(status)return status;
+    *switches=(early[2]==1?RF_ENTITY_SWITCH_READY:0u)|(early[3]==1?RF_ENTITY_SWITCH_ONLY_PLAYER:0u)|
+        (early[4]==1?RF_ENTITY_SWITCH_HOLSTERED:0u)|(early[5]==1?RF_ENTITY_SWITCH_DEAF:0u)|
+        (early[14]==1?RF_ENTITY_SWITCH_IGNORE_TERRAIN:0u)|(late[9]==1?RF_ENTITY_SWITCH_PERFECT_AIM:0u)|
+        (late[10]==1?RF_ENTITY_SWITCH_KEEP_CORPSE:0u)|(late[11]==1?RF_ENTITY_SWITCH_NEVER_FLEE:0u)|
+        (late[12]!=0?RF_ENTITY_SWITCH_NEVER_LEAVE:0u)|(late[14]==1?RF_ENTITY_SWITCH_FADE_CORPSE:0u);
+    return RF_OK;
+}
+int rf_level_entity_corpse_pose_read(const rf_level_owned_entity *entity,char result[RF_LEVEL_NAME_CAPACITY])
+{
+    rf_level_entity_spawn checked;const uint8_t *raw;uint32_t at=4,size,start,length,i;int status;
+    if(!result)return RF_RANGE;
+    status=entity_spawn_read(entity,&checked,0);if(status)return status;
+    raw=entity->raw;size=entity->record.bytes;
+    status=entity_raw_string(raw,size,&at);if(status)return status;
+    status=entity_raw_skip(size,&at,48);if(status)return status;
+    status=entity_raw_string(raw,size,&at);if(status)return status;
+    status=entity_raw_skip(size,&at,13);if(status)return status;
+    for(i=0;i<2;i++){status=entity_raw_string(raw,size,&at);if(status)return status;}
+    status=entity_raw_skip(size,&at,29);if(status)return status;
+    for(i=0;i<4;i++){status=entity_raw_string(raw,size,&at);if(status)return status;}
+    start=at;status=entity_raw_string(raw,size,&at);if(status)return status;
+    length=at-start-2;
+    if(length>=RF_LEVEL_NAME_CAPACITY)return RF_RANGE;
+    if(memchr(raw+start+2,0,length))return RF_FORMAT;
+    memcpy(result,raw+start+2,length);result[length]=0;return RF_OK;
+}
+int rf_level_entity_cower_read(const rf_level_owned_entity *entity,uint32_t *cower)
+{
+    rf_level_entity_spawn checked;const uint8_t *raw;uint32_t at=4,size,start,i;int status;
+    if(!cower)return RF_RANGE;
+    status=entity_spawn_read(entity,&checked,0);if(status)return status;
+    raw=entity->raw;size=entity->record.bytes;
+    status=entity_raw_string(raw,size,&at);if(status)return status;
+    status=entity_raw_skip(size,&at,48);if(status)return status;
+    status=entity_raw_string(raw,size,&at);if(status)return status;
+    status=entity_raw_skip(size,&at,13);if(status)return status;
+    for(i=0;i<2;i++){status=entity_raw_string(raw,size,&at);if(status)return status;}
+    status=entity_raw_skip(size,&at,29);if(status)return status;
+    for(i=0;i<7;i++){status=entity_raw_string(raw,size,&at);if(status)return status;}
+    status=entity_raw_skip(size,&at,18);if(status)return status;
+    start=at;status=entity_raw_skip(size,&at,17);if(status)return status;
+    *cower=raw[start+4]==1;return RF_OK;
+}
+
 int rf_level_entity_combat_range_read(const rf_level_owned_entity *entity,
     rf_level_entity_combat_range *result)
 {
@@ -478,6 +627,31 @@ int rf_level_entity_combat_range_read(const rf_level_owned_entity *entity,
     *result=value;return RF_OK;
 }
 
+int rf_level_entity_hands_read(const rf_level_owned_entity *entity,char result[2][RF_LEVEL_NAME_CAPACITY])
+{
+    rf_level_entity_spawn checked;char value[2][RF_LEVEL_NAME_CAPACITY]={{0}};
+    const uint8_t *raw;uint32_t at=4,size,start,length,i;int status;
+    if(!result)return RF_RANGE;
+    status=entity_spawn_read(entity,&checked,0);if(status)return status;
+    raw=entity->raw;size=entity->record.bytes;
+    status=entity_raw_string(raw,size,&at);if(status)return status;
+    status=entity_raw_skip(size,&at,48);if(status)return status;
+    status=entity_raw_string(raw,size,&at);if(status)return status;
+    status=entity_raw_skip(size,&at,13);if(status)return status;
+    for(i=0;i<2;i++){status=entity_raw_string(raw,size,&at);if(status)return status;}
+    status=entity_raw_skip(size,&at,29);if(status)return status;
+    for(i=0;i<7;i++){status=entity_raw_string(raw,size,&at);if(status)return status;}
+    status=entity_raw_skip(size,&at,18);if(status)return status;
+    start=at;status=entity_raw_skip(size,&at,17);if(status)return status;
+    if(raw[start+16]){status=entity_raw_skip(size,&at,4);if(status)return status;}
+    for(i=0;i<2;i++){
+        start=at;status=entity_raw_string(raw,size,&at);if(status)return status;
+        length=raw[start]|(uint32_t)raw[start+1]<<8;
+        if(length>=RF_LEVEL_NAME_CAPACITY||memchr(raw+start+2,0,length))return RF_FORMAT;
+        memcpy(value[i],raw+start+2,length);value[i][length]=0;
+    }
+    memcpy(result,value,sizeof(value));return RF_OK;
+}
 int rf_level_entity_waypoint_read(const rf_level_owned_entity *entity,char result[2][RF_LEVEL_NAME_CAPACITY])
 {
     rf_level_entity_spawn checked;char value[2][RF_LEVEL_NAME_CAPACITY]={{0}};
@@ -878,13 +1052,16 @@ static int clutter_scan(rf_level_group_reader r,uint32_t count,rf_level_clutter 
 {
     uint32_t i,j,begin,ignored;int status;
     for(i=0;i<count;++i) {
-        rf_level_clutter node={0};unsigned char byte;
+        rf_level_clutter node={0};unsigned char byte;float rows[3][3];
         begin=r.cursor;
         if((status=group_number(&r,&node.uid)) ||
             (status=clutter_string(&r,items?&names:NULL,name_bytes,&node.class_name)) ||
-            (status=group_read(&r,node.position,12)) || (status=group_read(&r,node.matrix,36)) ||
+            (status=group_read(&r,node.position,12)) || (status=group_read(&r,rows,36)) ||
             (status=clutter_string(&r,items?&names:NULL,name_bytes,&node.name)) ||
             (status=group_read(&r,&byte,1)) || (status=group_number(&r,&node.common_count)))return status;
+        /* 465220 reads the basis through 52cac0: file rows are forward, right,
+         * up; the runtime basis is right, up, forward. */
+        memcpy(node.matrix[0],rows[1],12);memcpy(node.matrix[1],rows[2],12);memcpy(node.matrix[2],rows[0],12);
         node.enabled=byte;node.common_offset=r.cursor-begin;
         if(node.common_count>(r.section.size-r.cursor)/6)return RF_FORMAT;
         for(j=0;j<node.common_count;++j) {

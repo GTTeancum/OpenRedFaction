@@ -1959,6 +1959,52 @@ int rf_entity_persona_alert_groups_read(const void *entity_text,uint32_t entity_
     }
     memcpy(groups,values,sizeof(values));return RF_OK;
 }
+int rf_entity_persona_action_groups_read(const void *entity_text,uint32_t entity_bytes,
+    const char *class_name,const void *persona_text,uint32_t persona_bytes,
+    const rf_foley_owner *owner,int32_t groups[5])
+{
+    lexer l={entity_text,entity_bytes,0};char t[256],persona[64]={0},name[64];
+    int status,quoted,selected=0,seen=0;int32_t value=-1,values[5]={-1,-1,-1,-1,-1};
+    if(!entity_text || !entity_bytes || !class_name || !*class_name ||
+       !persona_text || !persona_bytes || !groups)return RF_RANGE;
+    status=rf_foley_find(owner,"",&value);if(status)return status;
+    for(;;) {
+        status=token(&l,t,&quoted);if(status==RF_NOT_FOUND)break;if(status)return status;
+        if(quoted)continue;
+        if(same(t,"$Name:")) {
+            if(selected)break;
+            if(token(&l,t,&quoted) || !quoted)return RF_FORMAT;
+            selected=same(t,class_name);
+        } else if(same(t,"#End"))break;
+        else if(selected && same(t,"$Persona:")) {
+            if(seen++ || metadata_string(&l,persona,sizeof(persona)))return RF_FORMAT;
+        }
+    }
+    if(!selected)return RF_NOT_FOUND;
+    if(!persona[0]){memcpy(groups,values,sizeof(values));return RF_OK;}
+    l=(lexer){persona_text,persona_bytes,0};selected=seen=0;
+    for(;;) {
+        status=token(&l,t,&quoted);if(status==RF_NOT_FOUND)break;if(status)return status;
+        if(quoted)continue;
+        if(same(t,"$Name:")) {
+            if(selected)break;
+            if(token(&l,t,&quoted) || !quoted)return RF_FORMAT;
+            selected=same(t,persona);
+        } else if(same(t,"#End"))break;
+        else if(selected && (same(t,"$Cower:") || same(t,"$Flee:") || same(t,"$Fight") || same(t,"$Panic:"))) {
+            uint32_t lane=same(t,"$Cower:")?0:same(t,"$Flee:")?1:same(t,"$Panic:")?4:2;
+            if(lane==2){
+                if(metadata_tag(&l,"Mult:"))lane=3;
+                else if(!metadata_tag(&l,"Single:"))return RF_FORMAT;
+            }
+            if((seen&(1u<<lane)) || metadata_string(&l,name,sizeof(name)))return RF_FORMAT;
+            seen|=1u<<lane;value=-1;
+            status=rf_foley_find(owner,name,&value);if(status)return status;
+            values[lane]=value;
+        }
+    }
+    memcpy(groups,values,sizeof(values));return RF_OK;
+}
 int rf_entity_use_sound_group_read(const void *entity_text,uint32_t entity_bytes,
     const char *class_name,const void *persona_text,uint32_t persona_bytes,
     const rf_foley_owner *owner,int32_t *group)

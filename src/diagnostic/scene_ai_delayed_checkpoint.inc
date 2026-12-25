@@ -123,7 +123,7 @@ static int scene_ai_delayed_checkpoint_capture_owner(uint32_t source_slot,scene_
     next.navigation_remaining=o->combat_navigation_due>frame?o->combat_navigation_due-frame:0;
     next.burst=o->combat_burst_remaining;next.random=campaign_enemy_spread_random.value;
     next.alert=o->combat_alert;next.combat_mode=o->combat_scripted;
-    if(next.fire_remaining>300||next.navigation_remaining>15||(!next.alert&&(next.fire_remaining||next.navigation_remaining||next.combat_mode)))return RF_FORMAT;
+    if(next.fire_remaining>312||next.navigation_remaining>15||(!next.alert&&(next.fire_remaining||next.navigation_remaining||next.combat_mode)))return RF_FORMAT;
     *out=next;return RF_OK;
 }
 static int scene_ai_delayed_checkpoint_shape(const scene_stream *stream,uint32_t family,const scene_ai_laser_projectile *shot)
@@ -238,7 +238,7 @@ static int scene_ai_delayed_checkpoint_read(const scene_stream *stream,scene_ai_
         o->random=checkpoint_u32(r+36);o->reserve=(int32_t)checkpoint_u32(r+40);o->alert=checkpoint_u32(r+44);o->combat_mode=checkpoint_u32(r+48);
         if((o->pending_slot==UINT32_MAX?o->remaining_ms!=0:o->pending_slot>=scene_ai_delayed_checkpoint_capacity(family))||
            o->remaining_ms< -RF_TIMER_PERIOD/2||o->remaining_ms>scene_ai_delayed_checkpoint_delay(family)||
-           o->fire_remaining>300||o->navigation_remaining>15||o->burst||o->reserve<0||o->reserve>200||o->alert>1||o->combat_mode>2||
+           o->fire_remaining>312||o->navigation_remaining>15||o->burst||o->reserve<0||o->reserve>200||o->alert>1||o->combat_mode>2||
            (!o->alert&&(o->fire_remaining||o->navigation_remaining||o->combat_mode))||
            (!o->alert&&o->pending_slot==UINT32_MAX)||
            (stage->random_present&&stage->random!=o->random))return RF_FORMAT;

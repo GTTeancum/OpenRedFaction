@@ -150,7 +150,10 @@ static int scene_npc_checkpoint_look_binding(uint32_t uid,uint32_t handle,uint32
         const rf_runtime_event *runtime=campaign_events.items+i;const rf_level_event *record;
         if(!runtime->authored||runtime->authored->record.uid!=uid)continue;
         if(++found!=1)return RF_FORMAT;record=&runtime->authored->record;
-        if(strcmp(record->type,"Look_At")||record->words[0]!=target_uid||
+        /* Look_At, or a Goto that targets the player on arrival (407820). */
+        if((strcmp(record->type,"Look_At")||record->words[0]!=target_uid)&&
+           (strcmp(record->type,"Goto")||record->words[0]!=1||target_uid!=(uint32_t)-999))return RF_FORMAT;
+        if(
            memcmp(record->position,position,12)||(record->link_count&&!runtime->links))return RF_FORMAT;
         linked=0;for(j=0;j<record->link_count;j++)if((runtime->links[j].kind==1||runtime->links[j].kind==2)&&
             runtime->links[j].value==handle)linked++;
@@ -183,6 +186,13 @@ static int scene_npc_checkpoint_shoot_binding(uint32_t uid,uint32_t handle,const
         const rf_runtime_event *runtime=campaign_events.items+i;const rf_level_event *record;
         if(!runtime->authored||runtime->authored->record.uid!=uid)continue;
         if(++found!=1)return RF_FORMAT;record=&runtime->authored->record;
+        if(!strcmp(record->type,"Attack")) { /* scene_prop_attack.inc */
+            float prop[3];uint32_t alive,owner=0;
+            for(j=0;j<campaign_npc_body_count;j++)if((uint32_t)campaign_seeds.records.items[j].record.uid==record->words[0]&&
+                campaign_npc_bodies[j].registration.handle==handle)owner=1;
+            if(!owner||scene_prop_attack_target(uid,prop,&alive)!=RF_OK||memcmp(prop,point,12))return RF_FORMAT;
+            continue;
+        }
         if(strcmp(record->type,"Shoot_At")||memcmp(record->position,point,12)||
            (record->link_count&&!runtime->links))return RF_FORMAT;
         linked=0;for(j=0;j<record->link_count;j++)if((runtime->links[j].kind==1||runtime->links[j].kind==2)&&
@@ -230,7 +240,7 @@ static int scene_npc_checkpoint_row_profile(uint32_t index,int32_t now,rf_npc_ch
 {
     const campaign_npc_body *o=campaign_npc_bodies+index;
     const rf_campaign_object_record *key;const rf_entity_pose *pose=NULL;
-    uint32_t i,slot=o->persistence_slot,controller_uid=0,terminal_dead=0,attack_target_uid=0,attack_target_mode=2,support_uid=0,seated=0;int pending,status;
+    uint32_t i,slot=o->persistence_slot,controller_uid=0,terminal_dead=0,attack_target_uid=0,attack_target_mode=2,support_uid=0,seated=0,mover_support=0;int pending,status;
     rf_npc_checkpoint_flight flight={0};rf_npc_checkpoint_airborne airborne={0};
     rf_npc_checkpoint_guard_retreat guard={0};rf_npc_checkpoint_alarm alarm={0};
     scene_npc_airborne_failure airborne_failure={0};
@@ -491,12 +501,26 @@ static int scene_npc_checkpoint_row_profile(uint32_t index,int32_t now,rf_npc_ch
                    rf_object_registry_lookup(&campaign_registry,host->handle)==host)support_uid=host->uid;
                 break;
             }
+            /* Standing on a moving platform (L11S1 scientist 9525 on the vehicle
+             * lift): the platform is restored where it was, so the saved
+             * position stands and the first physics step finds it again. */
+            /* Fresh boots too (L15S4 9551 starts on the service lift). */
+            if(!support_uid&&(lenient||initializing)){
+                for(i=0;i<campaign_movers.count;i++)
+                    if(campaign_movers.views&&campaign_movers.views[i].object_id==o->support.handle)break;
+                if(i<campaign_movers.count)mover_support=1;
+            }
             /* Stays strict even when lenient: a static placement on a vehicle
              * deck may not fit at load. The save request's settle wait
              * (scene_npc_checkpoint_save_probe) waits this state out. */
-            if(!support_uid)return scene_npc_checkpoint_reject(index,"support_owner",0,o->support.handle,RF_NOT_FOUND);
+            if(mover_support)NPC_RELAXED();
+            else if(!support_uid)return scene_npc_checkpoint_reject(index,"support_owner",0,o->support.handle,RF_NOT_FOUND);
         }
         status=scene_npc_airborne_checkpoint_capture(index,o,&airborne,&airborne_failure);
+        /* A fresh boot may hold an actor placed just above the floor and
+         * slightly turned out of true (L13S1 guard 8203). Its pose is about to
+         * be replaced by the saved one. */
+        if(status&&initializing){memset(&airborne,0,sizeof(airborne));status=RF_OK;}
         /* Stays strict even when lenient: a mid-air NPC without its airborne
          * record would fail the standing fit at load. Falls are short; the
          * settle wait (scene_npc_checkpoint_save_probe) waits them out. */
@@ -536,8 +560,9 @@ static int scene_npc_checkpoint_row_profile(uint32_t index,int32_t now,rf_npc_ch
     /* RFNS reconstructs the full admitted host/tag basis, not yaw alone. */
     for(i=0;i<3;i+=2)if(o->look.body_angles[i]!=0&&!seated&&
         !(i==0&&!terminal_dead&&scene_npc_drone_checkpoint_ordinary(index,o))){
-        /* Lenient: transient body lean is dropped; restore uses yaw only. */
-        if(lenient&&!terminal_dead&&isfinite(o->look.body_angles[i])){NPC_RELAXED();continue;}
+        /* Lenient: transient body lean is dropped; restore uses yaw only.
+         * A fresh boot may hold an actor authored tilted (L9S2 fish 5795). */
+        if((lenient||initializing)&&!terminal_dead&&isfinite(o->look.body_angles[i])){NPC_RELAXED();continue;}
         return scene_npc_checkpoint_reject(index,"body_pitch_roll",i,o->look.body_angles[i],RF_RANGE);
     }
     memset(row,0,sizeof(*row));row->alarm=alarm;row->guard_retreat=guard;row->airborne=airborne;row->flight=flight;row->route=route;row->uid=key->uid;row->class_id=campaign_seeds.items[index].class_index;

@@ -17,6 +17,7 @@
  * powerup_flamecan.V3D model handle, NOT the third-person weapon model. */
 #define SCENE_FLAME_CANISTER_CAPACITY 8u
 static scene_grenade_projectile scene_flame_canisters[SCENE_FLAME_CANISTER_CAPACITY];
+static uint8_t scene_flame_canister_human[SCENE_FLAME_CANISTER_CAPACITY]; /* which human's pass flies it */
 static uint32_t scene_flame_canister_held,scene_flame_canister_pending,scene_flame_canister_cooldown;
 /* starts, releases, explosions, live, pool misses */
 uint32_t rf_scene_flame_canister[5];
@@ -47,8 +48,8 @@ static int scene_flame_canister_tick(scene_stream *s,uint32_t frame,const float 
     if(ammo<0 || ammo>=32 || supply->magazine<=0 || campaign_player_inventory.reserve[ammo]<0)return RF_RANGE;
     edge=alternate&&!scene_flame_canister_held;scene_flame_canister_held=alternate;
     RF_TICK_DOWN(scene_flame_canister_cooldown);
-    rf_scene_flame_canister[3]=0;
-    for(i=0;i<SCENE_FLAME_CANISTER_CAPACITY;i++)if(scene_flame_canisters[i].flight.lifecycle.active){
+    if(scene_follow_primary)rf_scene_flame_canister[3]=0;
+    for(i=0;i<SCENE_FLAME_CANISTER_CAPACITY;i++)if(scene_flame_canisters[i].flight.lifecycle.active && scene_flame_canister_human[i]==scene_pass_human()){
         scene_grenade_projectile *p=scene_flame_canisters+i;rf_grenade_flight_event event;
         status=rf_grenade_flight_step(&p->flight,1.f/60,scene_gravity.vector,.3f,scene_grenade_sweep,s,&event);if(status)return status;
         if(event.contacts){p->last_contact=event.contact;p->has_contact=1;}
@@ -75,7 +76,7 @@ static int scene_flame_canister_tick(scene_stream *s,uint32_t frame,const float 
         {scene_grenade_projectile pending={0};
          status=rf_grenade_flight_launch(&pending.flight,position,forward,10.f,.051f,10.f,0,0x10u);if(status)return status;
          for(k=0;k<3;k++)pending.flight.velocity[k]+=scene_actor_body.state.velocity[k];
-         scene_flame_canisters[i]=pending;}
+         scene_flame_canisters[i]=pending;scene_flame_canister_human[i]=(uint8_t)scene_pass_human();}
         campaign_player_inventory.loaded[weapon]=supply->magazine;
         campaign_player_inventory.reserve[ammo]-=supply->magazine;
         campaign_ammo_publish();

@@ -238,6 +238,9 @@ static rf_scene_input player_input;
 static uint32_t scene_follow_primary;
 /* Two-player split screen, stages 3a-4 (defined with the second human). */
 static uint32_t scene_player2_live;uint32_t rf_scene_split_view;
+/* A multiplayer match: bots, or two humans without any. */
+extern uint32_t rf_scene_mp_players;
+static uint32_t scene_mp_requested(void){return rf_scene_mp_bots || rf_scene_mp_players==2;}
 static float scene_player2_eye[3],scene_player2_basis[3][3];static uint32_t scene_player2_eye_ready;
 static const rf_scene_world_geometry *scene_split_render_world;static uint32_t scene_split_terrain_cuts;
 /* A failed retirement cannot be overwritten by a subsequent New Game. */
@@ -343,12 +346,13 @@ static float campaign_authored_vehicle_position[3],campaign_authored_vehicle_bas
 uint32_t rf_scene_player_spawn_diagnostic[19];
 static uint32_t campaign_vehicle_selection_fallback;
 #include "scene_vehicle_selection.inc"
+#include "scene_vehicle_carry_level.inc"
 int rf_scene_set_campaign_spawn(const rf_level *level)
 {
     unsigned i,j;scene_vehicle_selection selected={0};int status;
     /* Original level setup435aeb resets gravity independently of jump strength. */
     rf_physics_gravity_set(&scene_gravity,9.8f);
-    campaign_vehicle_selection_fallback=0;
+    campaign_vehicle_selection_fallback=0;scene_vehicle_carry_level_begin(level);
     if(campaign_authored_vehicle_uid){
         rf_scene_vehicle_enabled=0;campaign_authored_vehicle_uid=0;campaign_authored_vehicle_handle=0;
     }
@@ -360,6 +364,10 @@ int rf_scene_set_campaign_spawn(const rf_level *level)
     memcpy(campaign_position,level->player_position,12);memcpy(campaign_orientation,level->player_orientation,36);
     if(!rf_scene_dev_room_enabled && !rf_scene_vehicle_enabled){
         status=scene_vehicle_select(level,&selected);if(status)return status;
+        if(scene_vehicle_carry_present){ /* The one the player arrives in. */
+            status=rf_level_entity_find(level,SCENE_VEHICLE_CARRY_UID,&selected.entity);if(status)return status;
+            selected.found=1;selected.legacy=0;selected.profile=scene_vehicle_carry.profile;
+        }
         if(selected.found){
             campaign_authored_vehicle_uid=selected.entity.uid;
             memcpy(campaign_authored_vehicle_position,selected.entity.position,12);
@@ -496,7 +504,7 @@ static void profile_mark(uint32_t stage)
 }
 uint32_t rf_scene_player_input_frames[64][7];
 void rf_scene_set_input(rf_scene_input_poll poll,void *context,uint32_t frame_limit)
-{player_poll=poll;player_context=context;player_frame_limit=frame_limit;}
+{player_poll=poll;player_context=context;player_frame_limit=frame_limit;if(!poll)rf_scene_set_second_input(NULL);}
 static int campaign_life_input(uint32_t frame,rf_scene_input *input);
 static void scene_crash_aim_input(uint32_t frame,rf_scene_input *input);
 static void scene_crash_bot_input(uint32_t frame,rf_scene_input *input);
@@ -516,6 +524,7 @@ static void scene_npc_loop_audio_begin_frame(uint32_t);
 static void scene_turret_audio_begin_frame(uint32_t);
 /* Last nonzero player_begin_frame return: source line, status, frame. */
 uint32_t rf_scene_begin_frame_failure[3];
+uint32_t rf_scene_human_face_test; /* harness: 1 second human held in front of the first, 2 and shot at */
 /* First failing level-exit handoff check in scene teardown: source line, status. */
 uint32_t rf_scene_teardown_failure[2];
 /* Game updates since scene start. Frame numbers count 60ths and advance by
@@ -536,6 +545,7 @@ static int player_begin_frame(void *context,uint32_t frame)
     scene_crash_scenario_input(frame,&value);
     scene_crash_bot_input(frame,&value);
     scene_crash_aim_input(frame,&value);
+    if(rf_scene_human_face_test==2 && frame>300)value.fire=(frame/20)&1u;
     for(i=0;i<3;++i)if(!isfinite(value.move[i]) || fabsf(value.move[i])>1){rf_scene_begin_frame_failure[0]=__LINE__;rf_scene_begin_frame_failure[1]=(uint32_t)(RF_FORMAT);rf_scene_begin_frame_failure[2]=frame;return RF_FORMAT;}
     for(i=0;i<2;++i)if(!isfinite(value.look[i]) || fabsf(value.look[i])>1){rf_scene_begin_frame_failure[0]=__LINE__;rf_scene_begin_frame_failure[1]=(uint32_t)(RF_FORMAT);rf_scene_begin_frame_failure[2]=frame;return RF_FORMAT;}
     if(value.crouch>1 || value.jump>1 || value.use>1 || value.fire>1 || value.reload>1 || value.cycle_weapon>2 || value.alt_fire>1 || value.holster>1){rf_scene_begin_frame_failure[0]=__LINE__;rf_scene_begin_frame_failure[1]=(uint32_t)(RF_FORMAT);rf_scene_begin_frame_failure[2]=frame;return RF_FORMAT;}
@@ -886,7 +896,7 @@ static void scene_mp_weapon_damage(const char *name,rf_weapon_primary_definition
 static void scene_mp_weapon_supply(rf_weapon_supply_catalog *supply)
 {
     const char *line=rf_scene_ps2_damage_text;char name[64];float v[12];uint8_t present[12];
-    if(!rf_scene_mp_bots)return;
+    if(!scene_mp_requested())return;
     while(line && *line){
         const char *end=strchr(line,'\n'),*tab=strchr(line,'\t');int32_t id;
         if(tab && (!end || tab<end) && (size_t)(tab-line)<sizeof(name)){
@@ -1448,6 +1458,10 @@ rf_group_attached_pose rf_scene_actor_pose;
 static rf_camera_effect_state campaign_camera_effect;
 static rf_screen_flash campaign_player_flash;
 static int32_t campaign_blackout_deadline=-1;
+/* Black_Out_Player fade: mode bits 16..19, length in tenths of a second from
+ * bit 20. Zero with a live deadline is an older save's plain black interval. */
+enum {SCENE_BLACKOUT_IN=1u<<16,SCENE_BLACKOUT_KILL=2u<<16,SCENE_BLACKOUT_FAIL=4u<<16,SCENE_BLACKOUT_HOLD=8u<<16};
+static uint32_t campaign_blackout_fade;
 static int32_t campaign_blackout_now;
 uint32_t rf_scene_blackout[4]; /* requests, on, off, remaining milliseconds */
 static uint32_t campaign_player_contact_flags; /* Owned player10 bits13..16. */
@@ -1744,7 +1758,7 @@ static int scene_fire_setup_event(uint32_t uid,int32_t now)
            campaign_events.items[i].state.type==28)
             return rf_runtime_event_fire(&campaign_triggers,campaign_events.items[i].handle,
                 UINT32_MAX,UINT32_MAX,now,&scene_gravity,NULL,NULL,&report);
-        if(campaign_events.items[i].state.type!=0 && campaign_events.items[i].state.type!=7 && campaign_events.items[i].state.type!=8 && campaign_events.items[i].state.type!=10 && campaign_events.items[i].state.type!=61 && campaign_events.items[i].state.type!=48 && campaign_events.items[i].state.type!=2 && campaign_events.items[i].state.type!=1 && campaign_events.items[i].state.type!=3 && campaign_events.items[i].state.type!=69 && campaign_events.items[i].state.type!=15 && campaign_events.items[i].state.type!=24 && campaign_events.items[i].state.type!=30 && campaign_events.items[i].state.type!=13 && campaign_events.items[i].state.type!=14 && campaign_events.items[i].state.type!=19 && campaign_events.items[i].state.type!=56 && campaign_events.items[i].state.type!=32 && campaign_events.items[i].state.type!=46 && campaign_events.items[i].state.type!=11 && campaign_events.items[i].state.type!=12 && campaign_events.items[i].state.type!=41 && campaign_events.items[i].state.type!=42 && campaign_events.items[i].state.type!=73 && campaign_events.items[i].state.type!=74 && campaign_events.items[i].state.type!=71 && campaign_events.items[i].state.type!=67 && campaign_events.items[i].state.type!=55 && campaign_events.items[i].state.type!=47 && campaign_events.items[i].state.type!=86 && campaign_events.items[i].state.type!=89)return RF_FORMAT;
+        if(campaign_events.items[i].state.type!=0 && campaign_events.items[i].state.type!=7 && campaign_events.items[i].state.type!=8 && campaign_events.items[i].state.type!=10 && campaign_events.items[i].state.type!=61 && campaign_events.items[i].state.type!=48 && campaign_events.items[i].state.type!=2 && campaign_events.items[i].state.type!=1 && campaign_events.items[i].state.type!=3 && campaign_events.items[i].state.type!=69 && campaign_events.items[i].state.type!=15 && campaign_events.items[i].state.type!=24 && campaign_events.items[i].state.type!=30 && campaign_events.items[i].state.type!=13 && campaign_events.items[i].state.type!=14 && campaign_events.items[i].state.type!=19 && campaign_events.items[i].state.type!=56 && campaign_events.items[i].state.type!=32 && campaign_events.items[i].state.type!=46 && campaign_events.items[i].state.type!=11 && campaign_events.items[i].state.type!=12 && campaign_events.items[i].state.type!=41 && campaign_events.items[i].state.type!=42 && campaign_events.items[i].state.type!=73 && campaign_events.items[i].state.type!=74 && campaign_events.items[i].state.type!=71 && campaign_events.items[i].state.type!=67 && campaign_events.items[i].state.type!=55 && campaign_events.items[i].state.type!=47 && campaign_events.items[i].state.type!=86 && campaign_events.items[i].state.type!=89 && campaign_events.items[i].state.type!=38)return RF_FORMAT;
         return rf_runtime_event_fire(&campaign_triggers,campaign_events.items[i].handle,UINT32_MAX,UINT32_MAX,now,&scene_gravity,NULL,NULL,&report);
     }
     return RF_NOT_FOUND;
@@ -2710,9 +2724,10 @@ int rf_scene_draw_player_flash(rf_scene_particle_sink sink,void *context)
     return RF_OK;
 }
 uint32_t rf_scene_mp_fade_alpha(void);
+static int scene_draw_death_prompt(rf_scene_particle_sink,void *);
 int rf_scene_draw_player_blackout(rf_scene_particle_sink sink,void *context)
 {
-    rf_particle_draw_vertex vertices[4];int32_t remaining;uint32_t i;int status;
+    rf_particle_draw_vertex vertices[4];int32_t remaining;uint32_t i,black;int status;
     {uint32_t alpha=rf_scene_mp_fade_alpha(); /* PS2 1ddd90 multiplayer respawn fade */
      if(alpha && sink){
         memset(vertices,0,sizeof(vertices));
@@ -2722,16 +2737,23 @@ int rf_scene_draw_player_blackout(rf_scene_particle_sink sink,void *context)
      }}
     if(campaign_endgame.credits)return RF_OK;
     if(!particle_draw_stream || !campaign_spawn || campaign_blackout_deadline<0)return RF_OK;
-    status=rf_timer_remaining(campaign_blackout_deadline,campaign_blackout_now,&remaining);
-    if(status)return status;
-    if(remaining<=0){campaign_blackout_deadline=-1;rf_scene_blackout[3]=0;return RF_OK;}
+    if(campaign_blackout_fade&SCENE_BLACKOUT_HOLD)remaining=0;
+    else {status=rf_timer_remaining(campaign_blackout_deadline,campaign_blackout_now,&remaining);if(status)return status;}
+    if(remaining<=0 && !(campaign_blackout_fade&~(uint32_t)SCENE_BLACKOUT_IN)){
+        campaign_blackout_deadline=-1;campaign_blackout_fade=0;rf_scene_blackout[3]=0;return RF_OK;}
+    if(remaining<0)remaining=0;
+    {uint32_t length=(campaign_blackout_fade>>20)*100u,left=(uint32_t)remaining;
+     /* 432d..: opacity runs linearly to 255 (or from it) over the event time. */
+     black=255;if(length){if(left>length)left=length;
+        black=255u*(campaign_blackout_fade&SCENE_BLACKOUT_IN?left:length-left)/length;}}
     memset(vertices,0,sizeof(vertices));
     for(i=0;i<4;++i){
         vertices[i].screen[0]=(i==1 || i==2)?640.0f:0.0f;
         vertices[i].screen[1]=i>=2?480.0f:0.0f;
-        vertices[i].reciprocal_w=1.0f;vertices[i].argb=0xff000000u;
+        vertices[i].reciprocal_w=1.0f;vertices[i].argb=black<<24;
     }
-    if(sink){status=sink(context,vertices,4,NULL,0x18000);if(status)return status;}
+    if(sink && black){status=sink(context,vertices,4,NULL,0x18000);if(status)return status;
+        if(campaign_blackout_fade&SCENE_BLACKOUT_HOLD){status=scene_draw_death_prompt(sink,context);if(status)return status;}}
     rf_scene_blackout[3]=(uint32_t)remaining;return RF_OK;
 }
 int rf_scene_player_damage_flash(uint32_t player_entity_handle)
@@ -3831,6 +3853,7 @@ static int campaign_npc_trigger_contacts(int32_t now,uint32_t frame,rf_level_par
 static int campaign_npc_door_occupied(const rf_trigger_volume *volume,uint32_t *occupied);
 uint32_t rf_scene_live_activation[8]; /* fired, controller calls/starts, event calls, pending effects, status, door8593/8591 start frame+1 */
 typedef struct campaign_activation_context {int32_t now;uint32_t frame;rf_level_particles *particles;} campaign_activation_context;
+static void scene_sight_player_mover(const float[3],uint32_t);
 static int campaign_link_effect(void *context,uint32_t kind,uint32_t handle,uint32_t source,uint32_t actor)
 {
     campaign_activation_context *c=context;int status;
@@ -3864,6 +3887,7 @@ static int campaign_link_effect(void *context,uint32_t kind,uint32_t handle,uint
              * a nonspatial PCM adapter; source is needed by occupancy lookup. */
             request->source=source;request->actor=actor;request->pending=1;
             campaign_sound_request(entry,request,RF_GROUP_SOUND_START);
+            if(actor==campaign_player_object.handle)scene_sight_player_mover(entry->pose.public_position,c->frame);
             ++request->starts;request->start_frame=c->frame;++rf_scene_live_activation[2];++rf_scene_live_activation[4];
             if(entry->source->keys[0].uid==8593)rf_scene_live_activation[6]=c->frame+1;
             if(entry->source->keys[0].uid==8591)rf_scene_live_activation[7]=c->frame+1;
@@ -3940,6 +3964,7 @@ static const rf_geometry_collision_world *campaign_trigger_collision;
 uint32_t rf_scene_use_reach[4]; /* nearby probes, clear probes, occluded probes, activations */
 uint32_t rf_scene_airlock[6]; /* polls, allowed, blocked, unsupported, room UID, trigger UID */
 #include "scene_airlock.inc"
+#include "scene_trigger_extra.inc"
 uint32_t rf_scene_npc_triggers[6]; /* checks, ready, last actor UID, last trigger UID, occupancy hits, status */
 /* Bounded, discardable geometry-only cache: 29 KiB on the stock Xbox ABI.
  * Handles choose a slot; the complete current geometry is the actual key.
@@ -3962,8 +3987,8 @@ static int campaign_actor_trigger_contacts(const rf_entity_view *actor,const flo
         const rf_level_trigger *record=&trigger->authored->record;uint32_t ready=0,fired=0;
         const float (*contact_positions)[3]=positions;float reached[3][3];uint32_t extended=0,use_probe,trigger_use=use;
         if(trigger->activation.object_flags&2)continue;
-        if(record->value_byte>4 || record->fields[2]!=UINT32_MAX ||
-           record->fields[1]!=UINT32_MAX || (record->script[0] && strcmp(record->script,"-1")) ||
+        if(record->value_byte>4 || scene_trigger_prop_gone(record->fields[2]) ||
+           (record->script[0] && strcmp(record->script,"-1")) ||
            (trigger->state.flags&2u)) {++rf_scene_trigger_contacts[4];continue;}
         /* Original4c0843 admits flag0x80 through4290d0: this exact actor must
          * resolve to an entity linked to a live class-use1 host. The existing
@@ -4019,6 +4044,7 @@ static int campaign_trigger_contacts(const rf_geometry_collision_world *world,co
 {
     uint32_t i;float positions[3][3];int status;
     for(i=0;i<campaign_triggers.count;i++)campaign_triggers.items[i].state.flags&=~64u;
+    scene_trigger_attached_tick();
     status=scene_airlock_tick(world,now,frame,particles);if(status)return status;
     memcpy(positions[0],pose->public_position,12);memcpy(positions[1],pose->position,12);memcpy(positions[2],pose->pending,12);
     status=campaign_actor_trigger_contacts(&campaign_player_view,positions,now,frame,particles,use,0);if(status)return status;
@@ -5218,7 +5244,7 @@ static int campaign_clutter_open(const char *tables_path,const rf_level *level)
     if(!status && rf_scene_dev_room_enabled)status=scene_flame_visual_open(&tables);
     if(!status && rf_scene_dev_room_enabled)status=scene_rocket_definitions_open(&tables);
     /* PS2 1ce890: multiplayer uses each weapon's second $Damage value. */
-    if(!status && rf_scene_mp_bots){
+    if(!status && scene_mp_requested()){
         scene_mp_weapon_damage(campaign_weapon_names[0],&campaign_pistol);
         for(uint32_t k=0;k<SCENE_WEAPON_SLOTS;k++)scene_mp_weapon_damage(campaign_weapon_names[k],campaign_primary+k);
     }
@@ -5732,6 +5758,7 @@ static const rf_entity_motion_selection *campaign_model_motion_selection(uint32_
 static rf_corpse_owners campaign_live_corpses;
 #include "scene_corpse_carry_state.inc"
 #include "scene_medic_syringe_owner.inc"
+#include "scene_held_props.inc"
 static rf_corpse_list_link campaign_live_corpse_head,campaign_live_corpse_objects;
 static uint32_t campaign_live_corpse_count,campaign_live_corpse_object_count;
 uint32_t rf_scene_live_corpses[8]; /* created,live,draw passes,submitted models,ticks,retired,unsupported,errors */
@@ -5794,6 +5821,14 @@ static void campaign_live_corpses_close(void)
             &campaign_live_corpse_delete_backend))++rf_scene_live_corpses[7];
     }
 }
+/* 416940 accepts any action name; authored bodies use the death family and the
+ * three death_still poses. */
+static const char *campaign_corpse_pose_name(uint32_t action)
+{
+    static const char *const still[3]={"death_still_1","death_still_2","death_still_3"};
+    return action>=5&&action<=16?campaign_death_names[action-5]:action>=36&&action<=38?still[action-36]:NULL;
+}
+static int32_t scene_authored_corpse_action(uint32_t);
 static void campaign_live_corpse_create(uint32_t slot)
 {
     campaign_npc_body *actor;rf_corpse_create_source source={0};rf_corpse_create_request request={0};
@@ -5802,7 +5837,7 @@ static void campaign_live_corpse_create(uint32_t slot)
     uint32_t cls,room,i;int status;
     if(slot>=campaign_npc_body_count || !campaign_live_corpses.budget)return;
     actor=campaign_npc_bodies+slot;cls=campaign_seeds.items[slot].class_index;
-    if(actor->death.action_824<5 || actor->death.action_824>16 ||
+    if(actor->death.action_824<0 || !campaign_corpse_pose_name((uint32_t)actor->death.action_824) ||
        actor->body.spheres.count>8 || !campaign_model_owners[slot].registration.loaded ||
        campaign_model_owners[slot].owned || !campaign_surface_palette || !campaign_surface_palette->count) {
         ++rf_scene_live_corpses[6];return;
@@ -5810,7 +5845,7 @@ static void campaign_live_corpse_create(uint32_t slot)
     source.model=slot+1;source.handle=actor->registration.handle;
     source.uid=(uint32_t)campaign_seeds.records.items[slot].record.uid;
     source.object_flags=actor->object_flags;source.flags_810=actor->view.flags_810;
-    source.flags_814=2;source.motion_a44=-1;source.emitter_kind=-1;
+    source.flags_814=2u|(actor->damage.effects.flags_814&8u);source.motion_a44=-1;source.emitter_kind=-1;
     source.weapon=actor->view.weapons[0];source.attachment_index=UINT32_MAX;
     source.word_1fc=actor->collision_material;source.physics_radius=actor->model_radius_78;
     source.spheres=actor->body.spheres.items;source.sphere_count=actor->body.spheres.count;
@@ -5819,7 +5854,12 @@ static void campaign_live_corpse_create(uint32_t slot)
         ++rf_scene_live_corpses[6];return;
     }
     room=campaign_model_owners[slot].room;
-    request.death_name=campaign_death_names[actor->death.action_824-5];
+    request.death_name=campaign_corpse_pose_name((uint32_t)actor->death.action_824);
+    /* 464010 -> 416940(...,1,1); a restored body already holds its last frame. */
+    if(scene_authored_corpse_action(slot)==actor->death.action_824){
+        rf_entity_pose *held=campaign_model_owners[slot].pose;
+        request.protected_body=1;request.seek_motion=!(held&&held->playback.completion.frozen);
+    }
     memcpy(request.position,actor->published,12);
     memcpy(request.basis,campaign_model_owners[slot].basis,36);
     request.created_seconds=(float)((double)campaign_blackout_now*.001);
@@ -5847,10 +5887,16 @@ static void campaign_live_corpse_create(uint32_t slot)
         ++rf_scene_live_corpses[7];return;
     }
     corpse->update.item_2cc=-1;
+    /* 418f80: 810 bit 0x4000000 starts the one-second fade straight away. */
+    if((actor->view.flags_810&0x4000000u)&&!(corpse->update.fade.flags_29c&0x42u)){
+        corpse->update.fade.fade_298=1;corpse->update.fade.flags_29c|=1u;
+    }
     actor->object_flags=source.object_flags;actor->view.flags_7c=actor->object_flags;
     ++rf_scene_live_corpses[0];rf_scene_live_corpses[1]=campaign_live_corpse_count;
 }
+static uint32_t scene_authored_corpses_pending;
 #include "scene_corpse_checkpoint.inc"
+static void scene_authored_corpses_tick(void);
 static int scene_corpse_checkpoint_pose_refresh(rf_corpse_owned *,float *);
 static int campaign_live_corpses_tick(float elapsed,int32_t now)
 {
@@ -5858,6 +5904,8 @@ static int campaign_live_corpses_tick(float elapsed,int32_t now)
     scene_corpse_checkpoint_tick();
     status=scene_corpse_lifetime_checkpoint_apply(now);
     if(status){++rf_scene_live_corpses[7];return status;}
+    /* After the save's own bodies were matched one for one. */
+    scene_authored_corpses_tick();
     for(i=0;i<RF_CORPSE_CAPACITY;++i)if(campaign_live_corpses.pool.active_mask&(1u<<i)) {
         rf_corpse_owned *owner=campaign_live_corpses.slots+i;
         memset(pending,0,sizeof(pending));
@@ -6078,9 +6126,13 @@ static int campaign_weapon_models_open(const char *tables_path,rf_vpp *meshes,ui
     /* RFAP8 source-controller demand is separate from released Cane visuals.
      * Load the real held muzzle model even after a constructor weapon change;
      * this sets no inventory bit and keeps the existing256KiB model budget. */
+    /* Two humans see each other's weapons: every one they can hold. */
+    if(rf_scene_mp_players==2)for(i=0;i<sizeof(campaign_weapon_names)/sizeof(campaign_weapon_names[0]);i++){
+        int32_t held=campaign_weapon_names[i]?rf_weapon_name_find(&campaign_weapon_supply.names,campaign_weapon_names[i]):-1;
+        if(held>=0 && held<64)selected[held/32]|=1u<<(held%32);}
     if(saved_cane){int32_t cane=rf_weapon_name_find(&campaign_weapon_supply.names,"Capek Cane");
         if(cane<0||cane>=64){free(names);return RF_FORMAT;}selected[cane/32]|=1u<<(cane%32);}
-    status=rf_weapon_models_open(meshes,names,selected,256*1024-sizeof(*names),&campaign_weapon_models);
+    status=rf_weapon_models_open(meshes,names,selected,(rf_scene_mp_players==2?512u:256u)*1024-sizeof(*names),&campaign_weapon_models);
     free(names);if(status)return status;
     if(canister_slot<64)scene_flame_canister_model=campaign_weapon_models.weapons[canister_slot].model;
     rf_scene_weapon_models[0]=campaign_weapon_models.count;
@@ -6133,7 +6185,7 @@ static void campaign_npc_bodies_close(void)
     free(campaign_npc_stances);campaign_npc_stances=NULL;
     free(campaign_npc_eyes);campaign_npc_eyes=NULL;
     free(scene_npc_hit_location_classes);scene_npc_hit_location_classes=NULL;
-    scene_medic_syringe_resources_close();
+    scene_medic_syringe_resources_close();scene_held_props_close();
 }
 static int scene_vehicle_uid_life(uint32_t,uint32_t *,uint32_t *);
 #include "scene_clutter_death_query.inc"
@@ -6149,7 +6201,7 @@ static int campaign_death_query(void *context,uint32_t uid,uint32_t *present,uin
          * owner below; only genuinely unsupported classes stay unknown. */
         if(!owner->persistence_registered)continue;
         *present=owner->registration.view!=NULL;
-        *alive=*present && owner->damage.effects.health>0;
+        *alive=*present && (owner->damage.effects.health>0 || scene_authored_corpse_action(i)>=0);
         return RF_OK;
     }
     for(i=0;i<campaign_passive_vehicle_count;i++)if(campaign_passive_vehicles[i].uid==uid) {
@@ -6166,6 +6218,9 @@ static uint32_t *campaign_controller_actor_slot(uint32_t handle)
     uint32_t i;
     for(i=0;i<campaign_npc_body_count;i++)if(campaign_npc_bodies[i].registration.view && campaign_npc_bodies[i].registration.handle==handle)
         return &campaign_npc_bodies[i].controller_handle;
+    for(i=0;i<campaign_passive_vehicle_count;i++)if(campaign_passive_vehicles[i].handle==handle){
+        static uint32_t vehicle_controller;vehicle_controller=UINT32_MAX;return &vehicle_controller; /* never the player's */
+    }
     return &campaign_actor_controller;
 }
 static int campaign_npc_trigger_contacts(int32_t now,uint32_t frame,rf_level_particles *particles)
@@ -6179,6 +6234,17 @@ static int campaign_npc_trigger_contacts(int32_t now,uint32_t frame,rf_level_par
         rf_scene_npc_triggers[5]=(uint32_t)status;if(status)return status;
     }
     return RF_OK;
+}
+static uint32_t scene_trigger_attached_pose(uint32_t uid,float position[3],float orientation[9])
+{
+    uint32_t i;
+    for(i=0;i<campaign_npc_body_count;i++) {
+        const campaign_npc_body *o=campaign_npc_bodies+i;
+        if((uint32_t)campaign_seeds.records.items[i].record.uid!=uid)continue;
+        if(!o->registration.view || (o->object_flags&(2u|0x4000u)) || !(o->damage.effects.health>0) || (o->view.flags_810&1u))return 1;
+        memcpy(position,o->body.state.position,12);memcpy(orientation,o->body.state.orientation,36);return 2;
+    }
+    return 0;
 }
 static int campaign_npc_door_occupied(const rf_trigger_volume *volume,uint32_t *occupied)
 {
@@ -6268,12 +6334,17 @@ animation_started:
 uint32_t rf_scene_script_actor[8];
 static int campaign_script_locomotion(uint32_t index,uint32_t moving);
 static uint32_t combat_frame;
+static uint32_t scene_creature_mode(uint32_t),scene_creature_class(uint32_t); /* scene_creature_routes.inc */
 #include "scene_authored_patrol.inc"
-/* An authored destination owns translation until arrival or an admitted
- * Attack order. Goto words[1]==1 separately suppresses ordinary AI entry. */
+/* Goto (mode 2) and Follow_Waypoints (mode 4) keep looking for enemies while
+ * they walk (403880/4059f0 -> 403a80) and 408ac0 then drops the order for
+ * combat; only the Goto latch 40000000 (words[1]==1) refuses that. So an
+ * authored destination owns translation against new targets only while the
+ * latch is held. Multiplayer bots keep their own route rules. */
 static uint32_t campaign_script_movement_owns(const campaign_npc_body *owner)
 {return owner->script_move.active && owner->script_move.follow!=2 && owner->combat_scripted!=1 &&
-    owner->script_move.origin!=SCENE_MOVE_ORIGIN_ACTOR_DEFAULT;}
+    owner->script_move.origin!=SCENE_MOVE_ORIGIN_ACTOR_DEFAULT &&
+    (rf_scene_mp[0] || (owner->ai_mode.flags_530&0x40000000u));}
 /* follow2 owns a combat pursuit; follow1 remains authored Goto_Player. */
 static void campaign_pursuit_stop(campaign_npc_body *owner)
 {
@@ -6291,6 +6362,7 @@ static void campaign_pursuit_stop(campaign_npc_body *owner)
 }
 static int campaign_vehicle_set_ai_mode(void *context,uint32_t handle,int32_t action,int32_t now);
 static void campaign_vehicle_mode_publish(scene_stream *s);
+#include "scene_npc_sleep.inc"
 #include "scene_ai_mode_gameplay.inc"
 #include "scene_ai_waypoint_acquire.inc"
 #include "scene_submode_pursuit.inc"
@@ -6325,6 +6397,24 @@ typedef struct scene_campaign_vehicle_route {
 } scene_campaign_vehicle_route;
 static scene_campaign_vehicle_route campaign_vehicle_route;
 uint32_t rf_scene_vehicle_route_state[8]; /* active,index,count,drive ticks,arrivals,event,handle,status */
+/* The arrived Goto, when it makes the player the target (words[0]==1). */
+static const rf_level_event *scene_npc_order_targets_player(uint32_t uid)
+{
+    if(!uid||!campaign_events.items)return NULL;
+    for(uint32_t i=0;i<campaign_events.count;i++) {
+        const rf_runtime_event *e=campaign_events.items+i;
+        if(e->authored&&e->authored->record.uid==uid)
+            return !strcmp(e->authored->record.type,"Goto")&&e->authored->record.words[0]==1?&e->authored->record:NULL;
+    }
+    return NULL;
+}
+enum {SCENE_LATCHED_ATTACKS=16};
+static struct {uint32_t handle,event;} scene_latched_attacks[SCENE_LATCHED_ATTACKS];
+static void scene_latched_attack_clear(uint32_t);
+static void scene_latched_attack_store(uint32_t,uint32_t);
+/* Orders that send an actor after the player: 4babb0 and the Alarm 4ba8f0. */
+static uint32_t scene_move_event_follows(const char *type)
+{return !strcmp(type,"Goto_Player")||!strcmp(type,"Alarm");}
 static int campaign_script_move(void *context,uint32_t handle,const rf_level_event *event,uint32_t on)
 {
     uint32_t i,j,mode=0,handled=0;rf_level_waypoint_path path={0};int status;
@@ -6345,6 +6435,7 @@ static int campaign_script_move(void *context,uint32_t handle,const rf_level_eve
             owner->medic.target=UINT32_MAX;owner->medic.target_view=NULL;break;
         }
     }
+    if(on&&!strcmp(event->type,"Goto"))scene_latched_attack_clear(handle);
     if(on&&!strcmp(event->type,"Goto"))for(i=0;i<campaign_npc_body_count;i++){
         campaign_npc_body *owner=campaign_npc_bodies+i;
         if(owner->registration.handle==handle&&owner->registration.view==&owner->view&&
@@ -6420,9 +6511,9 @@ static int campaign_script_move(void *context,uint32_t handle,const rf_level_eve
         owner->script_move.stop=0;owner->script_move.active=on;owner->script_move.event=event->uid;
         owner->script_move.origin=SCENE_MOVE_ORIGIN_EVENT;
         if(on&&owner->patrol.enabled)scene_patrol_current_action(owner,
-            !strcmp(event->type,"Goto_Player")?10:!strcmp(event->type,"Follow_Waypoints")?4:2);
+            scene_move_event_follows(event->type)?10:!strcmp(event->type,"Follow_Waypoints")?4:2);
         owner->navigation.retained.count=0;owner->script_move.route_index=1;owner->script_move.retry=0;
-        owner->script_move.follow=!strcmp(event->type,"Goto_Player");
+        owner->script_move.follow=scene_move_event_follows(event->type);
         owner->script_move.path=path;owner->script_move.path_index=0;
         owner->script_move.path_mode=mode;
         owner->script_move.path_reverse=owner->patrol.enabled&&path.count?owner->patrol.reverse:0;
@@ -6432,6 +6523,20 @@ static int campaign_script_move(void *context,uint32_t handle,const rf_level_eve
         /*40d053..40d06d: overwrite only after this exact owner accepts Goto.
          * Other commands preserve the independent residual latch. */
         if(on && !strcmp(event->type,"Goto"))campaign_npc_ai_suppression_assign(owner,event->words[1]==1);
+        /* 4bab6e: Goto runs when flags[1] is set and walks otherwise; 4bac29:
+         * Goto_Player reads flags[0]; waypoint orders run when flags[1] is set or the
+         * actor has its own authored run switch (4023b0). */
+        if(on){
+            if(!strcmp(event->type,"Goto"))scene_npc_order_speed(owner,event->flags[1]==1);
+            else if(!strcmp(event->type,"Alarm"))scene_npc_order_speed(owner,1); /* 4ba951 */
+            else if(!strcmp(event->type,"Goto_Player")){
+                scene_npc_order_speed(owner,event->flags[0]==1);
+                /* 4babb0 clears 7d0 bits 0x808: a deaf character hears again. */
+                owner->view.flags_7d0&=~0x808u;owner->firing.flags_7d0&=~0x808u;owner->ai_mode.flags_530&=~0x808u;
+            }
+            else if(event->flags[1]==1)scene_npc_order_speed(owner,1); /* 4bc1f8: sets the run switch */
+            else scene_npc_waypoint_speed(owner);
+        }
         ++rf_scene_script_movement[0];rf_scene_script_movement[5]=campaign_seeds.records.items[i].record.uid;
         rf_scene_script_movement[6]=event->uid;return on?RF_OK:campaign_script_locomotion(i,0);
     }
@@ -6468,9 +6573,9 @@ static int campaign_script_look_at(void *context,const rf_level_event *event,
                            rf_object_registry_lookup(&campaign_registry,candidate->registration.handle)==&candidate->registration&&
                            rf_entity_lookup(&campaign_entities,(int32_t)candidate->registration.handle)==&candidate->view){resolved=1;break;}
                     }
-                    /*4bac70 value0 means event activator, not a world point;
-                     * unresolved queries may reuse old source574. Those
-                     * overlaps are outside this player-heal owner. */
+                    /*4bac70 value0 targets the event itself (its object starts
+                     * four bytes in, so +30 is its own handle): the marker's
+                     * position. That overlap is outside this heal owner. */
                     if(!resolved){++rf_scene_script_look_at[3];break;}
                 }
                 /*4bacf7 enters8;4bad56 OFF defaults. Existing port Look owner
@@ -6703,7 +6808,9 @@ static int campaign_actors_capture(void)
             rf_scene_defeated_actors.mission[owner->persistence_slot].affiliation=owner->damage.effects.affiliation;
             rf_scene_defeated_actors.mission[owner->persistence_slot].flags=owner->object_flags&0x4004u;
         }
+        /* A body placed dead is laid out again by the level itself. */
         if(owner->persistence_registered && owner->damage.effects.health<=0 &&
+           !(owner->registration.view && scene_authored_corpse_action(i)>=0) &&
            !rf_scene_defeated_actors.items[owner->persistence_slot].retired) {
             rf_scene_defeated_actors.items[owner->persistence_slot].retired=1;
             ++rf_scene_actor_retirement[2];
@@ -6713,6 +6820,7 @@ static int campaign_actors_capture(void)
 }
 #include "scene_npc_loadout.inc"
 #include "scene_npc_vitals.inc"
+#include "scene_npc_switches.inc"
 #include "scene_authored_death_items.inc"
 static int scene_turret_generated_death_join(uint32_t actor,uint32_t frame);
 static uint32_t scene_turret_generated_related(uint32_t a,uint32_t b);
@@ -6980,6 +7088,7 @@ static int campaign_npc_bodies_open(const char *tables_path,const rf_geometry_co
         view->flags_7c=owner->object_flags;view->linked_handle=-1;
         view->weapons[0]=view->weapons[1]=-1;view->base_speed=scene_npc_effective_base_speed(owner,
             campaign_seeds.items[actor].class_index,owner->capek_shield_broken);
+        scene_npc_switches_load(actor,owner);
         {
             const rf_entity_default_weapons *defaults=&campaign_base_motions.classes[campaign_seeds.items[actor].class_index].default_weapons;
             int32_t grants[3]={defaults->primary,defaults->secondary,defaults->melee};
@@ -7653,6 +7762,7 @@ static float player_damage_effect(void *context,rf_damage_object *object,float a
 /* Harness: player damage requests: count, last kind, source, amount bits,
  * health bits after, caller address, frame of the request, caller of the caller. */
 uint32_t rf_scene_player_damage_last[8];
+static uint32_t scene_human_parked(uint32_t handle);extern uint32_t rf_scene_player_context[4];static void scene_player_select(uint32_t slot);
 __attribute__((noinline)) static int campaign_player_damage_apply(uint32_t handle,const rf_damage_request *request,float difficulty,
     uint32_t clock_bits,int32_t now_ms,rf_random_state *random,const rf_damage_effect_backend *effects,float *result)
 {
@@ -7662,6 +7772,13 @@ __attribute__((noinline)) static int campaign_player_damage_apply(uint32_t handl
         !effects->predicate || !effects->resolve_uid || !effects->source || !effects->create_burn ||
         !effects->random || !effects->notify || !effects->playing || !effects->play_kind6)return RF_RANGE;
     if(!isfinite(request->amount) || !isfinite(difficulty))return RF_FORMAT;
+    if(scene_human_parked(handle)) {
+        /* Two-player: the other human is made live for its own damage. */
+        uint32_t live=rf_scene_player_context[0]&1u;int nested;
+        scene_player_select(live^1u);
+        nested=campaign_player_damage_apply(handle,request,difficulty,clock_bits,now_ms,random,effects,result);
+        scene_player_select(live);return nested;
+    }
     if(rf_entity_lookup(&campaign_entities,(int32_t)handle)!=&campaign_player_view ||
         campaign_player_damage.state.effects.handle!=handle){*result=0;return RF_OK;}
     ++rf_scene_player_damage_last[0];rf_scene_player_damage_last[1]=(uint32_t)request->kind;
@@ -7695,6 +7812,18 @@ static int campaign_npc_motion_owner(uint32_t handle,campaign_npc_body **result,
     if(cls>=campaign_seeds.class_count || cls>=campaign_motion_catalog.mapping_count)return RF_RANGE;
     status=campaign_actor_pose(i,pose);if(status)return status;if(!*pose)return RF_NOT_FOUND;
     *result=owner;*class_index=cls;return RF_OK;
+}
+/* Steering and placement need no skeleton: a rigid patrol robot moves too. */
+static int campaign_npc_move_owner(uint32_t handle,campaign_npc_body **result,uint32_t *class_index,rf_entity_pose **pose)
+{
+    uint32_t i,cls;int status=campaign_npc_motion_owner(handle,result,class_index,pose);
+    if(status!=RF_NOT_FOUND)return status;
+    for(i=0;i<campaign_npc_body_count;++i)if(campaign_npc_bodies[i].registration.view && campaign_npc_bodies[i].registration.handle==handle)break;
+    if(i==campaign_npc_body_count || rf_entity_lookup(&campaign_entities,(int32_t)handle)!=&campaign_npc_bodies[i].view ||
+       campaign_npc_bodies[i].view.type!=0)return RF_NOT_FOUND;
+    cls=campaign_seeds.items[i].class_index;
+    if(cls>=campaign_seeds.class_count || campaign_seeds.classes[cls].model_kind==2)return RF_NOT_FOUND;
+    *result=campaign_npc_bodies+i;*class_index=cls;return RF_OK;
 }
 /* Internal call requires the complete endpoint-selection/search lease. */
 static int campaign_npc_route_request_leased(uint32_t handle,const rf_entity_navigation_candidate *start,
@@ -7745,7 +7874,7 @@ int rf_scene_npc_steer(uint32_t handle,const float target[3],float dt,uint32_t c
 {
     campaign_npc_body *owner;rf_entity_pose *pose;uint32_t cls;int status;rf_entity_navigation_steering state;
     if(!target || !result)return RF_RANGE;
-    status=campaign_npc_motion_owner(handle,&owner,&cls,&pose);if(status)return status;
+    status=campaign_npc_move_owner(handle,&owner,&cls,&pose);if(status)return status;
     if(owner->movement_slot>=16)return RF_RANGE;
     state.rate_limit=campaign_seeds.classes[cls].rotation.maximum_velocity;
     memcpy(state.position_e4,owner->body.state.position,12);memcpy(state.eye_7d4,owner->eye_position,12);
@@ -7760,7 +7889,7 @@ int rf_scene_npc_prepare_angular(uint32_t handle,float dt)
 {
     campaign_npc_body *owner;rf_entity_pose *pose;uint32_t cls,driven=0;int status;int32_t player,count=0;
     rf_angular_velocity_state velocity;rf_angular_prediction prediction;const rf_entity_rotation_values *rotation;
-    status=campaign_npc_motion_owner(handle,&owner,&cls,&pose);if(status)return status;
+    status=campaign_npc_move_owner(handle,&owner,&cls,&pose);if(status)return status;
     if(owner->movement_slot>=16)return RF_RANGE;rotation=&campaign_seeds.classes[cls].rotation;
     if(!(owner->body.state.flags&0x1000000u)){
         if(campaign_player_object.view){player=(int32_t)campaign_player_object.handle;count=1;}
@@ -7779,7 +7908,7 @@ int rf_scene_npc_prepare_angular(uint32_t handle,float dt)
 int rf_scene_npc_commit_ordinary(uint32_t handle,float dt)
 {
     campaign_npc_body *owner;rf_entity_pose *pose;uint32_t cls,slot;int status;rf_ordinary_motion_state state;
-    status=campaign_npc_motion_owner(handle,&owner,&cls,&pose);if(status)return status;
+    status=campaign_npc_move_owner(handle,&owner,&cls,&pose);if(status)return status;
     slot=(uint32_t)(owner-campaign_npc_bodies);if(slot>=campaign_model_owner_count)return RF_RANGE;
     state.body=owner->body.state;state.eye=owner->look.angles;memcpy(state.body_angles,owner->look.body_angles,12);
     memcpy(state.published_orientation,campaign_model_owners[slot].basis,36);memcpy(state.eye_orientation,owner->look.orientation,36);
@@ -7791,7 +7920,7 @@ int rf_scene_npc_commit_ordinary(uint32_t handle,float dt)
 int rf_scene_npc_publish_position(uint32_t handle)
 {
     campaign_npc_body *owner;rf_entity_pose *pose;uint32_t cls,slot;int status;
-    status=campaign_npc_motion_owner(handle,&owner,&cls,&pose);if(status)return status;
+    status=campaign_npc_move_owner(handle,&owner,&cls,&pose);if(status)return status;
     slot=(uint32_t)(owner-campaign_npc_bodies);if(slot>=campaign_model_owner_count)return RF_RANGE;
     status=rf_physics_publish_position(&owner->body.state,owner->published,&owner->object_flags);if(status)return status;
     owner->view.flags_7c=owner->object_flags;
@@ -7861,7 +7990,7 @@ int rf_scene_npc_fixture_fall(uint32_t uid,float downward_speed)
 int rf_scene_npc_set_speed(uint32_t handle,int32_t requested)
 {
     campaign_npc_body *owner;rf_entity_pose *pose;uint32_t cls;int status;
-    status=campaign_npc_motion_owner(handle,&owner,&cls,&pose);if(status)return status;
+    status=campaign_npc_move_owner(handle,&owner,&cls,&pose);if(status)return status;
     if(!campaign_npc_movement_configs)return RF_RANGE;
     status=scene_npc_resolve_speed(owner,cls,owner->capek_shield_broken,requested,owner->attachment_75c,&owner->movement);
     if(!status)owner->body.state.coefficients[1]=owner->movement.response;return status;
@@ -10865,6 +10994,12 @@ static int campaign_swim_update(scene_stream *s,uint32_t frame,const rf_motion_c
         else {result.state.entity_flags&=~0x400u;campaign_crouched=0;}
     }
     if(result.posture_request!=-1){status=actor_set_speed_mode(result.posture_request==0);if(status)return status;}
+    /* Swimming selects the slow speed (428270). Landing puts the normal one back
+     * unless crouched (4a0840 -> 419830 -> 4280b0/428030); a save made while
+     * still slow on dry ground is corrected here too. */
+    else if(result.state.mode==1 && !(result.state.entity_flags&0x400u) && rf_scene_actor_movement_settings.mode==0) {
+        status=actor_set_speed_mode(0);if(status)return status;
+    }
     rf_scene_actor_pose.flags=result.state.object_flags;rf_scene_actor_stance_flags=result.state.entity_flags;
     scene_actor_body.state.flags=result.state.body_flags;scene_actor_body.state.state_124=result.state.query_flags;
     rf_scene_actor_landing[1]=result.state.mode;
@@ -11271,6 +11406,7 @@ int rf_scene_actor_world_check(const rf_geometry_collision_world *world,uint32_t
 }
 /* Compute the gameplay eye pose before rendering or diagnostic view overrides.
  * This advances look state, so call exactly once per frame. */
+static uint32_t scene_pointer_applies(const scene_stream *stream);
 static int actor_listener_pose(scene_stream *stream,uint32_t frame,
     const rf_motion_controller *controller,float position[3],float orientation[3][3])
 {
@@ -11307,6 +11443,11 @@ static int actor_listener_pose(scene_stream *stream,uint32_t frame,
             actor_look.state.command[0]=player_poll?player_input.look[0]:frame?((frame%180)<90?.25f:-.25f):0;
             actor_look.state.command[1]=player_poll?player_input.look[1]:rf_scene_actor_turn_enabled && frame?((frame%240)<120?.2f:-.2f):0;
             actor_look.state.command[0]*=scene_scope_look;actor_look.state.command[1]*=scene_scope_look;
+            if(player_poll && scene_pointer_applies(stream)) {
+                actor_look.state.pending_pitch=rf_scene_pointer_look[0]*scene_scope_look;
+                actor_look.state.pending_yaw=rf_scene_pointer_look[1]*scene_scope_look;
+                rf_scene_pointer_look[0]=rf_scene_pointer_look[1]=0;
+            }
             /* Original49de6f/49de90 uses class+64 ($Rot Acceleration),
              * not class+60 ($Max Rot Vel). Keep controller normalization and
              * scope scaling separate from this authored integration scalar. */
@@ -11417,12 +11558,33 @@ static int scene_script_music(void *context,const rf_level_event *event,int32_t 
 static int scene_script_blackout(void *context,const rf_level_event *event,int32_t now,uint32_t on)
 {
     float seconds;
+    uint32_t tenths,mode;
     (void)context;++rf_scene_blackout[0];
-    if(!on){campaign_blackout_deadline=-1;++rf_scene_blackout[2];return RF_OK;}
+    /* 4bd190 (on): fade to black over the event time (none: 1.5 s) and stay
+     * black; the first flag kills the player at full black, the second fails
+     * the mission. 4bd220 (off): fade in from black (none: 6 s). */
     seconds=event->values[0];
-    if(!isfinite(seconds)||seconds<=0||seconds>30)return RF_OK;
-    if(rf_timer_set(&campaign_blackout_deadline,now,(int32_t)(seconds*1000.0f)))return RF_OK;
-    ++rf_scene_blackout[1];return RF_OK;
+    if(!isfinite(seconds)||seconds<=0)seconds=on?1.5f:6.f;
+    if(seconds>30)seconds=30;
+    tenths=(uint32_t)(seconds*10.f+.5f);if(!tenths)tenths=1;
+    mode=!on?SCENE_BLACKOUT_IN:(event->flags[0]?SCENE_BLACKOUT_KILL:0u)|(event->flags[1]?SCENE_BLACKOUT_FAIL:0u);
+    if(rf_timer_set(&campaign_blackout_deadline,now,(int32_t)(tenths*100u)))return RF_OK;
+    campaign_blackout_fade=tenths<<20|mode;++rf_scene_blackout[on?1:2];return RF_OK;
+}
+static int campaign_set_invulnerable(void *,uint32_t,uint32_t);
+static int campaign_player_unforced_damage(uint32_t,float,float *);
+/* 432e..: at full black the fade holds; its flags end the player there
+ * (48ab40 removal and 434190 state 0xd), invulnerable or not. */
+static int scene_blackout_tick(int32_t now,uint32_t frame)
+{
+    int32_t remaining;float applied;int status;
+    if(campaign_blackout_deadline<0||!campaign_blackout_fade||(campaign_blackout_fade&SCENE_BLACKOUT_HOLD))return RF_OK;
+    status=rf_timer_remaining(campaign_blackout_deadline,now,&remaining);if(status||remaining>0)return status;
+    if(campaign_blackout_fade&SCENE_BLACKOUT_IN){campaign_blackout_deadline=-1;campaign_blackout_fade=0;return RF_OK;}
+    campaign_blackout_fade|=SCENE_BLACKOUT_HOLD;
+    if(!(campaign_blackout_fade&(SCENE_BLACKOUT_KILL|SCENE_BLACKOUT_FAIL))||campaign_player_damage.state.effects.health<=0)return RF_OK;
+    status=campaign_set_invulnerable(NULL,campaign_player_object.handle,0);if(status&&status!=RF_NOT_FOUND)return status;
+    return campaign_player_unforced_damage(frame,100000.f,&applied);
 }
 static int campaign_endgame_name_matches(const char *stored,const char *name,uint32_t bytes)
 {
@@ -11647,6 +11809,7 @@ static void campaign_cutscene_look_at(void)
     ++rf_scene_cutscene_look[0];
     rf_scene_cutscene_look[3]=npc_hash_bytes(2166136261u,campaign_cutscene_runtime.orientation,36);
 }
+#include "scene_cutscene_rules.inc"
 static int campaign_cutscene_start(void *context,const rf_level_event *event,int32_t now)
 {
     scene_stream *stream=context;uint32_t action;int status;
@@ -11662,6 +11825,7 @@ static int campaign_cutscene_start(void *context,const rf_level_event *event,int
         if(status){rf_cutscene_cancel(&campaign_cutscene_runtime);return status;}
     }
     ++rf_scene_cutscene[2];rf_scene_cutscene[3]=event->uid;rf_scene_cutscene[4]=0;rf_scene_cutscene[7]=1;
+    scene_cutscene_rules_begin(); /* before the first point starts its own sounds */
     status=campaign_cutscene_point_action(stream,action,now);
     if(status){rf_cutscene_cancel(&campaign_cutscene_runtime);rf_scene_cutscene[7]=0;++rf_scene_cutscene[9];}
     else campaign_cutscene_look_at();
@@ -11680,7 +11844,7 @@ static int campaign_cutscene_tick(scene_stream *stream,int32_t now,uint32_t fram
     else rf_scene_cutscene[4]=campaign_cutscene_runtime.point_index;
     rf_scene_cutscene[7]=campaign_cutscene_runtime.active;rf_scene_cutscene[11]=frame;
     if(finished) {
-        ++rf_scene_cutscene[6];
+        ++rf_scene_cutscene[6];scene_cutscene_rules_end();
         for(i=0;i<campaign_events.count;i++)if(campaign_events.items[i].state.type==83) {
             rf_startup_events_report report;
             status=rf_runtime_event_fire(&campaign_triggers,campaign_events.items[i].handle,
@@ -11693,7 +11857,8 @@ static int campaign_cutscene_tick(scene_stream *stream,int32_t now,uint32_t fram
 static int campaign_show_message(void *context,const rf_level_event *event,int32_t now,uint32_t on)
 {
     rf_level_message next;int status;int32_t duration,deadline;uint32_t voice_duration;
-    if(!on){campaign_message_stop(event->uid);if(campaign_subtitle_uid==event->uid)campaign_subtitle_deadline=-1;return RF_OK;}
+    if(!on)return RF_OK; /* The original's OFF does nothing: a line always finishes. */
+    if(campaign_message_speaker_busy(event))return RF_OK;
     status=rf_level_message_read_language(context,event->words[0],scene_text_language,&next);if(status)return status;
     /* Subtitle-only/missing-resource fallback stays readable. Audio ownership
      * is independent: another speaker must not truncate an active line. */
@@ -11726,6 +11891,7 @@ static int scene_vehicle_set_invulnerable(uint32_t handle,uint32_t enabled);
 static int campaign_set_invulnerable(void *context,uint32_t handle,uint32_t enabled)
 {
     uint32_t i;int status;(void)context;
+    if(handle==UINT32_MAX)handle=campaign_player_object.handle; /* event named "player" */
     status=scene_vehicle_set_invulnerable(handle,enabled);
     if(status!=RF_NOT_FOUND)return status;
     {scene_turret_owner *o=scene_turret_lookup(handle);if(o){
@@ -11844,9 +12010,9 @@ static int campaign_alarm(void *context,const rf_level_event *event,
     if(!event || (event->link_count && !links) || on>1)return RF_RANGE;
     ++rf_scene_alarm[on?0:1];rf_scene_alarm[11]=event->uid;
     if(!on){campaign_alarm_stop();return RF_OK;}
-    /*4ba8f0 wakes each linked entity before requesting the shared alarm.
-     * Practical AI: wake living NPCs and alert hostile actors through the
-     * existing pursuit/combat owner. Exact original states10/12 remain open. */
+    /*4ba8f0 shows each linked entity and puts it in mode10/state12, running
+     * (4280b0), exactly like Goto_Player: it heads for the player and only
+     * fights once it sees him (404dc0). It does not know where he is. */
     for(i=0;i<event->link_count;i++) {
         if(links[i].kind!=1 && links[i].kind!=2){++rf_scene_alarm[8];continue;}
         for(j=0;j<campaign_npc_body_count;j++) {
@@ -11855,17 +12021,9 @@ static int campaign_alarm(void *context,const rf_level_event *event,
             if(owner->damage.effects.health<=0 || (owner->object_flags&2))break;
             status=campaign_set_visible(NULL,links[i].value,1);if(status)return status;
             ++rf_scene_alarm[6];
-            if(owner->damage.effects.affiliation==0 && owner->view.weapons[0]>=0) {
-                scene_pursuit_token_invalidate_owner(owner); /* accepted linked Alarm target */
-                status=campaign_animation_cancel(owner);if(status)return status;
-                status=scene_guard_retreat_cancel(owner,now,SCENE_GUARD_CANCEL_RESTORE_ORDINARY);if(status)return status;
-                scene_ai_drone_smash_cancel_source(owner->registration.handle);
-                if(!campaign_script_movement_owns(owner)&&
-                   !(owner->combat_alert&&!owner->combat_scripted&&owner->combat_target==campaign_player_object.handle&&
-                     (owner->tactical.flags&SCENE_TACTICAL_PRESENT))){scene_patrol_combat_begin(owner,0);campaign_pursuit_stop(owner);owner->script_move.active=0;}
-                owner->combat_scripted=0;owner->combat_target=campaign_player_object.handle;
-                owner->combat_alert=1;owner->combat_burst_remaining=owner->combat_due=owner->combat_navigation_due=0;scene_blind_sync(owner,rf_scene_profile_stage[0]);
-                ++rf_scene_alarm[7];
+            if(!scene_npc_seat_attached(owner->registration.handle)) {
+                status=campaign_script_move(NULL,owner->registration.handle,event,1);
+                if(status==RF_OK)++rf_scene_alarm[7];else if(status!=RF_NOT_FOUND)return status;
             }
             break;
         }
@@ -12072,6 +12230,9 @@ int rf_scene_session_restart(void)
     return RF_OK;
 }
 #include "scene_split_humans.inc"
+/* True for the human that is not live. */
+static uint32_t scene_human_parked(uint32_t handle)
+{scene_human_ref human;return scene_player2_live && scene_human_find(handle,&human) && !human.live;}
 #include "scene_mp.inc"
 static int campaign_life_input(uint32_t frame,rf_scene_input *input)
 {
@@ -12118,7 +12279,7 @@ static int campaign_life_input(uint32_t frame,rf_scene_input *input)
     campaign_support_handle=life_start.support;memcpy(campaign_support_velocity,life_start.support_velocity,12);
     campaign_crouched=(life_start.stance&0x400)!=0;campaign_jump_held=0;
     memset(&campaign_player_flash,0,sizeof(campaign_player_flash));memset(&campaign_camera_effect,0,sizeof(campaign_camera_effect));
-    campaign_blackout_deadline=-1;campaign_blackout_now=0;memset(rf_scene_blackout,0,sizeof(rf_scene_blackout));
+    campaign_blackout_deadline=-1;campaign_blackout_fade=0;campaign_blackout_now=0;memset(rf_scene_blackout,0,sizeof(rf_scene_blackout));
     for(i=0;i<64;i++)has_weapon|=campaign_player_inventory.owned[i];
     if(has_weapon){status=campaign_ammo_reset();if(status)return status;}else campaign_ammo_publish();
     memset(&combat_trigger,0,sizeof(combat_trigger));combat_hit_frame=UINT32_MAX;rf_scene_combat[5]=(uint32_t)campaign_player_inventory.loaded[campaign_selected_weapon()];rf_scene_combat[6]=0;
@@ -12145,6 +12306,7 @@ static int combat_source(void *c,uint32_t handle,uint32_t *affiliation)
     {scene_turret_owner *o=scene_turret_lookup(handle);if(o){*affiliation=o->damage.effects.affiliation;return 1;}}
     uint32_t i;(void)c;
     if(campaign_player_object.view && handle==campaign_player_object.handle){*affiliation=campaign_player_damage.state.effects.affiliation;return 1;}
+    {scene_human_ref human;if(scene_human_find(handle,&human)){*affiliation=human.damage->state.effects.affiliation;return 1;}}
     for(i=0;i<campaign_npc_body_count;i++)if(campaign_npc_bodies[i].registration.view && campaign_npc_bodies[i].registration.handle==handle) {
         *affiliation=campaign_npc_bodies[i].damage.effects.affiliation;return 1;
     }
@@ -12187,6 +12349,7 @@ static void campaign_enemy_reaction(campaign_npc_body *owner,uint32_t s)
     owner->combat_alert=1;owner->combat_navigation_due=0;owner->combat_burst_remaining=0;owner->combat_due=scene_mp_first_shot(combat_frame==UINT32_MAX?0:combat_frame);scene_blind_sync(owner,rf_scene_profile_stage[0]);
     ++rf_scene_enemy_retaliation[0];rf_scene_enemy_retaliation[1]=owner->registration.handle;rf_scene_enemy_retaliation[2]=s;
 }
+static void scene_npc_fear_hurt(const campaign_npc_body *); /* scene_npc_fear.inc */
 static void combat_notify(void *c,uint32_t k,uint32_t t,float v,uint32_t s)
 {
     uint32_t i,affiliation;campaign_npc_body *owner=NULL;combat_feedback *feedback=c;
@@ -12233,6 +12396,7 @@ static void combat_notify(void *c,uint32_t k,uint32_t t,float v,uint32_t s)
      * Its internal onset reaction is deliberately separate from this fallback. */
     if((feedback&&feedback->status)||(owner&&owner->guard_retreat_fault))return;
     campaign_enemy_reaction(owner,s);
+    if(owner&&s==campaign_player_object.handle)scene_npc_fear_hurt(owner);
 }
 static uint32_t combat_playing(void *c,uint32_t v){(void)c;(void)v;return 0;}
 static uint32_t combat_play(void *c,uint32_t t){(void)c;(void)t;return UINT32_MAX;}
@@ -12467,6 +12631,7 @@ static int combat_shot_obstructed(scene_stream *stream,const float start[3],cons
     }
     return status;
 }
+#include "scene_human_combat.inc"
 #include "scene_weapon_impact_audio.inc"
 #include "scene_weapon_impact_visual_runtime.inc"
 #include "scene_npc_bullet_impact_audio.inc"
@@ -12542,6 +12707,7 @@ static int campaign_weapon_drop_emit(campaign_npc_body *owner)
     if(!status)++rf_scene_weapon_drops[0];return status;
 }
 #include "scene_authored_death_item_runtime.inc"
+static int32_t combat_death_requested=-1; /* 83c: scripted death action for the next death only */
 static int combat_death_start(uint32_t slot)
 {
     campaign_npc_body *owner=campaign_npc_bodies+slot;rf_entity_pose *pose=NULL;rf_entity_playback_model *model;
@@ -12564,7 +12730,8 @@ static int combat_death_start(uint32_t slot)
         scratch=malloc(count*sizeof(*scratch));
         if(scratch){death_context.scratch=scratch;death_context.capacity=count;}
     }
-    owner->death.requested_83c=-1;status=rf_scene_npc_death_motion(owner->registration.handle,&ops);
+    owner->death.requested_83c=combat_death_requested;combat_death_requested=-1;
+    status=rf_scene_npc_death_motion(owner->registration.handle,&ops);
     free(scratch);
     if(!status)status=scene_robot_death_queue(slot,&robot);
     if(!status&&!robot)campaign_live_corpse_create(slot);
@@ -12647,6 +12814,8 @@ static int campaign_slay_object(void *context,uint32_t handle,uint32_t source,in
     uint32_t i,entered,clock_bits;float amount,seconds=(float)now*.001f;int status;(void)context;
     combat_feedback feedback={now,0};
     rf_damage_effect_backend effects={combat_predicate,combat_uid,combat_source,combat_burn,combat_random,combat_notify,combat_playing,combat_play,&feedback};
+    /* 4baa40 lifts invulnerability before the fatal damage. */
+    status=campaign_set_invulnerable(NULL,handle,0);if(status&&status!=RF_NOT_FOUND)return status;
     status=campaign_slay_clutter(handle,now);if(status!=RF_NOT_FOUND)return status;
     {uint32_t handled=0;status=scene_vehicle_script_slay(handle,source,now,&handled);if(status||handled)return status;}
     {scene_turret_owner *o=scene_turret_lookup(handle);if(o){
@@ -12666,7 +12835,15 @@ static int campaign_slay_object(void *context,uint32_t handle,uint32_t source,in
         rf_scene_script_slays[2]=campaign_seeds.records.items[i].record.uid;rf_scene_script_slays[4]=(uint32_t)now;
         status=rf_scene_npc_damage(handle,&request,1,clock_bits,&effects,&amount);if(!status)status=feedback.status;
         if(!status)status=rf_scene_npc_death_entry(handle,&entered);
-        if(!status && entered){++rf_scene_script_slays[1];owner->script_move.active=0;status=combat_death_start(i);}
+        if(!status && entered){
+            const char *named=campaign_triggers.slay_action;
+            ++rf_scene_script_slays[1];owner->script_move.active=0;
+            /* Entity 83c: the event names the death animation. */
+            combat_death_requested=-1;
+            if(named&&named[0])for(uint32_t k=5;k<=16;k++)
+                if(!strcmp(named,campaign_corpse_pose_name(k))&&owner->selection.mapping.actions[k]>=0)combat_death_requested=(int32_t)k;
+            status=combat_death_start(i);combat_death_requested=-1;
+        }
         memcpy(rf_scene_script_slays+3,&owner->damage.effects.health,4);rf_scene_script_slays[5]=(uint32_t)status;return status;
     }
     return RF_NOT_FOUND;
@@ -12848,6 +13025,7 @@ static int campaign_adjust_vitals(void *context,uint32_t handle,int32_t amount,u
     return RF_OK;
 }
 static int scene_tactical_attack_prepare(uint32_t,uint32_t,int32_t,scene_tactical_receipt *);
+static int scene_prop_attack_start(campaign_npc_body *,uint32_t);
 static int campaign_script_attack(void *context,const rf_level_event *event,const rf_level_link_target *links,uint32_t on)
 {
     uint32_t i,j,target=UINT32_MAX,handled=0;campaign_npc_body *owner=NULL;int status;
@@ -12870,11 +13048,10 @@ static int campaign_script_attack(void *context,const rf_level_event *event,cons
         scene_medic_flight_target_clear(owner,scene_medic_now(rf_scene_profile_stage[0]));
         return scene_medic_flight_event_default(owner,scene_medic_now(rf_scene_profile_stage[0]));
     }
-    /*4bcb39 ->408ac0 refuses selection under the Goto latch;409050 may
-     * change only its separate target. That target-only state is not yet
-     * representable here. Benign unsupported callback (event.c type38) keeps
-     * the existing route/order intact and still permits ordinary event links. */
-    if(on&&campaign_npc_ai_suppressed(owner))return RF_NOT_FOUND;
+    /*4bcb39 ->408ac0 refuses selection under the Goto latch;409050 still
+     * stores the target: attack it on arrival (scene_latched_attack.inc). */
+    if(on&&campaign_npc_ai_suppressed(owner)){scene_latched_attack_store(owner->registration.handle,event->uid);return RF_OK;}
+    scene_latched_attack_clear(owner->registration.handle);
     if(!on){status=scene_guard_retreat_cancel(owner,scene_medic_now(rf_scene_profile_stage[0]),SCENE_GUARD_CANCEL_RESTORE_ORDINARY);if(status)return status;
         scene_pursuit_token_invalidate_owner(owner); /* accepted Attack OFF */
         scene_medic_supersede(owner);scene_ai_drone_smash_cancel_source(owner->registration.handle);if(owner->registration.handle==rf_scene_script_attack[11])rf_scene_script_attack[4]=0;campaign_pursuit_stop(owner);owner->combat_scripted=owner->combat_alert=owner->combat_burst_remaining=owner->combat_due=owner->combat_navigation_due=0;owner->combat_target=0;scene_blind_clear(owner);return scene_patrol_return(owner,scene_patrol_now(rf_scene_profile_stage[0]));}
@@ -12888,7 +13065,7 @@ static int campaign_script_attack(void *context,const rf_level_event *event,cons
         }
     }
     if(!strcmp(event->name,"player") && campaign_player_object.handle)target=campaign_player_object.handle;
-    if(target==UINT32_MAX)return RF_NOT_FOUND;
+    if(target==UINT32_MAX)return on?scene_prop_attack_start(owner,event->uid):RF_NOT_FOUND;
     if(owner->medic.pending&&owner->ai_mode.action_280==14&&
        owner->view.weapons[0]<0&&owner->view.weapons[1]<0){
         /*408ac0 rejects the ordinary unarmed medic, but source409050 still
@@ -12911,6 +13088,7 @@ static int campaign_script_attack(void *context,const rf_level_event *event,cons
     campaign_pursuit_stop(owner);owner->combat_navigation_due=0;owner->script_move.active=0;
     owner->tactical=tactical_next;return RF_OK;
 }
+#include "scene_latched_attack.inc"
 uint32_t rf_scene_script_shoot_at[8]; /* on,off,linked,shots,last event,last actor,last target hash,incidental player damage shots */
 uint32_t rf_scene_script_shoot_once[6]; /* queued, fired, unsupported, event, actor, pending */
 uint32_t rf_scene_script_fire_no_anim[6]; /* queued, fired, unsupported, event, actor, pending */
@@ -12972,6 +13150,11 @@ static int campaign_script_single_fire(void *context,uint32_t handle,uint32_t mo
         campaign_single_fire_request *request=owner->script_once.requests+owner->script_once.count;
         for(j=0;j<3;j++)request->point[j]=owner->eye_position[j]+
             40.f*owner->look.orientation[6+j]/sqrtf(length);
+        /* 4b9d85: Fire_Weapon_No_Anim aims 0.2 above object 8359 when the level
+         * has one, otherwise straight ahead. */
+        if(mode==2)for(j=0;j<campaign_npc_body_count;j++)
+            if(campaign_seeds.records.items[j].record.uid==8359&&campaign_npc_bodies[j].registration.view){
+                memcpy(request->point,campaign_npc_bodies[j].body.state.position,12);request->point[1]+=.2f;break;}
         request->event=event_uid;request->mode=mode;
         request->expires=(combat_frame==UINT32_MAX?0:combat_frame)+120;
         if(mode==0)campaign_script_single_release_target(i);
@@ -13155,6 +13338,15 @@ static float combat_enemy_primary_damage(const rf_weapon_primary_definition *def
     float scale=rf_scene_mp[0]?skill_scale[rf_scene_session_get_difficulty()&3]:1.0f;
     return definition?definition->damage*definition->ai_damage_scale[0]*scale:10;
 }
+/* 4c8770 (PS2 1ce300, 28e990): every shot by anyone but a human has its
+ * authored AI cone widened by the difficulty setting, 593e04 = 1.8, 1.5, 1.2,
+ * 1.0 from Easy to Impossible. Neither version excludes multiplayer. */
+static float combat_enemy_spread_degrees(const campaign_npc_body *shooter,const rf_weapon_primary_definition *definition)
+{
+    static const float scale[4]={1.8f,1.5f,1.2f,1.0f};
+    if(shooter&&(shooter->view.flags_814&4u))return 0; /* 42d040: authored perfect aim */
+    return definition?fminf(90.0f,definition->ai_spread_degrees*scale[rf_scene_session_get_difficulty()&3]):0;
+}
 /* Original4892c0 selects593dd4[593e54] for an ordinary SP player
  * before class factors/armor. This bounded caller join covers the current
  * on-foot owner only; other ownership paths keep their existing multiplier.
@@ -13259,12 +13451,17 @@ static int scene_ai_sonar_launch(campaign_npc_body *,const float *);
 static int scene_ai_direct_fire(uint32_t,uint32_t,const float *,uint32_t,uint32_t);
 static int scene_ai_tankbot_missile_launch(campaign_npc_body *,const float *);
 static void scene_npc_dodge_reset(void);static void scene_npc_idle_reset(void);
+static void scene_security_camera_reset(void); /* scene_security_camera.inc */
+static void scene_npc_fear_reset(void);static uint32_t scene_npc_fear_holds(uint32_t,uint32_t); /* scene_npc_fear.inc */
+static uint32_t scene_npc_fear_panicking(const campaign_npc_body *);static void scene_npc_shout_arm(const campaign_npc_body *,uint32_t);
 #include "scene_ai_room_hearing.inc"
 #include "scene_ai_sight_rules.inc"
+#include "scene_prop_attack.inc"
 #include "scene_ai_opposed_acquisition.inc"
 #include "scene_stand_ground_combat.inc"
 static int scene_pursuit_delay_live_sync(uint32_t);
 #include "scene_blind_pursuit.inc"
+#include "scene_robot_blind.inc"
 #include "scene_tactical_qualification.inc"
 #include "scene_pursuit_delay_runtime.inc"
 #include "scene_crouch_checkpoint.inc"
@@ -13491,6 +13688,7 @@ static int scene_npc_round_step(scene_stream *stream,uint32_t frame,scene_npc_ro
             else for(j=0;j<3;j++)bullet_point[j]=impact_start[j]+spread_ray[j]*body_fraction;
             bullet_material=victim?(int32_t)victim->collision_material:(int32_t)campaign_player_material;
             ++rf_scene_enemy_spread[2];scene_mp_round_count(r->source,1);
+            if(rf_scene_combat_trace)printf("ENEMY_HIT_TRACE %u %u %u\n",frame,campaign_seeds.records.items[i].record.uid,!victim);
         {int32_t kind=definition?definition->damage_kind:0;
          /* Unsupported weapon classes retain the provisional fallback. */
          if(!definition)++rf_scene_enemy_damage_kinds[9];
@@ -13669,6 +13867,12 @@ static int campaign_enemy_tick_body(scene_stream *stream,uint32_t frame,const fl
          * forced-shot queue handling, then resume at the NEXT owner service. */
         if(retreat_owned_iteration||scene_guard_retreat_active(owner))continue;
         if(owner->medic.pending&&owner->ai_mode.action_280==14)continue;
+        /* 5af46d: only the scripted no-animation shot still fires. */
+        if(scene_cutscene_frozen()&&!(owner->script_once.count&&single->mode==2))continue;
+        if(scene_npc_fear_holds(i,frame))continue; /* 404f70/4040b0: running, not fighting */
+        status=scene_latched_attack_tick(owner,stream);if(status)return scene_enemy_failure(status,__LINE__,frame,i);
+        status=scene_robot_blind_tick(stream,i,frame,player_eye);if(status)return scene_enemy_failure(status,__LINE__,frame,i);
+        status=scene_prop_attack_tick(owner,i,frame,player_eye);if(status)return scene_enemy_failure(status,__LINE__,frame,i);
         if(scene_turret_generated_activation_suppresses(owner->registration.handle)||scene_turret_operator_suppresses(owner->registration.handle)||scene_npc_seat_attached(owner->registration.handle))continue;
         while(owner->script_once.count && frame>single->expires)campaign_script_single_pop(owner,0);
         once=owner->script_once.count>0;
@@ -13969,10 +14173,14 @@ static int campaign_enemy_tick_body(scene_stream *stream,uint32_t frame,const fl
             if(owner->view.weapons[0]!=before)continue; /* the switch runs first */
         }
         if(!once && !campaign_enemy_aim_aligned(owner,delta)){++rf_scene_enemy_aim[1];continue;}
+        /* 401580: AI+0x29e holds a new shot, not a burst already running. */
+        if(!once&&!point_target&&!owner->combat_burst_remaining&&scene_sight_friend_blocks(owner,intended_handle,target_eye)){
+            owner->combat_due=frame+18;continue;}
         if(!once)owner->combat_due=frame+6; /* Brief retry if no valid shot follows. */
         if((!point_target && distance>attack_range*attack_range) || distance<.0001f){if(melee)++rf_scene_enemy_melee[1];continue;}
         if(!point_target){status=combat_obstructed(stream,owner->eye_position,delta,&blocked);if(status)return scene_enemy_failure(status,__LINE__,frame,i);
-            if(blocked && !selected.penetrates_world){++rf_scene_enemy_combat[4];continue;}}
+            /* 7d0 bit 0x1000: authored to shoot whether or not the way is clear. */
+            if(blocked && !selected.penetrates_world && !(owner->view.flags_7d0&0x1000u)){++rf_scene_enemy_combat[4];continue;}}
         if(weapon==campaign_fusion_id&&selected.slot==12){
             status=scene_ai_fusion_fire(i,frame,target_eye,once,once?single->mode:0);
             rf_scene_ai_fusion[5]=(uint32_t)status;if(status)return scene_enemy_failure(status,__LINE__,frame,i);
@@ -14045,7 +14253,7 @@ static int campaign_enemy_tick_body(scene_stream *stream,uint32_t frame,const fl
             melee_guarded=1;
         }
         uint32_t burst_before=owner->combat_burst_remaining;
-        if(!once){status=campaign_enemy_cadence(definition,frame,&owner->combat_burst_remaining,&owner->combat_due);if(status)return scene_enemy_failure(status,__LINE__,frame,i);}
+        if(!once){status=campaign_npc_cadence(i,weapon,definition,frame,&owner->combat_burst_remaining,&owner->combat_due);if(status)return scene_enemy_failure(status,__LINE__,frame,i);}
         if(selected.ammo && weapon!=campaign_rocket_id && !campaign_enemy_laser_weapon(weapon) && !campaign_enemy_sonar_weapon(weapon)){
             if(selected.reserve_fed){
                 status=rf_weapon_consume_shot(&owner->inventory,campaign_weapon_supply.definitions,
@@ -14076,7 +14284,8 @@ static int campaign_enemy_tick_body(scene_stream *stream,uint32_t frame,const fl
             if(distance>maximum)memcpy(rf_scene_enemy_melee+3,&distance,4);}
         ++rf_scene_enemy_combat[2];if(!scene_follow_primary)++rf_scene_mp_human2[9];
         if(point_target && !once)++rf_scene_script_shoot_at[3];
-        if(rf_scene_combat_trace)printf("ENEMY_SHOT_TRACE %u %u\n",frame,campaign_seeds.records.items[i].record.uid);
+        if(rf_scene_combat_trace){printf("ENEMY_SHOT_TRACE %u %u\n",frame,campaign_seeds.records.items[i].record.uid);
+            printf("ENEMY_AIM_TRACE %u %d %.1f %.2f %u\n",campaign_seeds.records.items[i].record.uid,weapon,(double)sqrtf(distance),(double)combat_enemy_spread_degrees(owner,definition),owner->combat_due-frame);}
         if(!victim && rf_scene_attack_recovery[0] && owner->registration.handle==rf_scene_script_attack[11])++rf_scene_attack_recovery[2];
         status=campaign_enemy_fire_presentation(i,!(once && single->mode==2),definition,burst_before,once);rf_scene_enemy_fire[5]=(uint32_t)status;
         if(status==RF_NOT_FOUND)++rf_scene_enemy_fire[2];else if(status)return scene_enemy_failure(status,__LINE__,frame,i);
@@ -14090,7 +14299,7 @@ static int campaign_enemy_tick_body(scene_stream *stream,uint32_t frame,const fl
              * vehicle, world and damage handling below. */
             float ray[3],reach=fmaxf(attack_range,sqrtf(distance)+1.0f);
             for(j=0;j<3;j++)ray[j]=delta[j]*(reach/sqrtf(distance));
-            status=rf_weapon_spread_ray(ray,definition?definition->ai_spread_degrees:0,
+            status=rf_weapon_spread_ray(ray,combat_enemy_spread_degrees(owner,definition),
                 &campaign_enemy_spread_random,point_spread_ray);if(status)return scene_enemy_failure(status,__LINE__,frame,i);
             point_spread_ready=1;
         }
@@ -14104,7 +14313,7 @@ static int campaign_enemy_tick_body(scene_stream *stream,uint32_t frame,const fl
             for(pellet=0;pellet<definition->projectiles;pellet++){
                 scene_npc_round round={0};scene_npc_round_result result;uint32_t round_done;float spread[3];
                 ++rf_scene_enemy_spread[0];scene_mp_round_count(owner->registration.handle,0);
-                status=rf_weapon_spread_ray(ray,definition->ai_spread_degrees,&campaign_enemy_spread_random,spread);
+                status=rf_weapon_spread_ray(ray,combat_enemy_spread_degrees(owner,definition),&campaign_enemy_spread_random,spread);
                 rf_scene_enemy_spread[7]=(uint32_t)status;if(status)return scene_enemy_failure(status,__LINE__,frame,i);
                 if(definition->ai_spread_degrees>0)++rf_scene_enemy_spread[1];
                 rf_scene_enemy_spread[5]=campaign_enemy_spread_random.value;
@@ -14173,7 +14382,7 @@ static int campaign_enemy_tick_body(scene_stream *stream,uint32_t frame,const fl
             if(point_spread_ready)memcpy(spread_ray,point_spread_ray,12);
             else {
                 for(j=0;j<3;j++)ray[j]=delta[j]*(attack_range/(float)sqrt(distance));
-                status=rf_weapon_spread_ray(ray,definition?definition->ai_spread_degrees:0,&campaign_enemy_spread_random,spread_ray);
+                status=rf_weapon_spread_ray(ray,combat_enemy_spread_degrees(owner,definition),&campaign_enemy_spread_random,spread_ray);
                 rf_scene_enemy_spread[7]=(uint32_t)status;if(status)return scene_enemy_failure(status,__LINE__,frame,i);
             }
             if(definition && definition->ai_spread_degrees>0)++rf_scene_enemy_spread[1];
@@ -15856,6 +16065,8 @@ static int scene_secondary_vehicle_restore_admit(scene_stream *,const scene_worl
 #include "scene_masako_checkpoint.inc"
 #include "scene_npc_reload_player_decl.inc"
 #include "scene_world_storage.inc"
+static int scene_vehicle_carry_checkpoint_capture(unsigned char *,uint32_t,uint32_t,uint32_t *);
+static int scene_vehicle_carry_checkpoint_strip(rf_world_checkpoint_slice *,scene_vehicle_carry_state *);
 #include "scene_world_snapshot.inc"
 static int scene_ai_melee_checkpoint_admit(const scene_ai_projectile_checkpoint_stage *,
     const scene_npc_checkpoint_restore_stage *,const scene_npc_seat_checkpoint_stage *,
@@ -17553,6 +17764,13 @@ static int scene_explosion_blast_source_policy(scene_stream *s,uint32_t frame,co
             if(pool_epoch && epoch!=*pool_epoch)return RF_OK;
         }
     }
+    {scene_human_ref other; /* two-player: the human that is not live */
+     if(scene_human_other(&other)) {
+        float amount=0,applied=0;
+        status=scene_blast_amount(s,origin,scene_human_other_body(),damage,radius,&amount);if(status)return status;
+        if(amount>0){status=scene_human_other_damage(frame,amount,kind,source,&applied);if(status)return status;}
+        if(applied>0){++rf_scene_human_hits[1];campaign_combat_event(frame,1,other.handle,applied,other.damage->state.effects.health);}
+     }}
     return RF_OK;
 }
 static int scene_explosion_blast_source_guarded(scene_stream *s,uint32_t frame,const float origin[3],
@@ -17703,6 +17921,7 @@ static int scene_impacts_tick(scene_stream *s,uint32_t frame)
 #include "scene_robot_death_runtime.inc"
 #include "scene_turret_generated_retirement.inc"
 #include "scene_corpse_source_retirement.inc"
+#include "scene_authored_corpses.inc"
 uint32_t rf_scene_crash_terrain[8]; /* frame,stage,status,point xyz bits,history count,room */
 uint32_t rf_scene_geomod_shrunk[3]; /* craters applied smaller, last shrink step, still refused at smallest */
 static int scene_explosion_terrain(scene_stream *s,uint32_t frame,const rf_weapon_flight_contact *contact,float crater_radius)
@@ -17794,21 +18013,27 @@ static int scene_explosion_terrain(scene_stream *s,uint32_t frame,const rf_weapo
     return RF_OK;
 }
 #include "scene_player_rocket_lock.inc"
+static uint8_t scene_rocket_human[SCENE_ROCKETS]; /* which human's pass flies it */
 static int scene_rockets_tick(scene_stream *s,uint32_t frame)
 {
-    uint32_t i;int status;rf_scene_rockets[3]=0;rf_scene_rocket_lock[9]=0;
+    uint32_t i;int status;rf_scene_rocket_lock[9]=0;
+    if(!scene_follow_primary)goto flights; /* the world parts run once, in the first human's pass */
+    rf_scene_rockets[3]=0;
     /* Replay frame0 publishes restored state; player simulation also starts at1. */
     status=scene_detached_tick(s,frame?scene_step_seconds:0);if(status){printf("ROCKET_TICK_FAILURE detached %u %d\n",frame,status);return status;}
     status=scene_debris_tick(s,frame);if(status){printf("ROCKET_TICK_FAILURE debris %u %d\n",frame,status);return status;}
     status=scene_impacts_tick(s,frame);if(status){printf("ROCKET_TICK_FAILURE impacts %u %d\n",frame,status);return status;}
     status=scene_flame_impacts_tick(s,frame);if(status)return status;
     status=scene_fusion_impacts_tick(s,frame);if(status)return status;
-    for(i=0;i<SCENE_ROCKETS;i++)if(s->rockets[i].active) {
+flights:
+    for(i=0;i<SCENE_ROCKETS;i++)if(s->rockets[i].active && scene_rocket_human[i]==scene_pass_human()) {
         rf_weapon_flight_event event;rf_weapon_flight_liquid_event movement;
         rf_weapon_flight_liquid_policy policy={0,0,-1,-1};
         status=scene_player_rocket_lock_guide(s,i);rf_scene_rocket_lock[11]=(uint32_t)status;if(status)return status;
+        float flown_from[3];memcpy(flown_from,s->rockets[i].position,12);
         status=rf_weapon_flight_step_liquid(s->rockets+i,1.f/60,s->rocket_liquid+i,&policy,scene_rocket_sweep,s,&movement);
         if(status){scene_projectile_flight_audio_stop(SCENE_FLIGHT_AUDIO_PLAYER_ROCKET,i);return status;}
+        status=scene_trigger_shot(s,frame,flown_from,s->rockets[i].position);if(status)return status;
         scene_projectile_flight_audio_step(SCENE_FLIGHT_AUDIO_PLAYER_ROCKET,i,s->rockets[i].active,s->rockets[i].position);
         status=scene_projectile_trail_update(s,SCENE_TRAIL_PLAYER_ROCKET,i,s->rockets+i,frame);if(status)return status;
         event=movement.terminal;
@@ -17862,6 +18087,10 @@ static int scene_rockets_tick(scene_stream *s,uint32_t frame)
                     status=rf_scene_npc_death_entry(owner->registration.handle,&entered);if(status)return status;
                     if(entered){++rf_scene_rocket_blast[3];status=combat_death_start(index);if(status)return status;}
                 }
+            }
+            if((event.contact.object&0xffff0000u)==SCENE_HUMAN_ROCKET_OWNER){
+                scene_mp_round_count(campaign_player_object.handle,1);++rf_scene_human_hits[0];
+                status=scene_human_other_damage(frame,campaign_primary[4].damage,3,campaign_player_object.handle,NULL);if(status)return status;
             }
             status=scene_rocket_blast(s,frame,&event.contact);rf_scene_rocket_blast[7]=(uint32_t)status;if(status)return status;
             if(rf_scene_combat_trace)printf("ROCKET_IMPACT %u %u %.9g %.9g %.9g\n",frame,event.contact.room,
@@ -17933,6 +18162,27 @@ static uint32_t campaign_cycle_primary(uint32_t direction)
         if(scene_weapon_available(candidate) && campaign_player_inventory.owned[id] && (candidate!=campaign_equipped_slot || campaign_explicit_unarmed || scene_player_weapon_holstered())){
             campaign_select_primary(candidate);return 1;
         }
+    }
+    return 0;
+}
+/* Number keys: the nth carried weapon, counted in cycling order. */
+float rf_scene_pointer_look[2];uint32_t rf_scene_weapon_request;
+static uint32_t scene_pointer_owner(void)
+{return rf_scene_mp_players!=2 || campaign_player_object.handle==scene_human_handle[0];}
+static uint32_t scene_pointer_applies(const scene_stream *stream)
+{
+    return (rf_scene_pointer_look[0]!=0 || rf_scene_pointer_look[1]!=0) && scene_pointer_owner() &&
+        campaign_player_damage.state.effects.health>0 && !campaign_cutscene_runtime.active && !campaign_defuse.active &&
+        !campaign_endgame.phase && !scene_driller_active(stream) && !scene_turret_player_active();
+}
+static uint32_t campaign_pick_carried(uint32_t number)
+{
+    uint32_t slot,count=scene_weapon_slots();
+    if(!number || campaign_reload_blocks_ordinary_selection())return 0;
+    for(slot=0;slot<count;slot++){
+        if(!scene_weapon_available(slot) || !campaign_player_inventory.owned[campaign_slot_weapon(slot)] || --number)continue;
+        if(slot==campaign_equipped_slot && !campaign_explicit_unarmed && !scene_player_weapon_holstered())return 0;
+        campaign_select_primary(slot);return 1;
     }
     return 0;
 }
@@ -18098,7 +18348,17 @@ static int scene_player_round_step(scene_stream *stream,uint32_t frame,scene_pla
     if(!scene_player_body_source_live(&body_shot))return RF_OK;
     /* The swept projectile volume starts at the round's current position. */
     memcpy(body_shot.start,position,12);
+    {float reached[3];for(i=0;i<3;i++)reached[i]=position[i]+delta[i]*limit;
+     status=scene_trigger_shot(stream,frame,position,reached);if(status)return scene_player_failure_return(status,__LINE__,frame);}
     status=scene_player_body_shot_ray(&body_shot,delta,&body_ray);if(status)return scene_player_failure_return(status,__LINE__,frame);
+    {uint32_t hit;
+     if(r->handheld.enabled){
+        float from[3],along[3];
+        for(i=0;i<3;i++){from[i]=r->origin[i]+r->path[i]*r->flown_fraction;along[i]=r->path[i]*(1-r->flown_fraction);}
+        status=scene_human_ray_damage(stream,frame,from,along,limit,r->handheld.base,r->handheld.kind,r->handheld.source,&hit);
+     }else status=scene_human_ray_damage(stream,frame,position,delta,limit,body_shot.base,body_shot.kind,body_shot.source,&hit);
+     if(status)return scene_player_failure_return(status,__LINE__,frame);
+     if(hit)return RF_OK;}
     if(r->handheld.enabled)return scene_handheld_penetration_fire(stream,frame,pellet,&r->penetration,r->origin,r->path,r->flown_fraction,r->flown_fraction+limit*(1-r->flown_fraction),&r->handheld,&body_ray,done);
     for(i=0;i<campaign_npc_body_count;i++) {
         campaign_npc_body *owner=campaign_npc_bodies+i;float fraction;
@@ -18253,6 +18513,7 @@ static int scene_player_round_step(scene_stream *stream,uint32_t frame,scene_pla
     }
     return RF_OK;
 }
+#include "scene_prop_mark.inc"
 uint32_t rf_scene_underwater_fire[4]; /* refused frames, last weapon, last frame, status */
 static int campaign_combat_input_tick(scene_stream *stream,uint32_t frame,const float position[3],const float orientation[3][3],scene_weapon_empty_request *empty_request)
 {
@@ -18287,7 +18548,7 @@ static int campaign_combat_input_tick(scene_stream *stream,uint32_t frame,const 
     if(!frame){memset(rf_scene_rifle_alt,0,sizeof(rf_scene_rifle_alt));campaign_rifle_alt_random.value=1;memset(rf_scene_weapon_drops,0,sizeof(rf_scene_weapon_drops));rf_scene_combat_event_count=0;memset(rf_scene_combat_events,0,sizeof(rf_scene_combat_events));memset(rf_scene_shotgun,0,sizeof(rf_scene_shotgun));campaign_shotgun_random.value=1;campaign_last_alt=0;memset(rf_scene_riot,0,sizeof(rf_scene_riot));combat_surface_frame=UINT32_MAX;}
     if(!frame){memset(rf_scene_weapon_selection,0,sizeof(rf_scene_weapon_selection));memset(rf_scene_weapon_audio,0,sizeof(rf_scene_weapon_audio));combat_sound_random.value=1;impact_sound_random.value=1;memset(rf_scene_impact_audio,0,sizeof(rf_scene_impact_audio));memset(rf_scene_combat_death,0,sizeof(rf_scene_combat_death));memset(rf_scene_combat,0,sizeof(rf_scene_combat));rf_scene_combat[3]=UINT32_MAX;rf_scene_combat[5]=campaign_pistol.magazine;memset(&combat_trigger,0,sizeof(combat_trigger));combat_frame=combat_hit_frame=UINT32_MAX;
         memset(rf_scene_enemy_awareness,0,sizeof(rf_scene_enemy_awareness));campaign_enemy_sight_phase_offset=0;
-        campaign_enemy_opposed_reset();scene_sight_rules_reset();scene_npc_dodge_reset();scene_npc_idle_reset();
+        campaign_enemy_opposed_reset();scene_sight_rules_reset();scene_npc_dodge_reset();scene_npc_idle_reset();scene_npc_fear_reset();scene_security_camera_reset();
         scene_continuous_charge_reset_player();
         scene_player_riot_reset();scene_ai_drone_smash_reset();scene_ai_drone_secondary_reset();scene_ai_tankbot_secondary_reset();scene_ai_drone_missile_reset();scene_ai_laser_reset();scene_ai_tribeam_reset();scene_ai_cane_reset();scene_ai_spit_reset();scene_ai_sonar_reset();memset(rf_scene_drone_smash,0,sizeof(rf_scene_drone_smash));memset(rf_scene_drone_secondary,0,sizeof(rf_scene_drone_secondary));memset(rf_scene_tankbot_secondary,0,sizeof(rf_scene_tankbot_secondary));
         memset(rf_scene_enemy_spread,0,sizeof(rf_scene_enemy_spread));campaign_enemy_spread_random.value=1;
@@ -18362,15 +18623,18 @@ static int campaign_combat_input_tick(scene_stream *stream,uint32_t frame,const 
         if(status&&status!=RF_NOT_FOUND)return scene_player_failure_return(status,__LINE__,frame);
     }
 
+    scene_mark_tick(stream);
     if(on_foot){status=scene_terrain_input(stream,position,orientation);if(status)return scene_player_failure_return(status,__LINE__,frame);}
-    if(scene_follow_primary){status=scene_rockets_tick(stream,frame);rf_scene_rockets[7]=(uint32_t)status;if(status)return scene_player_failure_return(status,__LINE__,frame);}
+    status=scene_rockets_tick(stream,frame);rf_scene_rockets[7]=(uint32_t)status;if(status)return scene_player_failure_return(status,__LINE__,frame);
     if(on_foot){
-        if(scene_follow_primary){status=campaign_weapon_drops_tick(stream,position);rf_scene_weapon_drops[7]=(uint32_t)status;if(status)return scene_player_failure_return(status,__LINE__,frame);}
-        if(scene_follow_primary){status=scene_death_items_tick(stream,position);if(status)return scene_player_failure_return(status,__LINE__,frame);}
+        status=campaign_weapon_drops_tick(stream,position);rf_scene_weapon_drops[7]=(uint32_t)status;if(status)return scene_player_failure_return(status,__LINE__,frame);
+        status=scene_death_items_tick(stream,position);if(status)return scene_player_failure_return(status,__LINE__,frame);
         status=campaign_pickups_tick(stream,position);rf_scene_pickups[7]=(uint32_t)status;if(status){printf("PICKUP_ERROR %u %d\n",frame,status);return scene_player_failure_return(status,__LINE__,frame);}
-        if(player_input.cycle_weapon && player_input.cycle_weapon!=weapon_cycle_held &&
+        uint32_t requested=scene_pointer_owner()?rf_scene_weapon_request:0;
+        if(requested)rf_scene_weapon_request=0;
+        if((requested || (player_input.cycle_weapon && player_input.cycle_weapon!=weapon_cycle_held)) &&
            campaign_player_damage.state.effects.health>0) {
-            if(campaign_cycle_primary(player_input.cycle_weapon)) {
+            if(requested?campaign_pick_carried(requested):campaign_cycle_primary(player_input.cycle_weapon)) {
                 if(scene_player_weapon_holstered()){
                     scene_player_holster_set(0);scene_player_holster_release|=scene_player_holster_controls();
                     scene_player_holster_mask();stream->player_pose_frame=0;stream->player_slot=UINT32_MAX;
@@ -18469,9 +18733,9 @@ static int campaign_combat_input_tick(scene_stream *stream,uint32_t frame,const 
         player_input.alt_fire && !player_input.fire,position);
     memcpy(rf_scene_pickup_vitals,&campaign_player_damage.state.effects.health,4);memcpy(rf_scene_pickup_vitals+1,&campaign_player_damage.state.effects.armor,4);
     rf_scene_riot[0]=0;
-    if(scene_follow_primary && scene_fusion_resources){status=scene_fusion_gameplay_tick(stream,frame,position,orientation[2],empty_request);if(status)return scene_player_failure_return(status,__LINE__,frame);}
+    if(scene_fusion_resources){status=scene_fusion_gameplay_tick(stream,frame,position,orientation[2],empty_request);if(status)return scene_player_failure_return(status,__LINE__,frame);}
     if(scene_grenade_resources){
-        if(scene_follow_primary){status=scene_grenades_tick(stream,frame,position,orientation[2],
+        {status=scene_grenades_tick(stream,frame,position,orientation[2],
             on_foot && campaign_equipped_slot==5 && !campaign_explicit_unarmed && campaign_player_inventory.owned[campaign_grenade_id] && campaign_player_damage.state.effects.health>0,
             (player_input.fire?1u:0u)|(player_input.alt_fire?2u:0u),&grenade_released);if(status)return scene_player_failure_return(status,__LINE__,frame);}
     }
@@ -18484,7 +18748,7 @@ static int campaign_combat_input_tick(scene_stream *stream,uint32_t frame,const 
             (player_input.fire?1u:0u)|(player_input.alt_fire?2u:0u));if(status)return scene_player_failure_return(status,__LINE__,frame);
     }
     if(scene_flame_resources){
-        if(scene_follow_primary){status=scene_flame_canister_tick(stream,frame,position,orientation[2],campaign_flame_id,&campaign_primary[10],
+        {status=scene_flame_canister_tick(stream,frame,position,orientation[2],campaign_flame_id,&campaign_primary[10],
             on_foot && campaign_equipped_slot==10 && !campaign_explicit_unarmed,
             campaign_player_damage.state.effects.health<=0 || rf_scene_player_swim[2] || !!rf_scene_combat[6],
             !!player_input.alt_fire && !player_input.fire);if(status)return scene_player_failure_return(status,__LINE__,frame);}
@@ -18504,7 +18768,7 @@ static int campaign_combat_input_tick(scene_stream *stream,uint32_t frame,const 
          for(k=0;k<3;k++)delta[k]=orientation[2][k]*length;
          if(scene_flame_active){status=scene_rocket_sweep(stream,muzzle,delta,.01f,4u,&contact,&liquid,&matched);if(status){printf("FLAME_SWEEP_ERROR %u %d\n",frame,status);return scene_player_failure_return(status,__LINE__,frame);}
              if(matched)length*=contact.hit.fraction;}
-         if(scene_follow_primary){status=scene_flame_visual_tick(stream,frame,0,muzzle,orientation[2],length,scene_flame_active);if(status){printf("FLAME_VISUAL_ERROR %u %d\n",frame,status);return scene_player_failure_return(status,__LINE__,frame);}}}
+         {status=scene_flame_visual_tick(stream,frame,scene_pass_human()?SCENE_HUMAN2_FLAME_SHOOTER:0u,muzzle,orientation[2],length,scene_flame_active);if(status){printf("FLAME_VISUAL_ERROR %u %d\n",frame,status);return scene_player_failure_return(status,__LINE__,frame);}}}
     }
     {uint32_t changed=0;status=scene_remote_selection_after_world(stream,frame,on_foot,&changed);
      if(status)return scene_player_failure_return(status,__LINE__,frame);if(changed)return RF_OK;}
@@ -18636,7 +18900,7 @@ static int campaign_combat_input_tick(scene_stream *stream,uint32_t frame,const 
          status=rf_weapon_flight_launch(stream->rockets+i,muzzle,heading,campaign_rocket.speed,
             campaign_rocket.lifetime,campaign_rocket.collision_radius);}
         stream->rocket_liquid[i].query_flags=0x1004u|(campaign_rocket.collision_radius<.05f?0x100u:0);
-        memcpy(stream->rocket_basis[i],orientation,36);
+        memcpy(stream->rocket_basis[i],orientation,36);scene_rocket_human[i]=(uint8_t)scene_pass_human();
         rf_scene_rockets[7]=(uint32_t)status;if(status)return scene_player_failure_return(status,__LINE__,frame);
         status=scene_projectile_trail_start(stream,SCENE_TRAIL_PLAYER_ROCKET,i,campaign_selected_weapon(),stream->rockets+i,stream->rocket_basis[i],frame);if(status)return scene_player_failure_return(status,__LINE__,frame);
         scene_player_rocket_lock_launch(stream,i,rocket_release?rocket_target:0);
@@ -19383,6 +19647,11 @@ int rf_scene_draw_combat_hud(rf_scene_particle_sink sink,void *context)
         }else strcpy(label,"AIM AT TARGET");
         status=combat_hud_centered(sink,context,278,label,lock->locked?0xff60ff80:0xffffc060);if(status)return status;
     }
+    return scene_draw_death_prompt(sink,context);
+}
+static int scene_draw_death_prompt(rf_scene_particle_sink sink,void *context)
+{
+    int status;
     /* Multiplayer draws the PS2 respawn prompt instead (rf_scene_draw_mp_respawn). */
     if(!rf_scene_mp[0] && (rf_scene_player_life[2] || rf_scene_enemy_combat[6])) {
         const char *prompt;
@@ -19613,10 +19882,61 @@ static void scene_vehicle_hud_values(const scene_stream *s,float *health,int32_t
 #include "scene_driller_checkpoint_adapter.inc"
 #include "scene_vehicle_wreck_exit.inc"
 #include "scene_vehicle_entry_collision.inc"
+#include "scene_vehicle_crush.inc"
+#include "scene_snake_fall.inc"
 #include "scene_vehicle_owner_collision.inc"
 #include "scene_secondary_vehicle_carry.inc"
 #include "scene_vehicle_switch.inc"
 #include "scene_vehicle_switch_checkpoint.inc"
+#include "scene_vehicle_carry.inc"
+/* The craft the player last used, when nobody sits in it. */
+static uint32_t scene_cutscene_selected_fighter(uint32_t *handle)
+{
+    const scene_stream *s=scene_actor_collision_owner;const scene_driller_runtime *r=s?s->driller_runtime:NULL;
+    if(!r||rf_scene_vehicle_enabled!=5||r->entry.session.active||!r->entry.host.alive||r->damage.damage.destroyed||
+       scene_vehicle_manned((uint32_t)campaign_authored_vehicle_uid))return 0;
+    *handle=r->entry.host.handle;return 1;
+}
+/* Original 4c06d0 is asked about every object. The host the player drives is
+ * offered on its own: filter4 (L7S3 7951) accepts only it, and it is never the
+ * +7c bit8 player that filter0 needs. */
+uint32_t rf_scene_vehicle_trigger_polls[4]; /* player visits, status, other vehicle visits, last other UID */
+/* 48bb00 offers every colliding object, so vehicles the player is not driving
+ * set off filters 1, 2 and 3 as well (L18S2 10248 blows up the crashing
+ * Fighter, L1S3 9638 reacts to the APC). */
+static int scene_vehicle_other_triggers(scene_stream *s,int32_t now,uint32_t frame)
+{
+    const scene_driller_runtime *r=s->driller_runtime;uint32_t i,j,status;float positions[3][3];
+    for(i=0;i<campaign_passive_vehicle_count;i++) {
+        const scene_passive_vehicle *v=campaign_passive_vehicles+i;rf_entity_view view;
+        if(v->damage.destroyed||(v->damage.object_flags&(2u|0x4000u))||!(v->damage.state.effects.health>0)||
+           (r&&r->entry.host.handle==v->handle))continue;
+        memset(&view,0,sizeof(view));view.handle=(int32_t)v->handle;view.linked_handle=-1;view.class_type=1;
+        for(j=0;j<3;j++)memcpy(positions[j],v->pose.position,12);
+        ++rf_scene_vehicle_trigger_polls[2];
+        status=(uint32_t)campaign_actor_trigger_contacts(&view,positions,now,frame,&s->particles,0,v->uid);
+        if(status){rf_scene_vehicle_trigger_polls[1]=status;return (int)status;}
+    }
+    if(r&&r->entry.registration.view&&!r->entry.session.active&&r->entry.host.alive&&!r->damage.damage.destroyed&&
+       !(r->damage.damage.object_flags&(2u|0x4000u))) {
+        for(j=0;j<3;j++)memcpy(positions[j],r->physics.state.position,12);
+        ++rf_scene_vehicle_trigger_polls[2];
+        status=(uint32_t)campaign_actor_trigger_contacts(&r->entry.view,positions,now,frame,&s->particles,0,(uint32_t)campaign_authored_vehicle_uid);
+        if(status){rf_scene_vehicle_trigger_polls[1]=status;return (int)status;}
+    }
+    return RF_OK;
+}
+static int scene_vehicle_trigger_contacts(scene_stream *s,int32_t now,uint32_t frame)
+{
+    scene_driller_runtime *r=s?s->driller_runtime:NULL;float positions[3][3];uint32_t i;
+    if(s){int status=scene_vehicle_other_triggers(s,now,frame);if(status)return status;}
+    if(!r||!r->entry.registration.view||!r->entry.session.active||!r->entry.host.alive||r->damage.damage.destroyed||
+       campaign_player_view.linked_handle!=(int32_t)r->entry.host.handle)return RF_OK;
+    for(i=0;i<3;i++)memcpy(positions[i],r->physics.state.position,12);
+    ++rf_scene_vehicle_trigger_polls[0];
+    i=(uint32_t)campaign_actor_trigger_contacts(&r->entry.view,positions,now,frame,&s->particles,0,(uint32_t)campaign_authored_vehicle_uid);
+    rf_scene_vehicle_trigger_polls[1]=i;return (int)i;
+}
 #include "scene_vehicle_combat_restore.inc"
 #include "scene_vehicle_combat_checkpoint.inc"
 #include "scene_driller_checkpoint_placement.inc"
@@ -19645,7 +19965,7 @@ static uint32_t scene_follow_primary=1; /* declared earlier for the select callb
 /* Harness: two-player cost split, CPU cycles: primary/second view build,
  * primary/second draw preparation, primary/second sink, player exchanges. */
 uint64_t scene_split_cycles[8];
-static uint64_t scene_split_clock(void){uint32_t lo,hi;__asm__ volatile("rdtsc":"=a"(lo),"=d"(hi));return ((uint64_t)hi<<32)|lo;}
+static uint64_t scene_split_clock(void){return __builtin_ia32_rdtsc();}
 static int scene_follow_build_view_body(scene_stream *stream,uint32_t frame,float position[3],float orientation[3][3],
     const rf_scene_world_geometry *render_world,uint32_t terrain_cuts,uint32_t *world_clock_out,float view_basis[3][3]);
 static int scene_follow_build_view(scene_stream *stream,uint32_t frame,float position[3],float orientation[3][3],
@@ -19892,7 +20212,8 @@ static int actor_follow_view(void *context,uint32_t frame,const rf_motion_contro
     scene_player_tracers_tick();if(scene_follow_primary)scene_rail_trail_tick();
     scene_lighting_stage_cache_tick(0);
     if(scene_follow_primary || scene_player2_live){status=scene_npc_rounds_tick(stream,frame);if(status)return status;}
-    if(scene_follow_primary){status=scene_precision_rounds_tick(stream,frame);if(status)return status;}
+    if(scene_follow_primary){status=scene_snake_fall_tick(frame);if(status)return status;}
+    status=scene_precision_rounds_tick(stream,frame);if(status)return status;
     if(scene_follow_primary){status=scene_apc_secondary_tick(stream,frame,player_input.alt_fire,1,NULL);if(status){printf("APC_SECONDARY_ERROR %u %d\n",frame,status);return status;}}
     if(scene_follow_primary){status=scene_submarine_weapon_tick(stream,frame,player_input.fire,1,NULL);if(status){printf("SUBMARINE_WEAPON_ERROR %u %d\n",frame,status);return status;}}
     if(scene_follow_primary){scene_vehicle_attack_player_sync(stream,0);}
@@ -20982,6 +21303,27 @@ static int campaign_script_route_leased(scene_stream *stream,campaign_npc_body *
     solid.children=stream->collision->children;solid.child_count=stream->collision->child_count;
     memcpy(start.position,owner->body.state.position,12);memcpy(start.query_point,start.position,12);
     memcpy(goal.position,owner->script_move.target,12);memcpy(goal.query_point,goal.position,12);
+    /* 40ac90 asks 40b0d0 before any graph search: when the actor and its goal
+     * share one navigation node, or the corridor between two linked nodes, it
+     * walks straight there. Searching first sent actors past a goal lying
+     * between two nodes and back again (L1S1 guard 8336 ended facing the wrong
+     * way for his tackle). */
+    if(!rf_scene_mp[0]) {
+        rf_entity_ai_destination_actor actor={0};uint32_t direct=0;
+        actor.state_554=-1;actor.radius_7c0=q.radius;actor.height_7c4=q.height;
+        actor.movement_kind=campaign_modes[owner->movement_slot&15u].index;
+        memcpy(actor.position_3c,start.position,12);
+        status=rf_entity_ai_direct_route(&actor,NULL,start.position,goal.position,
+            campaign_navigation.references,campaign_navigation.count,&direct);if(status)return status;
+        if(direct) {
+            owner->navigation.start=start;owner->navigation.goal=goal;owner->navigation.cost=0;
+            owner->navigation.retained.nodes[0]=&owner->navigation.start;
+            owner->navigation.retained.nodes[1]=&owner->navigation.goal;
+            owner->navigation.retained.count=2;owner->script_move.route_index=1;
+            *found=1;++rf_scene_script_routes[1];rf_scene_script_route_detail[7]=2;
+            rf_scene_script_routes[4]=2;return RF_OK;
+        }
+    }
     /* Honor authored navigation clearance independently of collision spheres.
      * Only classes lacking it can retry centerlines after the sphere-derived
      * clearance fails. Movement still sweeps the unchanged full collision body. */
@@ -21050,8 +21392,12 @@ static int campaign_npc_land(scene_stream *stream,campaign_npc_body *owner,uint3
         ++rf_scene_npc_idle_impact[2];return RF_OK;
     }
     if(owner->damage.effects.health<health)++rf_scene_npc_idle_impact[1];
+    {uint32_t walking=owner->script_move.active&&owner->movement.mode==0;
     status=(owner->view.flags_810&0x400u)?rf_scene_npc_slow(stream->collision,handle,1,NULL):
         rf_scene_npc_normal(stream->collision,handle,NULL);if(status)return status;
+    /* 419830: landing during a waypoint walk stays slow. The port also keeps
+     * a walked Goto slow, since its support test lands far more often. */
+    if(walking)scene_npc_order_speed(owner,0);}
     status=rf_scene_npc_publish_position(handle);if(status)return status;
     scene_npc_landing_audio_publish(landing_audio);
     return RF_OK;
@@ -21190,13 +21536,20 @@ grounded:
 }
 static uint32_t scene_crouch_motion_available(const campaign_npc_body *);
 #include "scene_npc_ready_posture.inc"
+#include "scene_npc_unholster.inc"
 static int campaign_script_locomotion(uint32_t index,uint32_t moving)
 {
     campaign_npc_body *owner=campaign_npc_bodies+index;
     rf_entity_pose *pose=campaign_poses.items+index;
     /* 41f400 candidate states: ready/combat posture, flee/cower, speed mode
      * (scene_npc_ready_posture.inc). */
-    int32_t desired=scene_npc_posture_desired(owner,moving);
+    int32_t desired;
+    if(pose->skeleton==UINT32_MAX)return RF_OK; /* rigid model */
+    desired=scene_npc_posture_desired(owner,moving);
+    /* 41f729: a swimming body uses swim_stand/swim_walk when it has them. */
+    if(owner->movement_slot<16&&(campaign_modes[owner->movement_slot].index==4||campaign_modes[owner->movement_slot].index==7)&&
+       owner->selection.mapping.states[moving?19:18]>=0)desired=moving?19:18;
+    if(desired==4&&owner->selection.mapping.states[4]<0)desired=2;
     desired=scene_mp_locomotion_state(owner,moving,desired); /* PS2 149cd0/149830 for bots. */
     /* Do not cancel a pending crouch blend on intervening scheduler slots.
      * Its selected ordinary fallback is also owned by the bounded consumer. */
@@ -21329,6 +21682,7 @@ failed:
 #include "scene_medic_flight_tick.inc"
 #include "scene_guard_retreat_tick.inc"
 #include "scene_alarm_runner_tick.inc"
+#include "scene_creature_routes.inc"
 static int campaign_script_step(scene_stream *stream,float elapsed,uint32_t frame)
 {
     uint32_t i,j,landing_epoch=scene_npc_landing_epoch;
@@ -21342,10 +21696,14 @@ static int campaign_script_step(scene_stream *stream,float elapsed,uint32_t fram
         if(landing_epoch!=scene_npc_landing_epoch)return RF_OK;
         if(i>=campaign_npc_body_count)break;
         if(!campaign_npc_bodies)return RF_OK;
-        campaign_npc_body *o=campaign_npc_bodies+i;float delta[3],distance,step,turn,vehicle_aim[3];int status;
-        rf_physics_body_state proposal;rf_collision_body_sphere scratch[8];rf_geometry_body_hit hit;uint32_t blocked,sub_pursuit,xyz_pursuit;
+        campaign_npc_body *o=campaign_npc_bodies+i;float delta[3],distance,step,ahead,turn,vehicle_aim[3];int status;
+        rf_physics_body_state proposal;rf_collision_body_sphere scratch[8];rf_geometry_body_hit hit;uint32_t blocked,sub_pursuit,xyz_pursuit,creature;
         status=scene_blind_age(o,frame);if(status)return scene_frame_late_failure(status,__LINE__,UINT32_MAX);
         status=scene_pursuit_delay_age(o,scene_patrol_now(frame));if(status)return scene_frame_late_failure(status,__LINE__,UINT32_MAX);
+        /* 487e00/41e4b0: a hidden actor (40a110) does not think or move; its
+         * orders and patrol start when it is shown. */
+        if(!rf_scene_mp[0]&&o->registration.view&&(o->object_flags&0x4000u))continue;
+        status=scene_npc_sleep_tick(o,i,scene_patrol_now(frame));if(status)return scene_frame_late_failure(status,__LINE__,UINT32_MAX);
         if(o->flight.qualified==1&&o->flight.entered&&o->registration.view&&o->damage.effects.health>0&&
            !(o->view.flags_810&1u)&&!(o->object_flags&(2u|0x4000u))&&o->ai_mode.action_280!=7){
             /* Next actual AI service resets714/708 even after default2.
@@ -21401,6 +21759,14 @@ static int campaign_script_step(scene_stream *stream,float elapsed,uint32_t fram
         if(o->script_move.stop) {
             if(o->registration.view && o->damage.effects.health>0 && !(o->view.flags_810&1)){status=campaign_script_locomotion(i,0);if(status)return scene_frame_late_failure(status,__LINE__,UINT32_MAX);}o->script_move.stop=0;
         }
+        if(o->ai_mode.action_280!=1&&scene_cutscene_frozen()){
+            /* 403690 skipped: orders wait for the camera to return. Physics and
+             * a scripted animation carry on. */
+            if(o->script_move.active&&!o->script_animation.active&&o->registration.view&&o->damage.effects.health>0){
+                status=campaign_script_locomotion(i,0);if(status)return scene_frame_late_failure(status,__LINE__,UINT32_MAX);}
+            status=campaign_npc_idle_ground_step(stream,o,i,elapsed,frame,&landing_audio);if(status)return scene_frame_late_failure(status,__LINE__,UINT32_MAX);
+            continue;
+        }
         if(o->ai_mode.action_280==1){
             /* Catatonic stops thinking, not physics: original 487e00 runs
              * every entity's 41e4b0 update and then the 42a020/4a0840 support
@@ -21452,6 +21818,14 @@ static int campaign_script_step(scene_stream *stream,float elapsed,uint32_t fram
                 status=rf_scene_npc_commit_ordinary(o->registration.handle,elapsed);if(status)return scene_frame_late_failure(status,__LINE__,UINT32_MAX);
                 ++rf_scene_script_look_at[2];
                 if(memcmp(previous_basis,campaign_model_owners[i].basis,sizeof(previous_basis)))++rf_scene_script_look_at[8];
+                /* 405160: no turn left -> 407ee0 default mode. The look is a
+                 * one-time turn, not a lasting stare. */
+                {float x=target[0]-o->body.state.position[0],z=target[2]-o->body.state.position[2],length=sqrtf(x*x+z*z);
+                 const float *facing=campaign_model_owners[i].basis+6;
+                 if(!rf_scene_mp[0] && (length<.01f || (facing[0]*x+facing[2]*z)>=.9995f*length)) {
+                    o->script_look.active=0;
+                    status=scene_patrol_return(o,scene_patrol_now(rf_scene_profile_stage[0]));if(status)return scene_frame_late_failure(status,__LINE__,UINT32_MAX);
+                 }}
             } else ++rf_scene_script_look_at[3];
         }
         if(scene_tactical_route_owned(o)&&!scene_tactical_service_allowed(o)){
@@ -21464,6 +21838,7 @@ static int campaign_script_step(scene_stream *stream,float elapsed,uint32_t fram
             status=campaign_npc_idle_ground_step(stream,o,i,elapsed,frame,&landing_audio);if(status)return scene_frame_late_failure(status,__LINE__,UINT32_MAX);
             {uint32_t held;status=scene_npc_use_facing_service(o,i,elapsed,frame,&held);if(status)return scene_frame_late_failure(status,__LINE__,UINT32_MAX);if(held)continue;}
             scene_npc_rotating_fixture_tick(o,i,frame);
+            status=scene_creature_wander_tick(stream,o,i,elapsed,frame);if(status)return scene_frame_late_failure(status,__LINE__,UINT32_MAX);
             continue;
         }
         if(!o->registration.view || o->damage.effects.health<=0){o->script_move.active=0;continue;}
@@ -21471,6 +21846,9 @@ static int campaign_script_step(scene_stream *stream,float elapsed,uint32_t fram
         xyz_pursuit=sub_pursuit || (o->script_move.follow==2 &&
             (scene_drone_pursuit_owner(o) || scene_capek_pursuit_owner(o)));
         if(xyz_pursuit && !scene_xyz_pursuit_live(o))continue;
+        /* Any other order or patrol of a flying or swimming actor. */
+        creature=!xyz_pursuit && scene_creature_owner(o) && scene_xyz_pursuit_live(o);
+        xyz_pursuit|=creature;
         status=campaign_script_ground(stream,o,i,elapsed,frame,&landing_audio);if(status)return scene_frame_late_failure(status,__LINE__,UINT32_MAX);
         /* Landing/contact work can retire an actor or target after combat's
          * early timer service. Reconcile that ordinary transition before a
@@ -21499,6 +21877,30 @@ static int campaign_script_step(scene_stream *stream,float elapsed,uint32_t fram
             }else scene_patrol_dwell_clear(o);
         }
         ++rf_scene_script_movement[4];
+        if(o->script_move.follow==1 && !rf_scene_mp[0] && !((frame+i)%30u)) {
+            /* 404dc0 every 500 ms: an actor hostile to the player ends
+             * Goto_Player as soon as it has him in view with a clear line (and
+             * then fights through its ordinary scan); anyone else stops once
+             * within 4. Without this, guards ran right up to the player. */
+            uint32_t blocked=1,arrived=campaign_player_damage.state.effects.health<=0;
+            if(!arrived && scene_sight_hostile(o->damage.effects.affiliation,campaign_player_damage.state.effects.affiliation)) {
+                if(scene_sight_cone(o,scene_actor_body.state.position)) {
+                    float ray[3];for(j=0;j<3;j++)ray[j]=rf_scene_gameplay_eye[j]-o->eye_position[j];
+                    status=combat_obstructed(stream,o->eye_position,ray,&blocked);if(status)return scene_frame_late_failure(status,__LINE__,UINT32_MAX);
+                    arrived=!blocked;
+                }
+            } else if(!arrived)arrived=scene_sight_distance(o->body.state.position,scene_actor_body.state.position)<4.f;
+            if(arrived) {
+                o->script_move.active=0;o->script_move.follow=0;o->script_move.stop=1;
+                o->navigation.retained.count=0;o->script_move.retry=0;
+                if(o->patrol.enabled&&o->script_move.origin==SCENE_MOVE_ORIGIN_EVENT) {
+                    scene_patrol_clear_move(o);
+                    status=scene_patrol_return(o,scene_patrol_now(frame));if(status)return scene_frame_late_failure(status,__LINE__,UINT32_MAX);
+                }
+                ++rf_scene_script_movement[2];
+                status=campaign_script_locomotion(i,0);if(status)return scene_frame_late_failure(status,__LINE__,UINT32_MAX);continue;
+            }
+        }
         if(o->script_move.follow==1) {
             float x=o->navigation.goal.position[0]-scene_actor_body.state.position[0];
             float z=o->navigation.goal.position[2]-scene_actor_body.state.position[2];
@@ -21530,6 +21932,14 @@ static int campaign_script_step(scene_stream *stream,float elapsed,uint32_t fram
             float x=point[0]-o->body.state.position[0],z=point[2]-o->body.state.position[2];
             float distance2=x*x+z*z;
             if(xyz_pursuit){float y=point[1]-o->body.state.position[1];distance2+=y*y;}
+            /* 40bc7b: a waypoint counts as reached anywhere fully inside its
+             * sphere (40b2e0 result 0), so routes cut across wide nodes. */
+            if(!rf_scene_mp[0] && !xyz_pursuit && o->script_move.route_index+1<o->navigation.retained.count) {
+                const rf_entity_navigation_candidate *node=o->navigation.retained.nodes[o->script_move.route_index];
+                float r=o->navigation_radius>0?o->navigation_radius:0,y=o->body.state.position[1]-node->position[1];
+                if(fabsf(y)<=node->height*.5f && distance2<node->radius*node->radius-r*r){
+                    ++o->script_move.route_index;++rf_scene_script_routes[3];continue;}
+            }
             if(distance2>=.0625f && !scene_mp_node_reached(o,o->navigation.retained.nodes[o->script_move.route_index],distance2)){target=point;break;}
             ++o->script_move.route_index;++rf_scene_script_routes[3];
         }
@@ -21621,6 +22031,15 @@ static int campaign_script_step(scene_stream *stream,float elapsed,uint32_t fram
                 /*407820: completed final destination, never an exhausted
                  * four-node window, retry, stop, freeze or command replacement. */
                 campaign_npc_ai_suppression_assign(o,0);
+                /* 407820 with 10000000 (Goto words[0]==1): the player becomes
+                 * the target on arrival, and 403880 keeps turning to him until
+                 * the ordinary scan sees him. */
+                {const rf_level_event *order=o->script_move.origin==SCENE_MOVE_ORIGIN_EVENT&&!o->script_move.path.count?
+                    scene_npc_order_targets_player(o->script_move.event):NULL;
+                if(order) {
+                    o->script_look.active=1;o->script_look.event=order->uid;o->script_look.target_uid=(uint32_t)-999;
+                    memcpy(o->script_look.position,order->position,12);
+                }}
                 if(o->patrol.enabled&&o->script_move.origin==SCENE_MOVE_ORIGIN_EVENT&&
                    o->ai_mode.action_280==2){
                     scene_patrol_clear_move(o);
@@ -21632,9 +22051,22 @@ static int campaign_script_step(scene_stream *stream,float elapsed,uint32_t fram
          * approach must consume it rather than erase Make_Fly26 with1.5m/s. */
         if(!isfinite(o->movement.speed)||o->movement.speed<0)return RF_FORMAT;
         step=fminf(o->movement.speed*elapsed,distance);proposal=o->body.state;
+        /* 40ba6e..40bb44: the push along the route is scaled by the cosine
+         * between facing and direction (none when facing away), so an actor
+         * turns before it sets off instead of sliding sideways. Actors that
+         * face their target while moving (7d0 bit 8) are not scaled. */
+        ahead=1;
+        if(!rf_scene_mp[0] && !xyz_pursuit && !scene_tactical_route_owned(o) && distance>.0001f) {
+            const float *f=o->body.state.orientation+6;float flat=sqrtf(f[0]*f[0]+f[2]*f[2]);
+            if(isfinite(flat) && flat>.01f)ahead=(f[0]*delta[0]+f[2]*delta[2])/(flat*distance);
+            if(!(ahead>.02f))ahead=.02f;else if(ahead>1)ahead=1;
+            step*=ahead;
+        }
+        if(creature)step*=scene_creature_ahead(o,delta,distance);
         for(j=0;j<3;j++)proposal.next_position[j]=proposal.position[j]+delta[j]*(step/distance);
         status=rf_physics_body_prepare_sweep(&proposal);if(status)return scene_frame_late_failure(status,__LINE__,UINT32_MAX);
         status=scene_npc_live_body_sweep(stream->collision,o,&proposal,0x460,scratch,8,&hit,&blocked);if(status)return scene_frame_late_failure(status,__LINE__,UINT32_MAX);
+        if(creature && blocked){status=scene_creature_slide(stream,o,&proposal,&hit,&blocked);if(status)return scene_frame_late_failure(status,__LINE__,UINT32_MAX);}
         if(!xyz_pursuit && blocked && hit.contact.normal[1]>=.5f) {
             /* Project an uphill step along a walkable support plane, then
              * recheck the full body; a wall/ceiling still rejects the step. */
@@ -21663,13 +22095,17 @@ static int campaign_script_step(scene_stream *stream,float elapsed,uint32_t fram
                 }
             }
         }
+        if(!xyz_pursuit && blocked){
+            float want[3];for(j=0;j<3;j++)want[j]=delta[j]*(step/distance);
+            status=scene_npc_crease_step(stream,o,i,want,&proposal,&hit,&blocked);if(status)return scene_frame_late_failure(status,__LINE__,UINT32_MAX);
+        }
         /* Multiplayer bots (port): when ground or an edge below the body's
          * centre still blocks after the slope and slide attempts, retry the
          * step raised by the body's navigation radius, so the body climbs it
          * as the original sphere physics rolls a body over such contacts;
          * the ground service lowers it again. */
         {float lift;
-         if(!xyz_pursuit && blocked && hit.contact.normal[1]>0 && scene_mp_step_lift(o,&lift)) {
+         if(!xyz_pursuit && blocked && hit.contact.normal[1]>0 && (scene_mp_step_lift(o,&lift) || scene_npc_step_lift(o,i,&lift))) {
             proposal=o->body.state;
             for(j=0;j<3;j++)proposal.next_position[j]=proposal.position[j]+delta[j]*(step/distance);
             proposal.next_position[1]+=lift;
@@ -21699,6 +22135,7 @@ static int campaign_script_step(scene_stream *stream,float elapsed,uint32_t fram
             if(!advanced.scalar_144)++rf_scene_drone_player_response[3];
             blocked=0;
         }
+        scene_npc_step_result(i,blocked);
         if(!blocked)scene_mp_moved(o);
         /* First-playable failure policy: after both slope and wall-slide
          * attempts fail, end6 rather than retaining an unbounded blocked owner. */
@@ -21726,7 +22163,7 @@ static int campaign_script_step(scene_stream *stream,float elapsed,uint32_t fram
                 }
                 /* Displacement remains along the local route. Only ordinary
                  * angular steering faces the real full-handle combat target. */
-            }else if(sub_pursuit) {
+            }else if(sub_pursuit || (creature && (campaign_modes[o->movement_slot].index==7 || campaign_modes[o->movement_slot].index==9))) {
                 /* Original40b8af..40b910 flattens descriptor9/7 or
                  * class0x400000. Drone fly11 and Capek hover12 retain the full target.
                  * Explicit Look and standalone combat aim remain untouched. */
@@ -21739,7 +22176,7 @@ static int campaign_script_step(scene_stream *stream,float elapsed,uint32_t fram
         memcpy(o->body.state.next_position,proposal.next_position,12);o->body.state.flags|=0x40000000u;
         status=rf_scene_npc_commit_ordinary(o->registration.handle,elapsed);if(status)return scene_frame_late_failure(status,__LINE__,UINT32_MAX);
         status=rf_scene_npc_publish_position(o->registration.handle);if(status)return scene_frame_late_failure(status,__LINE__,UINT32_MAX);
-        status=campaign_script_locomotion(i,1);if(status)return scene_frame_late_failure(status,__LINE__,UINT32_MAX);
+        status=campaign_script_locomotion(i,ahead>.1f);if(status)return scene_frame_late_failure(status,__LINE__,UINT32_MAX);
         if(scene_tactical_route_owned(o)&&distance>0){
             /* 41f9f0 sidestep/roll while repositioning sideways to the target. */
             float move[3]={delta[0]/distance,delta[1]/distance,delta[2]/distance};
@@ -21765,6 +22202,8 @@ _Static_assert(sizeof(rf_entity_pose_batch)<44u*1024u,"Bounded shared pose cache
  * cost; visible nearby NPCs keep the original every-tick advance. */
 #define NPC_POSE_CARRY_SLOTS 512u
 static float npc_pose_carry[NPC_POSE_CARRY_SLOTS];
+uint32_t rf_scene_npc_pose_lod[2]; /* advances done, advances deferred */
+#endif
 /* Port-owned: true when a sphere lies wholly outside this frame's view
  * volume (the frame camera built in world preparation; frames that skipped
  * it test nothing). The original culls objects by sphere before queueing
@@ -21778,8 +22217,6 @@ static int scene_view_sphere_outside(const scene_stream *s,const float position[
 }
 /* Generous enough for the largest walking actors (mechs, tankbots). */
 #define SCENE_ACTOR_CULL_RADIUS 10.0f
-uint32_t rf_scene_npc_pose_lod[2]; /* advances done, advances deferred */
-#endif
 uint32_t rf_scene_playback_mismatch[6]; /* pose index, mapping skeleton, pose skeleton, class, weapon, MP dead/respawn */
 uint32_t rf_scene_playback_fail[2]; /* first failing line in campaign_npc_playback_tick, status */
 static int scene_playback_fail(int status,uint32_t line){if(!rf_scene_playback_fail[0]){rf_scene_playback_fail[0]=line;rf_scene_playback_fail[1]=(uint32_t)status;}return status;}
@@ -21810,7 +22247,9 @@ static int campaign_npc_playback_tick(scene_stream *stream,float elapsed,uint32_
     /* 403320 -> 407310/407420 weapon-ready bookkeeping, then the 41f400
      * posture choice for actors whose locomotion owner is idle. */
     for(i=0;i<campaign_npc_body_count;i++){
+        status=scene_npc_unholster_tick(i,frame);if(status)return scene_playback_fail(status,__LINE__);
         status=scene_npc_ready_tick(i);if(status)return scene_playback_fail(status,__LINE__);
+        status=scene_npc_combat_run(i);if(status&&status!=RF_NOT_FOUND)return scene_playback_fail(status,__LINE__);
         status=scene_npc_posture_refresh(i);if(status)return scene_playback_fail(status,__LINE__);
         status=scene_npc_idle_tick(i,frame);if(status)return scene_playback_fail(status,__LINE__);
         if(!i)scene_crash_god_tick();
@@ -22345,7 +22784,10 @@ static int scene_weapon_submit(void *context,uint32_t model,const rf_weapon_hand
     }
     return RF_OK;
 }
+#include "scene_human_draw.inc"
 #include "scene_remote_gameplay.inc"
+#include "scene_npc_fear.inc"
+#include "scene_security_camera.inc"
 #include "scene_remote_checkpoint.inc"
 #include "scene_flame_canister_draw.inc"
 #include "scene_driller_draw.inc"
@@ -23036,7 +23478,7 @@ uint64_t rf_scene_corona_cycles[10]; /* [6] parent, [7] geometry, [8] sink cycle
 static uint64_t corona_cycles(void)
 {
 #if defined(__i386__) || defined(__x86_64__)
-    uint32_t lo,hi;__asm__ volatile("rdtsc":"=a"(lo),"=d"(hi));return ((uint64_t)hi<<32)|lo;
+    return __builtin_ia32_rdtsc();
 #else
     return 0;
 #endif
@@ -23604,20 +24046,41 @@ uint32_t rf_scene_split_test,rf_scene_split[10],rf_scene_split_failure[4];
 /* Harness: scene_split_cycles in kilocycles (733 per ms on the console), then the frame. */
 uint32_t rf_scene_split_times[8];
 static uint32_t scene_player_rehandle(uint32_t from,uint32_t to);
+static rf_scene_input_poll player2_poll;
+void rf_scene_set_second_input(rf_scene_input_poll poll){player2_poll=poll;}
+static uint32_t scene_two_players(void){return rf_scene_split_test || rf_scene_mp_players==2;}
 static const rf_preview_mesh scene_player2_mesh={0};
-static void scene_player2_input(uint32_t frame)
+static int scene_player2_input(uint32_t frame)
 {
-    /* Test input: walk forward and turn slowly, firing in bursts. */
-    rf_scene_input value={0};uint32_t *r=rf_scene_player_input_frames[frame%64];
-    value.move[2]=1;value.look[1]=.15f;value.fire=(frame/60)%3==0;
+    rf_scene_input value={0};uint32_t i,*r=rf_scene_player_input_frames[frame%64];
+    if(rf_scene_mp_players==2 && player2_poll) {
+        int status=player2_poll(NULL,frame,&value);if(status)return status;
+        for(i=0;i<3;++i)if(!isfinite(value.move[i]) || fabsf(value.move[i])>1)return RF_FORMAT;
+        for(i=0;i<2;++i)if(!isfinite(value.look[i]) || fabsf(value.look[i])>1)return RF_FORMAT;
+        if(value.crouch>1 || value.jump>1 || value.use>1 || value.fire>1 || value.reload>1 || value.cycle_weapon>2 ||
+           value.alt_fire>1 || value.holster>1)return RF_FORMAT;
+    }else if(!rf_scene_human_face_test) {
+        /* Scripted match (no controllers) and split-test.flag. Test input: walk forward and turn slowly, firing in bursts. */
+        value.move[2]=1;value.look[1]=.15f;value.fire=(frame/60)%3==0;
+    }
+    if(rf_scene_human_face_test && campaign_player_damage.state.effects.health>0) {
+        /* Fixture: the second human stands 3 m in front of the first, facing it. */
+        const __typeof__(scene_actor_body) *body=scene_player_other(&scene_actor_body);
+        const rf_look_pose *look=scene_player_other(&actor_look);
+        for(i=0;i<3;i++)scene_actor_body.state.position[i]=body->state.position[i]+3*body->state.orientation[6+i];
+        memcpy(scene_actor_body.state.next_position,scene_actor_body.state.position,12);memset(scene_actor_body.state.velocity,0,12);
+        memcpy(actor_look.state.body_angles,look->state.body_angles,12);actor_look.state.body_angles[1]+=3.14159265f;
+        (void)rf_group_pose_set_position(&rf_scene_actor_pose,scene_actor_body.state.position);
+    }
     scene_player_holster_sample(value.holster);scene_use_sample(value.use);
     if(campaign_spawn)(void)campaign_life_input(frame,&value);
     scene_use_filtered(value.use);
-    player_input=value;r[0]=frame;memcpy(r+1,&value,24);
+    player_input=value;r[0]=frame;memcpy(r+1,&value,24);return RF_OK;
 }
 static void scene_player2_create(void)
 {
     rf_physics_sphere *spheres;
+    memset(rf_scene_mp_human2,0,sizeof(rf_scene_mp_human2));memset(rf_scene_human_hits,0,sizeof(rf_scene_human_hits));
     scene_human_handle[0]=campaign_player_object.handle;
     scene_player_clone();scene_player_select(1);
     /* Stage 3b: its own entity handle; the registry slot names the player
@@ -23638,6 +24101,15 @@ static void scene_player2_create(void)
         memset(scene_actor_body.state.velocity,0,12);
         (void)rf_group_pose_set_position(&rf_scene_actor_pose,scene_actor_body.state.position);
     }
+    /* Its own menu character, name and score; class flags as in
+     * scene_mp_bot_seeds. */
+    memset(rf_scene_mp_player_stats,0,sizeof(rf_scene_mp_player_stats));
+    if(rf_scene_mp_players==2) {
+        memcpy(rf_scene_mp_player_name,rf_scene_mp_second_name,sizeof(rf_scene_mp_player_name));
+        memcpy(rf_scene_mp_player_class,rf_scene_mp_second_class,sizeof(rf_scene_mp_player_class));
+        memcpy(rf_scene_mp_player_skin,rf_scene_mp_second_skin,sizeof(rf_scene_mp_player_skin));
+        scene_mp_player_class_flags=scene_mp_second_class_flags;
+    }
     scene_player_select(0);scene_player2_live=spheres!=NULL;rf_scene_split[0]=scene_player2_live;
 }
 static void scene_player2_record(void)
@@ -23646,14 +24118,31 @@ static void scene_player2_record(void)
 static uint32_t scene_follow_primary;
 static int scene_player2_select(void *context,uint32_t frame,uint32_t enter)
 {
+    static uint32_t down[2];int status; /* the first human's health bits and down flag */
     (void)context;
     if(enter){
-        if(!scene_player2_live && rf_scene_split_test && !rf_scene_split[0])scene_player2_create();
+        if(!scene_player2_live && scene_two_players() && !rf_scene_split[0])scene_player2_create();
         if(!scene_player2_live)return 0;
-        scene_player_select(1);scene_follow_primary=0;scene_player2_input(frame);return 1;
+        scene_player_select(1);scene_follow_primary=0;
+        status=scene_player2_input(frame);if(status){scene_follow_primary=1;scene_player_select(0);return status;}
+        memcpy(down,rf_scene_enemy_combat+5,sizeof(down));
+        memcpy(rf_scene_enemy_combat+5,&campaign_player_damage.state.effects.health,4);
+        rf_scene_enemy_combat[6]=campaign_player_damage.state.effects.health<=0;
+        return 1;
     }
     memcpy(rf_scene_split_failure,rf_scene_player_failure,sizeof(rf_scene_split_failure)); /* the second human's, before it is parked */
+    memcpy(rf_scene_enemy_combat+5,down,sizeof(down));
     scene_follow_primary=1;scene_player_select(0);return 0;
+}
+static void scene_player_forget(void);
+/* Match end: the first human is live again and the second is gone, so the
+ * next match (one player or two) starts clean. */
+static void scene_player2_close(void)
+{
+    scene_player_select(0);scene_follow_primary=1;
+    if(scene_player2_live)free(((__typeof__(scene_actor_body) *)scene_player_other(&scene_actor_body))->spheres.items);
+    scene_player_forget();
+    scene_player2_live=rf_scene_split[0]=0;scene_human_handle[0]=scene_human_handle[1]=0;rf_scene_split_view=0;
 }
 uint32_t rf_scene_player_swap_test;
 /* Two-player stage 4: draw preparation for the live human's view (models,
@@ -23668,9 +24157,11 @@ static int scene_frame_draws_body(scene_stream *stream,uint32_t frame,uint32_t *
 {
     int status;uint32_t i;(void)i;
     status=scene_npc_draw(stream,frame);presentation_mark(0,presentation_clock);if(status){rf_scene_profile_stage[1]=201;return status;}
+    status=scene_human_draw(stream);rf_scene_human_draw[6]=(uint32_t)status;if(status)return status;
     status=scene_turrets_draw(stream,frame);if(status)return status;
     status=scene_clutter_draw(stream,frame);presentation_mark(1,presentation_clock);if(status){rf_scene_profile_stage[1]=202;return status;}
     status=scene_medic_syringe_draw(stream);if(status)return status;
+    status=scene_held_props_draw(stream);if(status)return status;
     status=scene_weapon_draw(stream,frame);presentation_mark(2,presentation_clock);if(status){rf_scene_profile_stage[1]=203;return status;}
     status=scene_pickups_draw(stream);presentation_mark(3,presentation_clock);if(status){rf_scene_profile_stage[1]=204;return status;}
     status=scene_passive_vehicle_draw(stream);if(status)return status;
@@ -23915,12 +24406,14 @@ static int scene_frame(void *context,uint32_t frame,rf_preview_mesh *actor)
                 uint64_t elapsed=((uint64_t)frame+1)*1000/60;
                 int32_t now=(int32_t)(elapsed?((elapsed-1)%RF_TIMER_PERIOD)+1:0);
                 campaign_blackout_now=now;
+                status=scene_blackout_tick(now,frame);if(status)return scene_frame_late_failure(status,__LINE__,frame);
                 status=campaign_cutscene_tick(stream,now,frame);if(status)return scene_frame_late_failure(status,__LINE__,frame);
                 status=campaign_alarm_tick(now);if(status)return scene_frame_late_failure(status,__LINE__,frame);
                 /* Owned 60-Hz replay clock. Original 4333ea calls event tick
                  * after physics; full wall-clock/whole-frame parity is open. */
                 status=scene_group_control_fixture_tick(frame,now,&stream->particles);if(status)return scene_frame_late_failure(status,__LINE__,frame);
                 status=campaign_trigger_contacts(stream->collision,&rf_scene_actor_pose,now,frame,&stream->particles,player_poll?scene_use_trigger_input():0);if(status)return scene_frame_late_failure(status,__LINE__,frame);
+                status=scene_vehicle_trigger_contacts(stream,now,frame);if(status)return scene_frame_late_failure(status,__LINE__,frame);
                 status=campaign_watch_fixture(frame);if(status)return scene_frame_late_failure(status,__LINE__,frame);
                 status=campaign_vehicle_blast_fixture(stream,frame);if(status)return scene_frame_late_failure(status,__LINE__,frame);
                 status=rf_campaign_countdown_step(&rf_scene_campaign_countdown,scene_step_seconds);if(status)return scene_frame_late_failure(status,__LINE__,frame);
@@ -24005,6 +24498,8 @@ static int scene_frame(void *context,uint32_t frame,rf_preview_mesh *actor)
                 scene_nano_hit_tick(stream,scene_step_seconds,frame);
                 scene_npc_footsteps_tick(frame);
                 scene_npc_chatter_tick(frame);
+                status=scene_npc_fear_tick(stream,frame);if(status)return scene_frame_late_failure(status,__LINE__,frame);
+                status=scene_security_camera_tick(stream,frame);if(status)return scene_frame_late_failure(status,__LINE__,frame);
                 scene_hearing_view_set(&stream->visibility);scene_corpse_carry_tick();status=campaign_live_corpses_tick(scene_step_seconds,campaign_blackout_now);if(status)return scene_frame_late_failure(status,__LINE__,frame);
                 status=scene_medic_syringe_tick();if(status)return scene_frame_late_failure(status,__LINE__,frame);
                 status=scene_masako_runtime_tick(stream);if(status)return scene_frame_late_failure(status,__LINE__,frame);
@@ -24051,7 +24546,8 @@ modal_step_done:
                 if(scene_world_load_live_fallback(status)){
                     if(rf_scene_follow_level_exits)campaign_life_request_restart(frame);
                     status=RF_OK;}}
-            if(status)return scene_frame_late_failure(status,__LINE__,frame);}
+            if(status)return scene_frame_late_failure(status,__LINE__,frame);
+            scene_authored_corpses_admit();}
         scene_player_support_save_fixture_tick(frame);
         if(campaign_spawn)scene_nano_visual_admit(stream,frame);
         if(!frame)scene_cane_warmup_admit(stream);
@@ -24438,6 +24934,7 @@ static int scene_miner(const rf_level *level,int32_t uid,const char *meshes_path
        !campaign_endgame.restart_requested)
         scene_section_autosave_pending=1;
 #endif
+    campaign_blackout_deadline=-1;campaign_blackout_fade=0;scene_creature_wander_reset();
     scene_player_kill_test_frame=UINT32_MAX;memset(rf_scene_player_kill_test,0,sizeof(rf_scene_player_kill_test));
 #ifdef RF_IMAGE_XBOX_NATIVE
     /* Optional optical fixture for a bounded death/recovery path. */
@@ -24488,7 +24985,7 @@ static int scene_miner(const rf_level *level,int32_t uid,const char *meshes_path
         if(!assets){status=RF_IO;goto done;}
         /* Multiplayer (1dd930): the human is created with the menu character's
          * class (+0x18) and skin (+0x134, "default" = the class's own). */
-        if(rf_scene_mp_bots && rf_scene_mp_player_class[0]){
+        if(scene_mp_requested() && rf_scene_mp_player_class[0]){
             player_class=rf_scene_mp_player_class;
             player_skin=strcmp(rf_scene_mp_player_skin,"default")?rf_scene_mp_player_skin:"";
         }
@@ -24575,12 +25072,12 @@ static int scene_miner(const rf_level *level,int32_t uid,const char *meshes_path
             if(!rf_scene_dev_room_enabled || strcmp(level->entry.name,"L5S3.rfl") ||
                (rf_scene_dev_npc_enabled && rf_scene_dev_npc_enabled!=7))status=RF_FORMAT;
             else if(rf_scene_dev_npc_enabled==7)status=scene_dev_npc_seeds(tables_path,&tables);
-        } else if(!status && collision && campaign_spawn && rf_scene_mp_bots) {
+        } else if(!status && collision && campaign_spawn && scene_mp_requested()) {
             status=scene_mp_bot_seeds(level,&tables);
         } else if(!status && collision && campaign_spawn && rf_scene_dev_npc_enabled) {
             if(!rf_scene_dev_room_enabled || strcmp(level->entry.name,"ctf06.rfl"))status=RF_FORMAT;
             else status=scene_dev_npc_seeds(tables_path,&tables);
-        } else if(!status && collision && campaign_spawn && rf_level_find(level,0x30000))status=rf_entity_seeds_open(level,&tables,1024*1024,&campaign_seeds);
+        } else if(!status && collision && campaign_spawn && rf_level_find(level,0x30000)){status=scene_vehicle_carry_boot((rf_level *)level);if(!status)status=rf_entity_seeds_open(level,&tables,1024*1024,&campaign_seeds);}
         scene_seed_uid_table.items=NULL; /* records (re)opened below */
         if(!status && collision && campaign_spawn)status=scene_masako_seeds_open(&campaign_seeds,level,2*1024*1024);if(status && !rf_scene_campaign_load_detail)rf_scene_campaign_load_detail=100;
         if(!status && collision && campaign_spawn)status=scene_turret_dependent_classes_open(&campaign_seeds,&tables,2*1024*1024);if(status && !rf_scene_campaign_load_detail)rf_scene_campaign_load_detail=101;
@@ -24648,7 +25145,7 @@ static int scene_miner(const rf_level *level,int32_t uid,const char *meshes_path
             campaign_triggers.query_hit_flags=campaign_query_hit_flags;campaign_triggers.hit_flags_context=NULL;
             campaign_triggers.set_friendliness=campaign_set_friendliness;campaign_triggers.adjust_vitals=campaign_adjust_vitals;campaign_triggers.give_item=campaign_give_item;campaign_triggers.strip_weapons=campaign_strip_weapons;campaign_triggers.give_item_context=(void *)tables_path;
             campaign_triggers.switch_backend=&campaign_switch_backend;
-            campaign_triggers.set_visible=campaign_set_visible;
+            campaign_triggers.set_visible=campaign_set_visible;campaign_triggers.unhide_admits=scene_unhide_admits;
             campaign_triggers.alarm=campaign_alarm;
             campaign_triggers.alarm_siren=scene_alarm_siren_audio;campaign_triggers.alarm_siren_context=NULL;
             memset(rf_scene_alarm_siren,0,sizeof(rf_scene_alarm_siren));
@@ -24844,7 +25341,9 @@ static int scene_miner(const rf_level *level,int32_t uid,const char *meshes_path
             /* This diagnostic begins the simulation clock at zero. */
             campaign_load_stage_set(24);status=(rf_scene_campaign_load_detail=__LINE__,campaign_npc_bodies_open(tables_path,collision,0));if(status)goto done;
             for(i=0;i<campaign_npc_body_count;i++){status=(rf_scene_campaign_load_detail=__LINE__,scene_medic_syringe_open(campaign_npc_bodies+i));if(status)goto done;}
+            scene_held_props_open(&archive,maps,map_count);
             status=(rf_scene_campaign_load_detail=__LINE__,campaign_live_corpses_open());if(status)goto done;
+            scene_authored_corpses_open();memset(scene_latched_attacks,0,sizeof(scene_latched_attacks));
             status=(rf_scene_campaign_load_detail=__LINE__,scene_turret_models_open(&archive,maps,map_count,materials));if(status)goto done;
             {rf_vpp tables={0};rf_weapon_view_definition view;
              scene_driller_damage passive_damage[6]={{0}};uint32_t passive_ready[6]={0};
@@ -24859,6 +25358,7 @@ static int scene_miner(const rf_level *level,int32_t uid,const char *meshes_path
              if(!status)status=(rf_scene_campaign_load_detail=__LINE__,scene_turret_generated_open(rf_weapon_name_find(&campaign_weapon_supply.names,"Vauss")));
              if(!status)for(uint32_t g=0;g<scene_turret_generated_count;g++){
                  status=(rf_scene_campaign_load_detail=__LINE__,scene_turret_generated_activation_initialize(scene_turret_generated[g].head_handle));if(status)break;}
+             if(!status)status=(rf_scene_campaign_load_detail=__LINE__,scene_turret_cameras_open(&tables));
              if(!status)status=(rf_scene_campaign_load_detail=__LINE__,scene_turret_combat_open(&tables,rf_weapon_name_find(&campaign_weapon_supply.names,"Vauss")));
              if(status){rf_vpp_close(&tables);goto done;}
              {scene_weapon_resource_demand demand;uint32_t saved_weapons=0,saved_npc_projectiles=0;
@@ -24994,6 +25494,7 @@ static int scene_miner(const rf_level *level,int32_t uid,const char *meshes_path
             status=scene_airlock_open();if(status)goto done;
             campaign_load_stage_set(30);status=campaign_npc_motion_residency();if(status)goto done;
             for(i=0;i<campaign_npc_body_count;i++)if(campaign_npc_bodies[i].registration.view) {
+                status=scene_npc_sleep_initialize(campaign_npc_bodies+i,i,0);if(status)goto done;
                 status=scene_patrol_initialize(campaign_npc_bodies+i,i,0);if(status)goto done;
             }
             status=campaign_npc_damage_fixture();if(status)goto done;
@@ -25072,6 +25573,10 @@ static int scene_miner(const rf_level *level,int32_t uid,const char *meshes_path
     materials->loaded+=bundle.textures.loaded;materials->missing+=bundle.textures.missing;
     /* Image ownership moved to combined materials, instance records stay local. */
     free(bundle.textures.items);memset(&bundle.textures,0,sizeof(bundle.textures));
+    if(sink && collision && campaign_spawn && scene_two_players()) {
+        status=scene_human_models_open(&archive,tables_path,binding.mesh.name,&bundle,stream->base,materials->count-stream->base,
+            materials,maps,map_count,material_budget);if(status)goto done;
+    }
     if(sink && collision && campaign_spawn) {
         rf_materials *textures=&campaign_npc_materials.materials.textures;rf_material *combined;
         campaign_load_stage_set(34);stream->npc_base=materials->count;stream->npc_textures=textures->count;
@@ -25094,6 +25599,18 @@ static int scene_miner(const rf_level *level,int32_t uid,const char *meshes_path
         textures=&scene_medic_syringe_resource.materials.textures;
         stream->syringe_base=materials->count;stream->syringe_textures=textures->count;
         if(textures->count){
+            if((uint64_t)materials->count+textures->count>RF_CAMPAIGN_TEXTURE_SLOTS){status=RF_RANGE;goto done;}
+            combined=malloc((materials->count+textures->count)*sizeof(*combined));if(!combined){status=RF_IO;goto done;}
+            memcpy(combined,materials->items,materials->count*sizeof(*combined));
+            memcpy(combined+materials->count,textures->items,textures->count*sizeof(*combined));
+            free(materials->items);materials->items=combined;materials->count+=textures->count;
+            materials->loaded+=textures->loaded;materials->missing+=textures->missing;materials->allocated_bytes+=textures->allocated_bytes;
+            free(textures->items);memset(textures,0,sizeof(*textures));
+        }
+        for(i=0;i<SCENE_HELD_PROPS;i++){
+            textures=&scene_held_props[i].materials.textures;
+            scene_held_props[i].base=materials->count;scene_held_props[i].textures=textures->count;
+            if(!textures->count)continue;
             if((uint64_t)materials->count+textures->count>RF_CAMPAIGN_TEXTURE_SLOTS){status=RF_RANGE;goto done;}
             combined=malloc((materials->count+textures->count)*sizeof(*combined));if(!combined){status=RF_IO;goto done;}
             memcpy(combined,materials->items,materials->count*sizeof(*combined));
@@ -25388,7 +25905,7 @@ static int scene_miner(const rf_level *level,int32_t uid,const char *meshes_path
             rf_scene_particles_summary[1]=stream->particles.materials.count;
             rf_scene_particles_summary[2]=stream->particles.resident_bytes;
             placement.prepare_view=actor_follow_view;placement.view_context=stream;
-            if(rf_scene_split_test){placement.secondary_select=scene_player2_select;placement.secondary_context=stream;}
+            if(scene_two_players()){placement.secondary_select=scene_player2_select;placement.secondary_context=stream;placement.secondary_model=&scene_human_second_view;}
         }
         stream->capacity=(uint32_t)capacity;stream->sink=sink;stream->context=context;stream->collision=collision;
         scene_late_load_mark(60,materials);
@@ -25494,6 +26011,7 @@ static int scene_miner(const rf_level *level,int32_t uid,const char *meshes_path
         if(!status && collision && rf_scene_actor_route_enabled && !rf_scene_actor_live_enabled)status=actor_routes(stream);
     }
 done:
+    scene_player2_close();
     rf_scene_late_load[1]=(uint32_t)status;rf_scene_late_load[6]=rf_scene_profile_stage[1];
 #ifdef RF_IMAGE_XBOX_NATIVE
     rf_scene_late_load[5]=rf_xbox_available_memory_pages();
@@ -25531,8 +26049,11 @@ done:
         if(!status)status=campaign_actors_capture();
         if(status&&!rf_scene_teardown_failure[0]){rf_scene_teardown_failure[0]=__LINE__;rf_scene_teardown_failure[1]=(uint32_t)status;}
     }
+    scene_vehicle_carry_exported=0;
+    if(!status && campaign_spawn && collision && rf_scene_level_transition.pending && rf_scene_level_transition.uid<UINT32_MAX-3u &&
+       !scene_live_load_active && !campaign_endgame.restart_requested && !scene_session_end_requested)scene_vehicle_carry_export(stream);
     {int closed=scene_npc_seats_close(0);if(closed&&!status)status=closed;}
-    scene_vehicle_ai_close();scene_vehicle_attack_close();
+    scene_snake_fall_reset();scene_vehicle_ai_close();scene_vehicle_attack_close();
     scene_secondary_vehicle_close();
     scene_vehicle_switch_close();
     {int closed=scene_driller_runtime_close(stream);if(closed && !status)status=closed;}
@@ -25685,7 +26206,7 @@ done:
     free(stream->liquid_rooms);free(stream->surface_indices);
     for(i=0;i<3;++i)if(form_states[i]!=states)free(form_states[i]);
     free(form_configs);free(states);if(motions_opened)rf_vpp_close(&motions);
-    free(vertices);free(items);rf_preview_close(&actor);rf_model_materials_close(&bundle);
+    free(vertices);free(items);rf_preview_close(&actor);scene_human_models_close();rf_model_materials_close(&bundle);
     free(stream->checkpoint_clutter);
     if(scene_actor_collision_owner==stream)scene_actor_collision_owner=NULL;
     rf_vpp_close(&archive);free(stream->world_projection.poses);free(stream);
@@ -25745,7 +26266,7 @@ int rf_scene_session_reset(void)
     memset(rf_scene_defuse,0,sizeof(rf_scene_defuse));
     memset(&player_input,0,sizeof(player_input));
     memset(campaign_current_level,0,sizeof(campaign_current_level));
-    campaign_player_model=NULL;life_valid=0;scene_session_end_requested=0;
+    campaign_player_model=NULL;scene_human_second_view=NULL;life_valid=0;scene_session_end_requested=0;
     scene_use_sample(0);scene_use_filtered(0);scene_use_pose_frame=UINT32_MAX;
     scene_live_save_held=scene_live_save_pending=scene_live_save_until=0;
     scene_live_load_held=scene_live_load_pending=scene_live_load_active=scene_live_notice_load=0;

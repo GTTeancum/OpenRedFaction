@@ -25,12 +25,11 @@ def cstr(b, o):
 
 
 class Volume:
-    def __init__(self, path):
-        self.path = path
-        self.data = path.read_bytes()
+    def __init__(self, name, data):
+        self.data = data
         d = self.data
         if d[:4] != b'ISc(':
-            raise ValueError('%s is not an InstallShield cabinet' % path)
+            raise ValueError('%s is not an InstallShield cabinet' % name)
         v = struct.unpack_from('<15I', d, 20)
         (self.data_offset, _, self.first_index, self.last_index,
          fo_lo, fo_hi, _fe_lo, _fe_hi, fc_lo, fc_hi,
@@ -43,8 +42,18 @@ class Volume:
 
 
 def main():
-    src, out = Path(sys.argv[1]), Path(sys.argv[2])
-    hdr = (src / 'data1.hdr').read_bytes()
+    src = Path(sys.argv[1])
+    extract(lambda name: (src / name).read_bytes(), sys.argv[2])
+
+
+def extract(read, out, wanted=None, progress=None):
+    """Extract every file (or the lower-case names in wanted, straight into
+    out). read(name) returns the bytes (or a memoryview) of data1.hdr or a
+    dataN.cab. progress, if given, is called with the bytes written so far.
+    Returns the names written."""
+    out = Path(out)
+    names = []
+    hdr = bytes(read('data1.hdr'))
     if hdr[:4] != b'ISc(':
         raise SystemExit('data1.hdr has no InstallShield signature')
     desc = u32(hdr, 12)
@@ -58,10 +67,11 @@ def main():
 
     def volume(n):
         if n not in volumes:
-            volumes[n] = Volume(src / ('data%d.cab' % n))
+            name = 'data%d.cab' % n
+            volumes[n] = Volume(name, read(name))
         return volumes[n]
 
-    written = 0
+    written = total = 0
     for index in range(file_count):
         o = table + table2 + index * 0x57
         flags = struct.unpack_from('<H', hdr, o)[0]
@@ -71,6 +81,8 @@ def main():
         dir_index = struct.unpack_from('<H', hdr, o + 0x3e)[0]
         vol = struct.unpack_from('<H', hdr, o + 0x55)[0]
         if flags & FILE_INVALID or not name:
+            continue
+        if wanted is not None and name.lower() not in wanted:
             continue
         # Setup-support entries (setup.inx) live loose on the disc: no stored data.
         if not flags & FILE_COMPRESSED and offset == 0:
@@ -93,7 +105,7 @@ def main():
                 vol += 1
                 v = volume(vol)
                 pos = v.first_offset
-        stored = b''.join(chunks)
+        stored = chunks[0] if len(chunks) == 1 else b''.join(chunks)
         if flags & FILE_COMPRESSED:
             data, p = bytearray(), 0
             while p < len(stored) and len(data) < expanded:
@@ -109,12 +121,17 @@ def main():
         if any(md5) and hashlib.md5(data).digest() != md5:
             raise SystemExit('%s: MD5 mismatch' % name)
         folder = dirs[dir_index].replace('\\', '/').strip('/') if dir_index < len(dirs) else ''
-        target = out / folder / name
+        target = out / folder / name if wanted is None else out / name.lower()
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
         written += 1
+        total += expanded
+        if progress:
+            progress(total)
+        names.append(name.lower())
         print('%10d  %s' % (expanded, (Path(folder) / name).as_posix()))
     print('%d files' % written)
+    return names
 
 
 if __name__ == '__main__':

@@ -29,6 +29,7 @@ typedef struct scene_precision_round {
 } scene_precision_round;
 #define SCENE_PRECISION_ROUND_CAPACITY 8u
 static scene_precision_round scene_precision_rounds[SCENE_PRECISION_ROUND_CAPACITY];
+static uint8_t scene_precision_human[SCENE_PRECISION_ROUND_CAPACITY]; /* which human's pass flies it */
 /* launched, completed, instant fallbacks, active */
 uint32_t rf_scene_precision_rounds[4];
 /* One step of a precision round. Sniper: the whole path from the origin, with
@@ -51,6 +52,18 @@ static int scene_precision_step(scene_stream *stream,uint32_t frame,scene_precis
             for(i=0;i<3;++i){r->sniper.start[i]=origin[i]+delta[i]*flown;r->sniper.delta[i]=end[i]-r->sniper.start[i];}
         }
     }
+    {scene_human_ref other;uint32_t hit; /* two-player: the other human */
+     if(scene_human_other(&other) && !scene_sniper_penetration_visited(&r->sniper,other.handle)) {
+        if(rail){
+            status=scene_human_rail_damage(frame,position,delta,r->base,r->kind,campaign_player_object.handle,&hit);if(status)return status;
+            if(hit && r->sniper.count<RF_WEAPON_PRECISION_HITS)r->sniper.handles[r->sniper.count++]=hit;
+        }else {
+            float from[3],along[3];
+            for(i=0;i<3;++i){from[i]=origin[i]+delta[i]*flown;along[i]=delta[i]*(limit-flown);}
+            status=scene_human_ray_damage(stream,frame,from,along,1,sniper_base,sniper_kind,campaign_player_object.handle,&hit);if(status)return status;
+            if(hit)return RF_OK;
+        }
+     }}
     for(;;){
     scene_precision_contact hits[RF_WEAPON_PRECISION_HITS];uint32_t count=0,continue_sniper=0;
     scene_clutter_precision_contact prop={UINT32_MAX,UINT32_MAX,1};
@@ -244,7 +257,7 @@ static int scene_precision_fire(scene_stream *stream,uint32_t frame,
         campaign_pistol.piercing_power,round.origin,round.path,&round.sniper);if(status)return status;}
     if(rail)scene_rail_trail_fire(stream,weapon,position,round.path);
     if(!r)return scene_precision_step(stream,frame,&round,0,1,&done);
-    round.active=1;*r=round;++rf_scene_precision_rounds[0];return RF_OK;
+    round.active=1;*r=round;scene_precision_human[r-scene_precision_rounds]=(uint8_t)scene_pass_human();++rf_scene_precision_rounds[0];return RF_OK;
 }
 /* One game update for every flying precision round. */
 static int scene_precision_rounds_tick(scene_stream *stream,uint32_t frame)
@@ -252,7 +265,7 @@ static int scene_precision_rounds_tick(scene_stream *stream,uint32_t frame)
     uint32_t i,k,done,active=0;int status;
     for(i=0;i<SCENE_PRECISION_ROUND_CAPACITY;i++){
         scene_precision_round *r=scene_precision_rounds+i;float length=0,limit;
-        if(!r->active)continue;
+        if(!r->active || scene_precision_human[i]!=scene_pass_human())continue;
         for(k=0;k<3;k++)length+=r->path[k]*r->path[k];length=sqrtf(length);
         limit=length>0?r->flown_fraction+r->speed*scene_step_seconds/length:1;if(!(limit<1))limit=1;
         status=scene_precision_step(stream,frame,r,r->flown_fraction,limit,&done);if(status)return status;

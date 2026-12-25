@@ -119,7 +119,8 @@ typedef struct visit_context {rf_vpp *archive;int failed;} visit_context;
 static int visit(const rf_vpp_entry *entry,void *context)
 {
     visit_context *c=context;const char *dot=strrchr(entry->name,'.');rf_image image={0};char packed[61];
-    uint32_t frames=0,rate=0;int status;
+    uint32_t frames=0,rate=0;int status;static uint32_t seen,told; /* progress for the installer: input bytes, about 1% steps */
+    seen+=entry->size;if(seen-told>=3000000u){told=seen;printf("P %u\n",seen);fflush(stdout);}
     if(!dot || (!same_name(dot,".tga") && !same_name(dot,".vbm")))return RF_OK;
     snprintf(packed,sizeof(packed),"%s.dds",entry->name);
     if(have(packed))return RF_OK; /* An earlier archive already supplied this name. */

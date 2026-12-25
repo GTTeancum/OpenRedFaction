@@ -27,7 +27,7 @@ static int scene_ai_fusion_fire_owned(uint32_t slot,uint32_t frame,const float t
      * round, consume a once request, play a shot, or commit the accepted fire
      * interval. The parent scheduler retains its ordinary six-frame retry. */
     burst=remaining=owner->combat_burst_remaining;due=owner->combat_due;
-    if(!once){status=campaign_enemy_cadence(selected.primary,frame,&remaining,&due);if(status)return status;}
+    if(!once){status=campaign_npc_cadence(slot,campaign_npc_bodies[slot].view.weapons[0],selected.primary,frame,&remaining,&due);if(status)return status;}
     status=scene_fusion_launch_owned(origin,direction,source,
         combat_enemy_primary_damage(selected.primary),&campaign_fusion,1,&spawned);if(status)return status;
     if(!spawned){++rf_scene_ai_fusion[1];return RF_OK;}
@@ -95,7 +95,10 @@ static int scene_ai_fusion_impact(scene_stream *stream,uint32_t frame,
         status=scene_detached_sources_damage(stream,(tag>>16)&0x7fff,tag&0xffff,shot->damage);if(status)return status;
         if(epoch!=scene_robot_death_epoch)return RF_OK;
     }
-    if(tag==SCENE_AI_PROJECTILE_PLAYER && scene_ai_melee_player_identity(target)){
+    if((tag&0xffff0000u)==SCENE_HUMAN_ROCKET_OWNER){
+        status=scene_human_other_damage(frame,shot->damage,3,shot->source,&amount);if(status)return status;
+        if(epoch!=scene_robot_death_epoch)return RF_OK;
+    }else if(tag==SCENE_AI_PROJECTILE_PLAYER && scene_ai_melee_player_identity(target)){
         status=combat_enemy_player_difficulty(stream,target,&request,&difficulty);if(status)return status;
         status=rf_scene_player_damage(target,&request,difficulty,bits,&effects,&amount);
         if(!status)status=feedback.status;if(status)return status;

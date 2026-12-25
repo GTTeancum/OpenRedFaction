@@ -82,6 +82,16 @@ static int scene_world_player_point_host_valid_with_secondary(const scene_passiv
 static int scene_world_player_point_host_valid(const scene_passive_vehicle_checkpoint_stage *stage,
     uint32_t index,uint32_t uid,const float velocity[3])
 {return scene_world_player_point_host_valid_with_secondary(stage,NULL,index,uid,velocity);}
+/* A player saved while swimming has no floor. The saved position itself says so:
+ * it is at or below the surface of its liquid room. The first swim update
+ * (scene_player_swim) puts the restored player back into the swimming mode. */
+static uint32_t scene_world_player_wet(scene_stream *s,const float position[3])
+{
+    rf_collision_room_location room;
+    if(!s->collision||!s->liquid_rooms||rf_geometry_collision_world_locate(s->collision,position,&room)||
+       room.room>=s->swim_room_count||!isfinite(s->liquid_rooms[room.room].depth))return 0;
+    return position[1]<=s->liquid_rooms[room.room].minimum_y+s->liquid_rooms[room.room].depth;
+}
 static inline int scene_world_player_prepare_accounted(scene_stream *stream,const scene_world_restore_stage *world,
     uint32_t support_uid,const float *support_point_velocity,const scene_vehicle_checkpoint_record *vehicle,
     const scene_passive_vehicle_checkpoint_stage *passive,scene_world_player_stage *out,const rf_prepare_memory *memory)
@@ -110,7 +120,9 @@ static inline int scene_world_player_prepare_accounted(scene_stream *stream,cons
         status=scene_vehicle_checkpoint_player_placement_accounted(stream,vehicle,&s.player,&s.placement,&s.seat_scratch,memory);if(status)return status;
         memcpy(s.basis,s.placement.basis,36);memcpy(s.eye,s.placement.basis,36);
     }else scene_checkpoint_placement(stream,&s.player,s.basis,&s.placement);
-    context=world->world;context.allow_no_contact=0;context.authored_position=NULL;context.authored_basis=NULL;
+    context=world->world;
+    context.allow_no_contact=!support_uid&&!(vehicle&&vehicle->value.vehicle.player_occupied)&&
+        scene_world_player_wet(stream,s.player.position);context.authored_position=NULL;context.authored_basis=NULL;
     /* Static prop support does not persist an owner handle. Candidate RFPC
      * visibility/retirement controls the floor, while all clearance guards and
      * the exact authored mover/vehicle support paths remain unchanged. */

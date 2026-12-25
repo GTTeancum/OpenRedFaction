@@ -72,7 +72,7 @@ static uint32_t pacing_mode;
 static uint32_t replay_records;
 #define replay_position() (pacing_mode==RF_FRAME_RATE_60?campaign_total_frames:replay_records)
 static uint64_t pacing_last;static uint32_t pacing_wait_last;
-static inline uint64_t pacing_clock(void){uint32_t lo,hi;__asm__ volatile("rdtsc":"=a"(lo),"=d"(hi));return ((uint64_t)hi<<32)|lo;}
+static inline uint64_t pacing_clock(void){return __builtin_ia32_rdtsc();}
 /* Video mode chosen from the console's own video settings: encoder
  * settings word, width, height, flags (bit0 progressive, bit1 HDTV pack,
  * bit2 720p allowed, bit3 480p allowed; flicker level << 8). */
@@ -232,7 +232,7 @@ static void player_ps2_damage_load(void)
 {
     static char damage[4096];rf_vpp pack={0};rf_vpp_entry e;
     rf_scene_ps2_damage_text=NULL;rf_scene_ps2_pack_path=NULL;
-    if(!rf_scene_mp_bots || rf_vpp_open(&pack,"D:\\ps2menu.vpp"))return;
+    if((!rf_scene_mp_bots && rf_scene_mp_players!=2) || rf_vpp_open(&pack,"D:\\ps2menu.vpp"))return;
     rf_scene_ps2_pack_path="D:\\ps2menu.vpp";
     if(!rf_vpp_find(&pack,"ps2_damage.txt",&e) && e.size<sizeof(damage) && !rf_vpp_read(&pack,&e,0,damage,e.size)){
         damage[e.size]=0;rf_scene_ps2_damage_text=damage;}
@@ -272,6 +272,16 @@ static float campaign_npc_drop_speed;
 #define QUICK_ACTION_MAX 64u
 static uint32_t quick_action_frame[QUICK_ACTION_MAX],quick_action_kind[QUICK_ACTION_MAX];
 static uint32_t quick_action_count,quick_action_next;
+/* Tester marks go beside the game (tools/get_prop_marks.py reads them). From a
+ * disc this fails and the player sees "NOT SAVED". */
+static int player_mark_store(const char *text,uint32_t bytes)
+{
+    FILE *f=fopen("D:\\prop-marks.txt","ab");int failed;
+    if(!f)return RF_IO;
+    failed=fwrite(text,1,bytes,f)!=bytes;
+    if(fclose(f))failed=1;
+    return failed?RF_IO:RF_OK;
+}
 static void quick_actions_reset(void){quick_action_count=quick_action_next=0;}
 static int quick_actions_read(FILE *f)
 {
@@ -285,7 +295,7 @@ static int quick_actions_read(FILE *f)
         return fgetc(f)==EOF?RF_OK:RF_FORMAT;}
     if(!words[1]||words[1]>QUICK_ACTION_MAX)return RF_FORMAT;
     for(i=0;i<words[1];i++){uint32_t pair[2];
-        if(fread(pair,sizeof(pair),1,f)!=1||(pair[1]!=1&&pair[1]!=2)||(i&&pair[0]<=quick_action_frame[i-1]))return RF_FORMAT;
+        if(fread(pair,sizeof(pair),1,f)!=1||(pair[1]<1||pair[1]>3)||(i&&pair[0]<=quick_action_frame[i-1]))return RF_FORMAT;
         quick_action_frame[i]=pair[0];quick_action_kind[i]=pair[1];}
     quick_action_count=words[1];return fgetc(f)==EOF?RF_OK:RF_FORMAT;
 }
@@ -805,20 +815,29 @@ static int player_frontend_present(uint32_t flags,int session_status,
     return status;
 }
 /* PS2 Multiplayer (Xbox PS2 menus): Choose Mode, then the setup screen.
- * Two-player split screen is shelved (docs/SPLIT-SCREEN-2P.md: about 8 fps
- * against a 30 fps bar): the main menu entry reads BOT MATCH and goes
- * straight to Player vs. Bots, skipping Choose Mode. Set to 1 to restore
- * Choose Mode (Player vs. Player itself is still not wired). *start is set
- * when START GAME is accepted; otherwise the caller returns to the main menu. */
+ * The main menu entry reads BOT MATCH. Choose Mode offers two routes: one
+ * player against the bots, or two players in split screen against them (it
+ * needs a second controller; docs/SPLIT-SCREEN-2P.md). *start is set when
+ * START GAME is accepted; otherwise the caller returns to the main menu. */
 /* PLAYER NAME (state 0x17, 26b870 for one human): d-pad up/down wraps 6
  * rows, left/right wraps 13 columns skipping repeats of the same key;
  * cross on a letter appends it (at most 30 characters and 200 pixels),
  * on backspace removes one, on Space adds a space, on Accept finishes;
  * circle removes one; triangle goes back (or, once accepted, reopens).
  * Returns 1 accepted, 0 back. The name is the human's (+0x144). */
-static char player_mp_name[32];
-static int player_ps2_name(uint32_t *accepted)
+static char player_mp_names[2][32];
+/* Menu presses for a setup screen: player 2's own screens take either pad. */
+static int player_ps2_pressed(uint32_t player,uint32_t *pressed)
 {
+    rf_scene_input input;int status;
+    *pressed=rf_xbox_input_menu_pressed();if(!player)return RF_OK;
+    status=rf_xbox_input_poll_second(NULL,0,&input);if(status && status!=RF_NOT_FOUND)return status;
+    *pressed|=rf_xbox_input_second_menu_pressed();return RF_OK;
+}
+/* player 0 or 1; players 2 titles the screen with whose name it is. */
+static int player_ps2_name(uint32_t player,uint32_t players,uint32_t *accepted)
+{
+    char *player_mp_name=player_mp_names[player];
     uint32_t row=0,col=0,done=0,start=GetTickCount(),level=0,drawn=0;int status;size_t n;
     *accepted=0;
     for(;;){
@@ -827,9 +846,10 @@ static int player_ps2_name(uint32_t *accepted)
         status=rf_xbox_input_poll(NULL,0,&input);
         if(status && status!=RF_NOT_FOUND)return status;
         if(level<255){uint32_t t=GetTickCount()-start;level=t>=120u?255u:t*255u/120u;drawn=0;}
-        if(!drawn || rf_xbox_menu_redraw_due()){status=rf_xbox_ps2_mp_name_frame(player_mp_name,row,col,done,level);if(status)return status;drawn=1;}
+        if(!drawn || rf_xbox_menu_redraw_due()){status=rf_xbox_ps2_mp_name_frame(players==2?player+1:0,player_mp_name,row,col,done,level);if(status)return status;drawn=1;}
         if(status || !rf_xbox_input_connected() || rf_xbox_input_connection_lost()){Sleep(10);continue;}
-        pressed=level<255?0:rf_xbox_input_menu_pressed();
+        status=player_ps2_pressed(player,&pressed);if(status)return status;
+        if(level<255)pressed=0;
         if(!done){
             unsigned char was=rf_xbox_ps2_mp_name_char(row,col);
             if(pressed&RF_XBOX_MENU_UP){row=(row+5)%6;drawn=0;rf_xbox_menu_audio_highlight(RF_XBOX_MENU_AUDIO_CATEGORY);}
@@ -854,6 +874,17 @@ static int player_ps2_name(uint32_t *accepted)
         Sleep(10);
     }
 }
+/* The name screens in order; last starts at the last player's (coming back
+ * from CHARACTER). *accepted 0: back out of the first one. */
+static int player_ps2_names(uint32_t players,uint32_t last,uint32_t *accepted)
+{
+    uint32_t player=last?players-1:0,named;int status;*accepted=0;
+    for(;;){
+        status=player_ps2_name(player,players,&named);if(status)return status;
+        if(named){if(++player==players){*accepted=1;return RF_OK;}}
+        else if(!player--)return RF_OK;
+    }
+}
 /* The setup values persist between matches, as the PS2's globals do. */
 static rf_xbox_ps2_multi player_mp_setup;static uint32_t player_mp_setup_ready;
 /* MP OPTIONS entry (1ec310): selection 0; the bots entry kept only while
@@ -869,28 +900,21 @@ static void player_ps2_options_enter(rf_xbox_ps2_multi *m,uint32_t *saved_skill)
  * ENVIRONMENT (0x16, 26a970) and MP OPTIONS (0x15, 1ebeb0), each fading
  * in over 120 ms (1e2230(0x78)) with no input until it ends. Triangle
  * (Y) steps back a screen. */
-#define PLAYER_MP_CHOOSE_MODE 0
 static int player_ps2_multi(uint32_t *start,uint32_t options)
 {
     rf_xbox_ps2_multi m;uint32_t drawn=0,fade=GetTickCount(),saved_skill=0;int status;
     if(!player_mp_setup_ready){
         /* PS2 defaults 1ddb20: 2 bots, skill 2, 15 kills, 15 minutes. */
         memset(&player_mp_setup,0,sizeof(player_mp_setup));
-        rf_xbox_ps2_multi_indices(&player_mp_setup,2,2,15,15);player_mp_setup_ready=1;
+        rf_xbox_ps2_multi_indices(&player_mp_setup,2,2,15,15);player_mp_setup.players=1;player_mp_setup.second_character=1;player_mp_setup_ready=1;
     }
-    m=player_mp_setup;m.loading=0;m.name=player_mp_name;m.level=255;
+    m=player_mp_setup;m.loading=0;m.name=player_mp_names[0];m.second_name=player_mp_names[1];m.player=0;m.level=255;
     /* options: straight to MP OPTIONS (state 0x15, from MP STATS). */
     if(options){m.step=RF_XBOX_PS2_MP_SETUP;player_ps2_options_enter(&m,&saved_skill);m.level=0;}
-    else{m.step=RF_XBOX_PS2_MP_MODE;m.selection=1;}
+    else{m.step=RF_XBOX_PS2_MP_MODE;m.selection=0;}
+    m.second_ready=rf_xbox_input_second_connected();
     *start=0;
 #define PLAYER_MP_STEP(next) do{m.step=(next);m.level=0;fade=GetTickCount();drawn=0;}while(0)
-    if(!PLAYER_MP_CHOOSE_MODE && m.step==RF_XBOX_PS2_MP_MODE){
-        /* 1e3d10's Player vs. Bots path: PLAYER NAME first; back returns to the main menu. */
-        uint32_t named;
-        status=player_ps2_name(&named);if(status)return status;
-        if(!named)return RF_OK;
-        PLAYER_MP_STEP(RF_XBOX_PS2_MP_CHARACTER_STEP);
-    }
     for(;;){
         rf_scene_input input;uint32_t pressed;
         rf_xbox_menu_audio_poll();
@@ -899,14 +923,21 @@ static int player_ps2_multi(uint32_t *start,uint32_t options)
         if(m.level<255){uint32_t t=GetTickCount()-fade;m.level=t>=120u?255u:t*255u/120u;drawn=0;}
         if(!drawn || rf_xbox_menu_redraw_due()){status=rf_xbox_ps2_multi_frame(&m);if(status)return status;drawn=1;}
         if(status || !rf_xbox_input_connected() || rf_xbox_input_connection_lost()){Sleep(10);continue;}
-        pressed=m.level<255?0:rf_xbox_input_menu_pressed();
+        status=player_ps2_pressed(m.step==RF_XBOX_PS2_MP_CHARACTER_STEP?m.player:0,&pressed);if(status)return status;
+        if(m.level<255)pressed=0;
         if(m.step==RF_XBOX_PS2_MP_MODE){
             if(pressed&RF_XBOX_MENU_CANCEL){rf_xbox_menu_audio_select(RF_XBOX_MENU_AUDIO_CATEGORY);return RF_OK;}
-            if((pressed&RF_XBOX_MENU_ACCEPT) && m.selection==1){
+            uint32_t ready=rf_xbox_input_second_connected();
+            if(ready!=m.second_ready){m.second_ready=ready;if(!ready)m.selection=0;drawn=0;}
+            if((pressed&(RF_XBOX_MENU_UP|RF_XBOX_MENU_DOWN)) && m.second_ready){
+                m.selection^=1;drawn=0;rf_xbox_menu_audio_highlight(RF_XBOX_MENU_AUDIO_CATEGORY);
+            }
+            if(pressed&RF_XBOX_MENU_ACCEPT){
                 uint32_t named;
                 rf_xbox_menu_audio_select(RF_XBOX_MENU_AUDIO_CATEGORY);
-                /* 1e3d10: Player vs. Bots -> PLAYER NAME (0x17) first. */
-                status=player_ps2_name(&named);if(status)return status;
+                m.players=m.selection+1;m.player=0;
+                /* 1e3d10: PLAYER NAME (0x17) first, once per player. */
+                status=player_ps2_names(m.players,0,&named);if(status)return status;
                 if(named)PLAYER_MP_STEP(RF_XBOX_PS2_MP_CHARACTER_STEP);
                 drawn=0;
             }
@@ -914,24 +945,26 @@ static int player_ps2_multi(uint32_t *start,uint32_t options)
             /* 26c880 / 26a970: left/right wrap the list; cross goes on (one
              * human: CHARACTER straight to ENVIRONMENT); triangle back. */
             uint32_t row=m.step==RF_XBOX_PS2_MP_CHARACTER_STEP?RF_XBOX_PS2_MP_CHARACTER:RF_XBOX_PS2_MP_ENVIRONMENT;
+            uint32_t *value=row==RF_XBOX_PS2_MP_CHARACTER && m.player?&m.second_character:&m.values[row];
             uint32_t n=rf_xbox_ps2_multi_count(&m,row),right=!!(pressed&RF_XBOX_MENU_RIGHT);
             if((pressed&(RF_XBOX_MENU_LEFT|RF_XBOX_MENU_RIGHT)) && right!=!!(pressed&RF_XBOX_MENU_LEFT)){
-                m.values[row]=(m.values[row]+(right?1:n-1))%n;drawn=0;
+                *value=(*value+(right?1:n-1))%n;drawn=0;
                 rf_xbox_menu_audio_highlight(RF_XBOX_MENU_AUDIO_CATEGORY);
             }
             if(pressed&RF_XBOX_MENU_ACCEPT){
                 rf_xbox_menu_audio_select(RF_XBOX_MENU_AUDIO_CATEGORY);player_mp_setup=m;
-                if(row==RF_XBOX_PS2_MP_CHARACTER)PLAYER_MP_STEP(RF_XBOX_PS2_MP_ENVIRONMENT_STEP);
+                if(row==RF_XBOX_PS2_MP_CHARACTER && m.player+1<m.players){m.player=1;PLAYER_MP_STEP(RF_XBOX_PS2_MP_CHARACTER_STEP);}
+                else if(row==RF_XBOX_PS2_MP_CHARACTER){m.player=0;PLAYER_MP_STEP(RF_XBOX_PS2_MP_ENVIRONMENT_STEP);}
                 else{PLAYER_MP_STEP(RF_XBOX_PS2_MP_SETUP);player_ps2_options_enter(&m,&saved_skill);}
             }else if(pressed&RF_XBOX_MENU_BACK){
                 rf_xbox_menu_audio_select(RF_XBOX_MENU_AUDIO_CATEGORY);player_mp_setup=m;
-                if(row==RF_XBOX_PS2_MP_ENVIRONMENT)PLAYER_MP_STEP(RF_XBOX_PS2_MP_CHARACTER_STEP);
+                if(row==RF_XBOX_PS2_MP_ENVIRONMENT){m.player=m.players-1;PLAYER_MP_STEP(RF_XBOX_PS2_MP_CHARACTER_STEP);}
+                else if(m.player){m.player=0;PLAYER_MP_STEP(RF_XBOX_PS2_MP_CHARACTER_STEP);}
                 else{
                     uint32_t named;
-                    status=player_ps2_name(&named);if(status)return status;
+                    status=player_ps2_names(m.players,1,&named);if(status)return status;
                     if(named)PLAYER_MP_STEP(RF_XBOX_PS2_MP_CHARACTER_STEP);
-                    else if(!PLAYER_MP_CHOOSE_MODE)return RF_OK;
-                    else{m.step=RF_XBOX_PS2_MP_MODE;m.selection=1;m.level=255;}
+                    else{m.step=RF_XBOX_PS2_MP_MODE;m.selection=m.players-1;m.level=255;}
                     drawn=0;
                 }
             }
@@ -977,7 +1010,16 @@ static int player_ps2_multi(uint32_t *start,uint32_t options)
                 strcpy(player_mp_selection,"levelsm.vpp");
                 strncpy(player_mp_selection+64,rf_xbox_ps2_multi_level(m.values[RF_XBOX_PS2_MP_ENVIRONMENT]),63);
                 rf_xbox_ps2_multi_rules(&m,&rf_scene_mp_bots,&rf_scene_mp_kill_limit,&rf_scene_mp_time_limit);
-                memcpy(rf_scene_mp_player_name,player_mp_name,sizeof(rf_scene_mp_player_name));
+                memcpy(rf_scene_mp_player_name,player_mp_names[0],sizeof(rf_scene_mp_player_name));
+                rf_scene_mp_players=m.players;
+                if(m.players==2){
+                    const char *skin,*entity=rf_xbox_ps2_multi_character(m.second_character,&skin);
+                    memcpy(rf_scene_mp_second_name,player_mp_names[1],sizeof(rf_scene_mp_second_name));
+                    if(!rf_scene_mp_player_name[0])strcpy(rf_scene_mp_player_name,"Player 1");
+                    if(!rf_scene_mp_second_name[0])strcpy(rf_scene_mp_second_name,"Player 2");
+                    memset(rf_scene_mp_second_class,0,32);memset(rf_scene_mp_second_skin,0,32);
+                    strncpy(rf_scene_mp_second_class,entity,31);strncpy(rf_scene_mp_second_skin,skin,31);
+                }
                 {const char *skin;const char *entity=rf_xbox_ps2_multi_character(m.values[RF_XBOX_PS2_MP_CHARACTER],&skin);
                  memset(rf_scene_mp_player_class,0,32);memset(rf_scene_mp_player_skin,0,32);
                  strncpy(rf_scene_mp_player_class,entity,31);strncpy(rf_scene_mp_player_skin,skin,31);}
@@ -1233,7 +1275,7 @@ static int player_frontend(uint32_t ended,int session_status,char saved_level[64
                 status=rf_xbox_ps2_multi_frame(&m);
             }else if(kind==12){
                 /* PLAYER NAME with a sample name, cursor on row arg / 3. */
-                status=rf_xbox_ps2_mp_name_frame("Parker",arg%6,arg&1?12:2,0,255);
+                status=rf_xbox_ps2_mp_name_frame(0,"Parker",arg%6,arg&1?12:2,0,255);
             }else if(kind==11){
                 /* Sample values for the layout only. */
                 rf_scene_mp_stats_row rows[16];uint32_t k;memset(rows,0,sizeof(rows));
@@ -1248,11 +1290,11 @@ static int player_frontend(uint32_t ended,int session_status,char saved_level[64
         Sleep(30);
     }
 #endif
-    {char last_selection[sizeof(player_mp_selection)];uint32_t last_rules[3]={rf_scene_mp_bots,rf_scene_mp_kill_limit,rf_scene_mp_time_limit};
+    {char last_selection[sizeof(player_mp_selection)];uint32_t last_rules[4]={rf_scene_mp_bots,rf_scene_mp_kill_limit,rf_scene_mp_time_limit,rf_scene_mp_players};
     uint32_t stats=player_mp_stats_count;
     memcpy(last_selection,player_mp_selection,sizeof(last_selection));player_mp_stats_count=0;
     memset(player_mp_selection,0,sizeof(player_mp_selection));
-    rf_scene_mp_bots=rf_scene_mp_kill_limit=rf_scene_mp_time_limit=0;
+    rf_scene_mp_bots=rf_scene_mp_kill_limit=rf_scene_mp_time_limit=0;rf_scene_mp_players=1;
     status=rf_xbox_input_open();if(status)goto frontend_close;input_owned=1;
     rf_xbox_input_set_paused(1);
     if(stats && ps2 && !session_status){
@@ -1262,7 +1304,7 @@ static int player_frontend(uint32_t ended,int session_status,char saved_level[64
         if(choice==PLAYER_MP_STATS_REPLAY){
             /* 2ac534 = 1, state 4: the same level and rules again. */
             memcpy(player_mp_selection,last_selection,sizeof(player_mp_selection));
-            rf_scene_mp_bots=last_rules[0];rf_scene_mp_kill_limit=last_rules[1];rf_scene_mp_time_limit=last_rules[2];
+            rf_scene_mp_bots=last_rules[0];rf_scene_mp_kill_limit=last_rules[1];rf_scene_mp_time_limit=last_rules[2];rf_scene_mp_players=last_rules[3];
             ++rf_xbox_frontend_diagnostic[1];rf_xbox_frontend_diagnostic[0]=2;status=RF_OK;goto frontend_close;
         }
         if(choice==PLAYER_MP_STATS_OPTIONS){
@@ -1345,7 +1387,7 @@ static int player_frontend(uint32_t ended,int session_status,char saved_level[64
                          * and then to L1S1, as on the PC. No bots, no match rules. */
                         memset(player_mp_selection,0,sizeof(player_mp_selection));
                         strcpy(player_mp_selection,"levels1.vpp");strcpy(player_mp_selection+64,"train01.rfl");
-                        rf_scene_mp_bots=rf_scene_mp_kill_limit=rf_scene_mp_time_limit=0;
+                        rf_scene_mp_bots=rf_scene_mp_kill_limit=rf_scene_mp_time_limit=0;rf_scene_mp_players=1;
                         status=player_frontend_present(RF_SCENE_FRONTEND_LOADING,RF_OK,page,selection,difficulty,
                             RF_SCENE_FRONTEND_LOAD_READY,RF_OK);
                         if(!status){++rf_xbox_frontend_diagnostic[1];rf_xbox_frontend_diagnostic[0]=2;}
@@ -1451,6 +1493,7 @@ static int player_session_ended_draw(void)
 static int player_mp_end(void *context,uint32_t frame,rf_scene_input *input)
 {
     uint32_t start=GetTickCount(),pressed_at=0,full_at=0,now;float prompt=0,last=0,t,fade=1;int shown;
+    rf_scene_split_view=0; /* the results use the whole screen; the scene ends here */
     rf_xbox_mp_results_open();
     for(;;){
         /* The game loop no longer runs: service its audio here so the
@@ -1482,12 +1525,13 @@ static int player_pause_menu_body(void *context,uint32_t frame,rf_scene_input *i
  * PAUSED, popup, options frame) for its whole lifetime; Options reuses it. */
 static int player_pause_menu(void *context,uint32_t frame,rf_scene_input *input)
 {
-    int status,closed;uint32_t owned=0;
+    int status,closed;uint32_t owned=0,split=rf_scene_split_view;
+    rf_scene_split_view=0; /* two-player: the menu owns the whole screen */
     /* Without the PS2 set (e.g. too little memory) the plain pause runs. */
     if(rf_xbox_ps2_available() && !rf_xbox_menu_open())owned=1;
     status=player_pause_menu_body(context,frame,input);
     if(owned){closed=rf_xbox_menu_close();if(!status)status=closed;}
-    return status;
+    rf_scene_split_view=split;return status;
 }
 static int player_pause_menu_body(void *context,uint32_t frame,rf_scene_input *input)
 {
@@ -1533,9 +1577,9 @@ static int player_pause_menu_body(void *context,uint32_t frame,rf_scene_input *i
            (pressed&(RF_XBOX_MENU_UP|RF_XBOX_MENU_DOWN|RF_XBOX_MENU_LEFT|RF_XBOX_MENU_RIGHT))){
             uint32_t direction=(pressed&RF_XBOX_MENU_LEFT)?0:(pressed&RF_XBOX_MENU_RIGHT)?1:
                 (pressed&RF_XBOX_MENU_UP)?2:3;
-            selection=rf_xbox_ps2_pause_item(rf_xbox_ps2_slot_neighbor(rf_xbox_ps2_pause_slot(selection),direction));
             /* Multiplayer: OPTIONS and QUIT only; any direction swaps them. */
             if(rf_scene_mp[0])selection=selection==RF_SCENE_SESSION_OPTIONS?RF_SCENE_SESSION_EXIT:RF_SCENE_SESSION_OPTIONS;
+            else selection=rf_xbox_ps2_pause_item(rf_xbox_ps2_slot_neighbor(rf_xbox_ps2_pause_slot(selection),direction));
             unavailable=0;continue;
         }
         if(!confirm && (pressed&(RF_XBOX_MENU_UP|RF_XBOX_MENU_DOWN))){
@@ -1673,7 +1717,7 @@ static int player_poll_paced(void *context,uint32_t frame,rf_scene_input *input)
         {uint32_t kind=0;
             /* Updates may cover two 60ths: act on the first update at or past each frame. */
             if(quick_action_next<quick_action_count&&quick_action_frame[quick_action_next]<=campaign_total_frames)kind=quick_action_kind[quick_action_next++];
-            rf_scene_save_button(kind==1);rf_scene_load_button(kind==2);}
+            rf_scene_save_button(kind==1);rf_scene_load_button(kind==2);rf_scene_mark_button(kind==3);}
         memset(input,0,sizeof(*input));
         /* Paced updates may cover several 60ths, so frame and record counts part. */
         int status=!player_pacing && rf_tick_frames_next==1 && pacing_mode==RF_FRAME_RATE_60 && frame+campaign_scene_start!=rf_player_replay_diagnostic[2]?RF_FORMAT:
@@ -2170,10 +2214,11 @@ static int scene_preview(rf_level *level,rf_preview_mesh *mesh)
         {FILE *god_file=tester_profile?NULL:fopen("D:\\crash-god.flag","rb");rf_scene_crash_god=god_file!=NULL;if(god_file)fclose(god_file);}
         {FILE *bot_file=tester_profile?NULL:fopen("D:\\crash-bot.flag","rb");rf_scene_crash_bot=bot_file!=NULL;if(bot_file)fclose(bot_file);}
         {FILE *swap_file=tester_profile?NULL:fopen("D:\\player-swap-test.flag","rb");rf_scene_player_swap_test=swap_file!=NULL;if(swap_file)fclose(swap_file);}
+        {extern uint32_t rf_scene_human_face_test;FILE *face_file=tester_profile?NULL:fopen("D:\\human-face.flag","rb");rf_scene_human_face_test=0;if(face_file){int c=fgetc(face_file);rf_scene_human_face_test=c=='2'?2u:1u;fclose(face_file);}}
         {FILE *split_file=tester_profile?NULL:fopen("D:\\split-test.flag","rb");rf_scene_split_test=split_file!=NULL;if(split_file)fclose(split_file);}
         /* A two-player match runs at 480; a one-player level returns to the
          * player's setting. Only changes when the mode differs. */
-        ++rf_xbox_video_two_player[0];video_mode_open_for(rf_scene_split_test);
+        ++rf_xbox_video_two_player[0];video_mode_open_for(rf_scene_split_test || rf_scene_mp_players==2);
         {FILE *hold_file=tester_profile?NULL:fopen("D:\\crash-hold.flag","rb");unsigned char mode=0;rf_scene_crash_hold=0;rf_scene_crash_hold_enabled=0;
          if(hold_file){if(fread(&mode,1,1,hold_file)==1)rf_scene_crash_hold_enabled=mode;fclose(hold_file);}}
         FILE *point_file=tester_profile?NULL:fopen("D:\\crash-aim-point.bin","rb");
@@ -2273,7 +2318,7 @@ static int scene_preview(rf_level *level,rf_preview_mesh *mesh)
             campaign_npc_drop_uid=words[0];campaign_npc_drop_speed=speed;campaign_npc_drop_frame=words[2];}
     }
     {FILE *actions=fopen("D:\\campaign-quick-actions.bin","rb");
-     quick_actions_reset();
+     quick_actions_reset();rf_scene_mark_sink=player_mark_store;
      if(actions){int invalid=quick_actions_read(actions);
          fclose(actions);if(invalid)return RF_FORMAT;}}
     {FILE *fixture=fopen("D:\\campaign-single-fire.bin","rb");
@@ -2425,6 +2470,7 @@ static int scene_preview(rf_level *level,rf_preview_mesh *mesh)
         if(limit && replay_position()>=limit){player_input_close();return RF_RANGE;}
         /* Off 60, the recording's end (not a 60ths count) closes the session. */
         rf_scene_set_input(player_poll_paced,NULL,limit && pacing_mode==RF_FRAME_RATE_60?limit-campaign_total_frames:0);
+        rf_scene_set_second_input(player_replay?NULL:rf_xbox_input_poll_second);
         if(player_pacing && !player_replay)rf_scene_set_player_feedback_sink(rf_xbox_input_player_feedback,NULL);
         rf_scene_actor_turn_enabled=rf_scene_actor_look_enabled=rf_scene_actor_eye_enabled=1;
         actor_follow_preview=rf_scene_actor_live_enabled=actor_body_preview=1;rf_scene_actor_drive(1);
@@ -2577,7 +2623,11 @@ volatile uint32_t rf_fp_control_diagnostic[5]; /* entry, main, pre-effects, post
 static void record_fp_control(unsigned slot)
 {
     uint16_t control;
+#if defined(_MSC_VER) && !defined(__clang__)
+    __asm { fnstcw control }
+#else
     __asm__ volatile("fnstcw %0" : "=m"(control));
+#endif
     rf_fp_control_diagnostic[slot]=control;
 }
 void WinMainCRTStartup(void);
@@ -2807,6 +2857,11 @@ static int player_campaign_run(const char *saved_level)
                 /* Optional: character class and skin, 32 bytes each. */
                 char who[64];if(fread(who,1,64,mp)==64){memcpy(rf_scene_mp_player_class,who,31);rf_scene_mp_player_class[31]=0;
                     memcpy(rf_scene_mp_player_skin,who+32,31);rf_scene_mp_player_skin[31]=0;}}fclose(mp);}
+            /* Two-player match: the second human's name, class and skin. */
+            rf_scene_mp_players=1;mp=fopen("D:\\mp-second.bin","rb");
+            if(mp){char second[96];if(fread(second,1,96,mp)==96){
+                second[31]=second[63]=second[95]=0;strcpy(rf_scene_mp_second_name,second);strcpy(rf_scene_mp_second_class,second+32);
+                strcpy(rf_scene_mp_second_skin,second+64);if(!rf_scene_mp_player_name[0])strcpy(rf_scene_mp_player_name,"Player 1");rf_scene_mp_players=2;}fclose(mp);}
         }
         player_ps2_damage_load();
         if(result==RF_OK && !cold_load) {
@@ -2915,7 +2970,6 @@ campaign_load_section:
                     memcpy(&bits, &level.player_position[i], sizeof(bits));
                     rf_diagnostic[13 + i] = bits;
                 }
-                if(!campaign_total_frames)debugPrint("%s: %u sections, %u bytes\n", level.name, level.section_count, level.entry.size);
                 OutputDebugStringA("RF_LEVEL_DIRECTORY_VALIDATED\n");
                 rf_xbox_load_stage=2;
                 result = rf_geometry_open(&resident_geometry, &level, 8u * 1024u * 1024u);rf_xbox_reload_ms[3]=GetTickCount();
@@ -2934,7 +2988,6 @@ campaign_load_section:
                     rf_geometry_vertex(&resident_geometry, resident_geometry.vertices - 1, vertex);
                     for (i = 0; i < 3; ++i) { uint32_t bits; memcpy(&bits, &vertex[i], 4); rf_diagnostic[27 + i] = bits; }
                     rf_diagnostic[30] = resident_geometry.bytes - resident_geometry.tail_offset - 4;
-                    if(!campaign_total_frames)debugPrint("Geometry: %u vertices, %u faces, %u bytes\n", resident_geometry.vertices, resident_geometry.faces, resident_geometry.allocated_bytes);
                     {
                         rf_preview_mesh mesh={0};uint32_t scene_mode=tester_profile;FILE *scene_flag;
                         rf_xbox_load_stage=3;result = collision_check(&level);rf_xbox_reload_ms[4]=GetTickCount();
@@ -2999,6 +3052,7 @@ campaign_load_section:
                     if(result==RF_OK)memcpy(rf_xbox_transition_target,next.level,sizeof(rf_xbox_transition_target));
                     if(result==RF_OK && !fresh && next.uid!=campaign_forced_exit_uid) {
                         step=4;result=rf_level_transition_place(&next,&level,departing_position,departing_orientation);
+                        if(result==RF_OK || result==RF_NOT_FOUND)rf_scene_vehicle_carry_place(&level,&next,departing_position,result==RF_OK);
                         if(result==RF_NOT_FOUND)result=RF_OK;
                     }
                     if(result==RF_OK && !fresh && campaign_return_place){step=5;result=rf_scene_stage_item(&level,campaign_return_item_uid);campaign_return_place=0;}
@@ -3043,24 +3097,19 @@ int main(void)
       if(test){fclose(test);rf_xbox_particle_pixel_test();for(;;)Sleep(1000);} }
 
     memory.Length = sizeof(memory);
-    if(tester_profile){
-        debugPrint("Red Faction reconstruction - tester campaign\n");
-        debugPrint("Stock 64 MiB. Choose New Game for Live Mines.\n");
-    }else{
-        debugPrint("Red Faction reconstruction - archive diagnostic\n");
-        debugPrint("Not a playable game. Stock 64 MiB target.\n");
-    }
+    /* No start-up text: the loading wheel turns until the first picture. Only
+     * a start that cannot go on writes on the screen. */
+    rf_xbox_boot_wheel_start();
     if (NT_SUCCESS(MmQueryStatistics(&memory))) {
         rf_diagnostic[3] = memory.TotalPhysicalPages;
         rf_diagnostic[4] = memory.AvailablePages;
-        debugPrint("Physical pages: %lu; available: %lu\n", memory.TotalPhysicalPages, memory.AvailablePages);
         if(tester_profile && memory.TotalPhysicalPages!=16384){
             rf_diagnostic[2]=0x80000100u|(uint32_t)(-RF_RANGE);
-            debugPrint("Tester profile requires stock 64 MiB RAM.\n");for(;;)Sleep(1000);
+            rf_xbox_boot_wheel_stop();debugPrint("Tester profile requires stock 64 MiB RAM.\n");for(;;)Sleep(1000);
         }
     }else if(tester_profile){
         rf_diagnostic[2]=0x80000100u|(uint32_t)(-RF_IO);
-        debugPrint("Unable to verify tester memory configuration.\n");for(;;)Sleep(1000);
+        rf_xbox_boot_wheel_stop();debugPrint("Unable to verify tester memory configuration.\n");for(;;)Sleep(1000);
     }
     OutputDebugStringA("RF_DIAGNOSTIC_BOOT\n");
     rf_ram_log_sample(1);
@@ -3074,12 +3123,11 @@ int main(void)
         rf_diagnostic[5] = archive.count;
         rf_diagnostic[6] = archive.length;
         rf_diagnostic[7] = rf_filename_checksum("tables.vpp");
-        debugPrint("tables.vpp: %u files, %u bytes\n", archive.count, archive.length);
         OutputDebugStringA("RF_VPP_VALIDATED\n");
         rf_vpp_close(&archive);
         rf_diagnostic[2] = 2;
     } else {
-        debugPrint("tables.vpp unavailable or invalid: %d\n", result);
+        rf_xbox_boot_wheel_stop();debugPrint("tables.vpp unavailable or invalid: %d\n", result);
         OutputDebugStringA("RF_VPP_FAILED\n");
         rf_diagnostic[2] = 0x80000000u | (uint32_t)(-result);
     }

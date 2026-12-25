@@ -24,9 +24,10 @@ static int music_header(rf_music_stream *s)
             s->format=u16(fmt);s->source_rate=u32(fmt+4);
             if(s->format==2){
                 /* Keep the installed ADPCM format and coefficient rules exact. */
-                if(length!=50||u16(fmt+2)!=2||s->source_rate!=22050||
-                   u16(fmt+12)!=1024||u16(fmt+14)!=4||u16(fmt+16)!=32||
-                   u16(fmt+18)!=1012||u16(fmt+20)!=7)return RF_FORMAT;
+                s->block_bytes=u16(fmt+12);s->block_frames=u16(fmt+18);
+                if(length!=50||u16(fmt+2)!=2||(s->source_rate!=22050&&s->source_rate!=44100)||
+                   (s->block_bytes!=1024&&s->block_bytes!=2048)||u16(fmt+14)!=4||u16(fmt+16)!=32||
+                   s->block_frames!=s->block_bytes-12||u16(fmt+20)!=7)return RF_FORMAT;
                 for(i=0;i<7;i++){
                     s->coefficients[i][0]=s16(fmt+22+i*4);
                     s->coefficients[i][1]=s16(fmt+24+i*4);
@@ -53,15 +54,15 @@ static int music_header(rf_music_stream *s)
         s->total_frames=s->data_bytes/4;return RF_OK;
     }
     if(!seen_fact||!s->total_frames||
-       !s->data_bytes||s->data_bytes%1024||
-       (uint64_t)s->total_frames>(uint64_t)(s->data_bytes/1024)*1012||
-       s->total_frames<=((s->data_bytes/1024)-1)*1012)return RF_FORMAT;
+       !s->data_bytes||s->data_bytes%s->block_bytes||
+       (uint64_t)s->total_frames>(uint64_t)(s->data_bytes/s->block_bytes)*s->block_frames||
+       s->total_frames<=((s->data_bytes/s->block_bytes)-1)*s->block_frames)return RF_FORMAT;
     return RF_OK;
 }
 
 static uint32_t music_blocks(const rf_music_stream *s)
 {
-    return s->format==1?s->total_frames/1012u+!!(s->total_frames%1012u):s->data_bytes/1024u;
+    return s->format==1?s->total_frames/1012u+!!(s->total_frames%1012u):s->data_bytes/s->block_bytes;
 }
 
 static int music_pcm_block(rf_music_stream *s)
@@ -81,11 +82,11 @@ static int music_pcm_block(rf_music_stream *s)
 static int music_block(rf_music_stream *s)
 {
     static const uint16_t adaptation[16]={230,230,230,230,307,409,512,614,768,614,512,409,307,230,230,230};
-    unsigned char raw[1024];int32_t delta[2],one[2],two[2];uint32_t pred[2],i,c,frames,base;
+    unsigned char raw[2048];int32_t delta[2],one[2],two[2];uint32_t pred[2],i,c,frames,base;
     int status;
     if(s->format==1)return music_pcm_block(s);
-    if(s->block_index>=s->data_bytes/1024)return RF_NOT_FOUND;
-    status=rf_vpp_read(s->archive,&s->entry,s->data_offset+s->block_index*1024,raw,1024);if(status)return status;
+    if(s->block_index>=s->data_bytes/s->block_bytes)return RF_NOT_FOUND;
+    status=rf_vpp_read(s->archive,&s->entry,s->data_offset+s->block_index*s->block_bytes,raw,s->block_bytes);if(status)return status;
     ++s->block_index;
     for(c=0;c<2;c++){
         pred[c]=raw[c];if(pred[c]>=7)return RF_FORMAT;
@@ -93,7 +94,7 @@ static int music_block(rf_music_stream *s)
         one[c]=s16(raw+6+c*2);two[c]=s16(raw+10+c*2);
         s->decoded[c]=(int16_t)two[c];s->decoded[2+c]=(int16_t)one[c];
     }
-    for(i=0;i<1010;i++)for(c=0;c<2;c++){
+    for(i=0;i<s->block_frames-2;i++)for(c=0;c<2;c++){
         uint32_t nibble=c?(raw[14+i]&15u):(raw[14+i]>>4);
         int32_t signed_nibble=nibble<8?(int32_t)nibble:(int32_t)nibble-16;
         int32_t value=(one[c]*s->coefficients[pred[c]][0]+two[c]*s->coefficients[pred[c]][1])/256;
@@ -102,8 +103,8 @@ static int music_block(rf_music_stream *s)
         {int64_t next=(int64_t)delta[c]*adaptation[nibble]/256;
          delta[c]=(int32_t)(next>268435455?268435455:next<16?16:next);}
     }
-    base=(s->block_index-1)*1012;frames=s->total_frames-base;
-    s->decoded_frames=frames<1012?frames:1012;s->decoded_at=0;return RF_OK;
+    base=(s->block_index-1)*s->block_frames;frames=s->total_frames-base;
+    s->decoded_frames=frames<s->block_frames?frames:s->block_frames;s->decoded_at=0;return RF_OK;
 }
 
 static int music_next(rf_music_stream *s,int16_t out[2])

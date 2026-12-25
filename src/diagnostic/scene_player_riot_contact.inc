@@ -66,6 +66,9 @@ static int scene_player_riot_melee_contact(scene_stream *stream,
     }
     position=eye;
 
+    {uint32_t hit; /* two-player: the other human */
+     status=scene_human_ray_damage(stream,frame,position,delta,1,damage,kind,contact->source,&hit);if(status)return status;
+     if(hit){combat_sound("Riot Impact Flesh",end);++rf_scene_riot[4];return RF_OK;}}
     /* Original body-before-shield selection, including strictly-nearer ties. */
     for(i=0;i<campaign_npc_body_count;i++) {
         campaign_npc_body *npc=campaign_npc_bodies+i;

@@ -100,7 +100,9 @@ static int scene_world_vehicle_prepare_accounted(scene_stream *stream,const scen
            physics.sphere_count>8)return RF_NOT_FOUND;
         status=scene_submarine_water_body_path(motion,physics.collision,physics.sphere_count,
             pairs.vehicle.position,pairs.vehicle.basis,pairs.vehicle.position,pairs.vehicle.basis,&wet);
-        if(status||!wet)return status?status:RF_NOT_FOUND;
+        if(status)return status;
+        /* An empty submarine may be parked out of the water (L10S4 7010). */
+        if(!wet&&record->value.vehicle.player_occupied)return RF_NOT_FOUND;
         if(record->value.vehicle.player_occupied){
             if(player->placement.count>8)return RF_RANGE;
             for(i=0;i<player->placement.count;i++){

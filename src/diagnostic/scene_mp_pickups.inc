@@ -163,11 +163,20 @@ static float scene_mp_attack_range(uint32_t slot)
 }
 /* A new body starts with no attackers. */
 static void scene_mp_respawned_slot(uint32_t slot){if(slot<SCENE_MP_BOTS)scene_mp_attacker_count[slot]=0;}
+/* Port rule (user request, December 22), not PS2: bots start friendly to each
+ * other (affiliation 0, table 28e750), so with every human dead nobody would
+ * have a target. Until a human is back all bots are hostile to each other. */
+static uint32_t scene_mp_humans_dead(void)
+{
+    scene_human_ref other;
+    if(campaign_player_object.view && campaign_player_damage.state.effects.health>0)return 0;
+    return !(scene_player2_live && scene_human_get(rf_scene_player_context[0]&1u?0:1,&other) && other.health>0);
+}
 static int scene_mp_choose_target(scene_stream *stream,uint32_t slot,uint32_t frame,const float player_eye[3])
 {
     static const float scale[4]={1.0f,.8f,.6f,.4f};
     campaign_npc_body *self=campaign_npc_bodies+slot;uint32_t i,k,best_handle=0,human_chosen=0,seen=0;float best=25.0f;int status;
-    uint32_t self_aff=self->damage.effects.affiliation&3;
+    uint32_t self_aff=self->damage.effects.affiliation&3,humans_dead=scene_mp_humans_dead();
     ++rf_scene_mp_targets[0];
     /* Two-player: both humans are candidates (the second after the first). */
     for(i=0;i<=campaign_npc_body_count+1;i++){
@@ -186,7 +195,7 @@ static int scene_mp_choose_target(scene_stream *stream,uint32_t slot,uint32_t fr
             if(i==slot || !o->registration.view || o->damage.effects.health<=0 || (o->object_flags&2) || o->ai_mode.action_280==1)continue;
             pos=o->body.state.position;eye=o->eye_position;handle=o->registration.handle;aff=o->damage.effects.affiliation&3;
         }
-        hostile=scene_mp_hostile[self_aff*4+aff];
+        hostile=scene_mp_hostile[self_aff*4+aff] || (!human && humans_dead);
         for(a=0;!hostile && a<scene_mp_attacker_count[slot];a++)hostile=scene_mp_attackers[slot][a]==handle;
         if(!hostile)continue;
         for(k=0;k<3;k++){dir[k]=pos[k]-self->body.state.position[k];d+=dir[k]*dir[k];}

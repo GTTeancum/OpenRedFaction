@@ -12,9 +12,10 @@ static uint32_t campaign_enemy_mode_admits(const campaign_npc_body *owner,
     uint32_t target_moving,uint32_t gunshot)
 {
     int32_t action=owner->ai_mode.action_280;
-    /* Multiplayer path steps re-run the target choice (PS2 1373c0 -> 12b580). */
-    if(action==4 && owner->script_move.active && !owner->combat_scripted &&
-       owner->script_move.origin!=SCENE_MOVE_ORIGIN_ACTOR_DEFAULT && !rf_scene_mp[0])return 0;
+    /* Waypoint orders keep scanning (4059f0 -> 403a80). Goto_Player does not:
+     * mode 10 (404dc0) only tests its own arrival, and is no listener. */
+    if(owner->script_move.active && owner->script_move.follow==1 && !owner->combat_alert &&
+       !owner->combat_scripted && !rf_scene_mp[0])return 0;
     if(action==14)return 0; /* Dedicated medic scheduler, including idle speech/clip ownership. */
     if(action==1)return 0; /* Catatonic remains inert even when shot/noise alerts it. */
     if(action==11 && !owner->combat_alert && !owner->combat_scripted)
@@ -57,6 +58,7 @@ static int campaign_ai_mode_apply(campaign_npc_body *owner,int32_t action,int32_
     /* Both fields represent original entity+520 (AI-relative+280). Keep
      * animation, pain and death consumers in sync with combat scheduling. */
     owner->view.action_520=next.action_280;
+    scene_npc_sleep_mode(owner,action==1);
     ++rf_scene_ai_mode_publication[0];rf_scene_ai_mode_publication[1]+=next.action_280==1;
     rf_scene_ai_mode_publication[2]=(uint32_t)next.action_280;
     rf_scene_ai_mode_publication[3]=(uint32_t)owner->view.action_520;

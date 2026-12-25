@@ -252,6 +252,7 @@ static int scene_vehicle_switch_use(scene_stream *s,uint32_t *switched)
         scene_passive_vehicle *p=campaign_passive_vehicles+i;double d2=0;uint32_t source;rf_level_entity_spawn spawn;
         uint32_t candidate=p->resource_kind==3?1:p->resource_kind==4?2:p->resource_kind==5?3:p->resource_kind==0?4:p->resource_kind==1?5:0;
         if(scene_use_edge.prepared&&p->handle!=scene_use_edge.selected)continue;
+        if(scene_vehicle_manned(p->uid))continue;
         const scene_vehicle_profile_pack *candidate_pack=NULL;
         const scene_driller_resources *candidate_resource=s->driller;
         scene_npc_seat_binding *candidate_driver=NULL;

@@ -29,7 +29,7 @@ typedef struct scene_world_environment_stage {
     rf_level_navigation_node *navigation;uint32_t navigation_count,nav_count;
     rf_cutscene_runtime cutscene_before,cutscene_next;
     campaign_player_form_state form_before,form_next;
-    int32_t blackout_before,blackout_next;uint32_t support_uid,support_point_present;
+    int32_t blackout_before,blackout_next;uint32_t blackout_fade_before,blackout_fade_next;uint32_t support_uid,support_point_present;
     float support_point_velocity[3];
     uint32_t sight_before,sight_next,spread_before,spread_next;
     rf_scene_skybox_state skybox_before,skybox_next;
@@ -222,9 +222,12 @@ static inline int scene_world_environment_encode(const unsigned char identity[32
     memset(p,0,bytes);memcpy(p,"RFEN",4);scene_history_put(p+4,version);scene_history_put(p+8,bytes);
     scene_history_put(p+16,campaign_forces.count);scene_history_put(p+20,nav_count);memcpy(p+24,identity,32);
     if(campaign_blackout_deadline>=0){
-        status=rf_timer_remaining(campaign_blackout_deadline,now,&blackout_remaining);if(status)return status;
+        if(!(campaign_blackout_fade&SCENE_BLACKOUT_HOLD)){status=rf_timer_remaining(campaign_blackout_deadline,now,&blackout_remaining);if(status)return status;}
         if(blackout_remaining>30000)return RF_FORMAT;
-        if(blackout_remaining>0)scene_history_put(p+72,(uint32_t)blackout_remaining+1);
+        if(blackout_remaining<0)blackout_remaining=0;
+        /* Low half: milliseconds left plus one; high half: fade mode and length. */
+        if(blackout_remaining>0||campaign_blackout_fade)
+            scene_history_put(p+72,((uint32_t)blackout_remaining+1)|campaign_blackout_fade);
     }
     scene_history_put(p+76,support_uid);
     scene_history_put_float(p+56,scene_gravity.acceleration);
@@ -290,7 +293,8 @@ static inline int scene_world_environment_prepare_storage_accounted(const unsign
     if(bytes<80||memcmp(p,"RFEN",4)||scene_history_word(p+8)!=bytes||
        scene_history_word(p+12)!=scene_history_hash(p,bytes)||memcmp(p+24,identity,32))return RF_FORMAT;
     version=scene_history_word(p+4);if(version<1||version>9)return RF_FORMAT;
-    if((version<3&&(scene_history_word(p+72)||scene_history_word(p+76)))||scene_history_word(p+72)>30001||
+    if((version<3&&(scene_history_word(p+72)||scene_history_word(p+76)))||(scene_history_word(p+72)&65535u)>30001||(scene_history_word(p+72)>>20)>300||
+       (scene_history_word(p+72)&&!(scene_history_word(p+72)&65535u))||
        scene_history_word(p+76)==UINT32_MAX)return RF_FORMAT;
     count=scene_history_word(p+16);nav_count=scene_history_word(p+20);
     tail_bytes=(version>=6?SCENE_ENV_REPLAY_BYTES:0)+(version>=8?
@@ -341,6 +345,7 @@ static inline int scene_world_environment_prepare_storage_accounted(const unsign
     memcpy(s->monitor_next,campaign_monitor_bindings,sizeof(s->monitor_next));
     memcpy(s->monitor_next_words,rf_scene_monitor_bindings,sizeof(s->monitor_next_words));
     s->blackout_before=campaign_blackout_deadline;s->blackout_next=-1;
+    s->blackout_fade_before=campaign_blackout_fade;s->blackout_fade_next=scene_history_word(p+72)&~65535u;
     s->sight_before=campaign_enemy_sight_phase_offset;
     s->spread_before=campaign_enemy_spread_random.value;
     s->sight_next=version>=6?scene_history_word(p+tail_offset):0;
@@ -359,7 +364,7 @@ static inline int scene_world_environment_prepare_storage_accounted(const unsign
         }
     }
     if(scene_history_word(p+72)){
-        status=rf_timer_set(&s->blackout_next,now,(int32_t)scene_history_word(p+72)-1);if(status)goto fail;
+        status=rf_timer_set(&s->blackout_next,now,(int32_t)(scene_history_word(p+72)&65535u)-1);if(status)goto fail;
     }
     if(version>=3){status=rf_cutscene_checkpoint_decode(&campaign_cutscene_resources,now,
         p+80+count*SCENE_ENV_ROW+nav_count*SCENE_ENV_NAV_ROW,
@@ -444,7 +449,7 @@ static inline int scene_world_environment_validate(const scene_world_environment
         memcmp(s->monitor_before_words,rf_scene_monitor_bindings,sizeof(s->monitor_before_words))||
         memcmp(scene_environment_monitor_before((scene_world_environment_stage *)s),campaign_monitor_cameras,
             s->monitor_before_count*sizeof(scene_monitor_cameras))||
-        s->blackout_before!=campaign_blackout_deadline||
+        s->blackout_before!=campaign_blackout_deadline||s->blackout_fade_before!=campaign_blackout_fade||
         s->sight_before!=campaign_enemy_sight_phase_offset||
         s->spread_before!=campaign_enemy_spread_random.value)return RF_FORMAT;
     /* This seals the current game clock as well as the logical source owner.
@@ -485,7 +490,7 @@ static inline void scene_world_environment_assign(const scene_world_environment_
             s->monitor_count*sizeof(scene_monitor_cameras));
         ++campaign_monitor_epoch; /* Discard transient images; exact applied state is already staged. */
     }else campaign_monitor_restored();
-    campaign_blackout_deadline=s->blackout_next;
+    campaign_blackout_deadline=s->blackout_next;campaign_blackout_fade=s->blackout_fade_next;
     /* A quick-load can occur mid-session; the replay frame does not restart. */
     campaign_enemy_sight_phase_offset=(s->sight_next+30-
         (combat_frame==UINT32_MAX?0:combat_frame%30))%30;

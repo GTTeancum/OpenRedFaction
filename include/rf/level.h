@@ -218,6 +218,14 @@ int rf_level_entity_spawn_read(const rf_level_owned_entity *entity,rf_level_enti
  * following the two relationship strings; exactly1 starts vehicle lamps ON.
  * Validates the complete retained v180 span without changing spawn ABI. */
 int rf_level_entity_headlamp_read(const rf_level_owned_entity *entity,uint32_t *enabled);
+/* 464010: byte 12 of the 17 late switches sets +814 bit 0x80, the same bit the
+ * Never_Leave_Vehicle event sets: a player who boards it cannot step out. */
+int rf_level_entity_never_leave_read(const rf_level_owned_entity *entity,uint32_t *locked);
+/* A copy of the level's entity section with one extra visible, driverless,
+ * full-health vehicle: the first record of `class_name`, given `uid` and this
+ * pose. NOT_FOUND when the level has none. Caller frees *data. */
+int rf_level_entities_add_vehicle(const rf_level *level,const char *class_name,int32_t uid,
+    const float position[3],const float orientation[9],uint32_t locked,uint32_t budget,void **data,uint32_t *bytes);
 
 typedef struct rf_level_entity_ai {
     uint32_t enabled,mode,attack_style;int32_t fov_degrees;
@@ -237,6 +245,40 @@ typedef struct rf_level_entity_combat_range {uint32_t enabled;float range;} rf_l
  * bit2 ordinary Use/Timeout exclusion. No actor flags or gameplay mutation. */
 int rf_level_entity_chatter_flags_read(const rf_level_owned_entity *entity,uint32_t *flags);
 int rf_level_entity_combat_range_read(const rf_level_owned_entity *,rf_level_entity_combat_range *);
+/* 464884: first of the 17 v180 switches, actor810 bit100000: this actor runs
+ * its waypoint paths; without it 4270f0/4023b0 walk them. */
+int rf_level_entity_run_read(const rf_level_owned_entity *entity,uint32_t *run);
+/* 464010: heading limits in degrees (entity+550/+54c), the entity whose
+ * sighting sends this one after the player (+768) and the linked Alarm event
+ * (+76c); absent links are UINT32_MAX. Errors preserve the result. */
+typedef struct rf_level_entity_camera {
+    int32_t minimum_yaw,maximum_yaw;uint32_t alert_uid,event_uid;
+} rf_level_entity_camera;
+int rf_level_entity_camera_read(const rf_level_owned_entity *entity,rf_level_entity_camera *result);
+/* 464010 per-character behaviour switches, each set only when the authored
+ * byte is exactly 1 ("never leave" is any nonzero). Errors preserve the
+ * result. */
+enum rf_level_entity_switch {
+    RF_ENTITY_SWITCH_READY=1u,          /* 810|0x10, 7d0|1 */
+    RF_ENTITY_SWITCH_ONLY_PLAYER=2u,    /* 7d0|0x80 */
+    RF_ENTITY_SWITCH_HOLSTERED=4u,      /* 408f00: 7d0|0x300 */
+    RF_ENTITY_SWITCH_DEAF=8u,           /* 7d0|0x800 */
+    RF_ENTITY_SWITCH_IGNORE_TERRAIN=16u,/* 7d0|0x1000 */
+    RF_ENTITY_SWITCH_PERFECT_AIM=32u,   /* 814|4 */
+    RF_ENTITY_SWITCH_KEEP_CORPSE=64u,   /* 814|8 */
+    RF_ENTITY_SWITCH_NEVER_FLEE=128u,   /* 814|0x10 */
+    RF_ENTITY_SWITCH_NEVER_LEAVE=256u,  /* 814|0x80 */
+    RF_ENTITY_SWITCH_FADE_CORPSE=512u   /* 810|0x4000000 */
+};
+int rf_level_entity_switches_read(const rf_level_owned_entity *entity,uint32_t *switches);
+/* 464010: the last two strings name the clutter classes this character holds,
+ * left hand then right ("none" when empty). */
+int rf_level_entity_hands_read(const rf_level_owned_entity *entity,char result[2][RF_LEVEL_NAME_CAPACITY]);
+/* 464010 -> 416940: a named corpse pose means the character is placed dead,
+ * lying in the last frame of that action. Empty for living characters. */
+int rf_level_entity_corpse_pose_read(const rf_level_owned_entity *entity,char result[RF_LEVEL_NAME_CAPACITY]);
+/* "Cower from weapon" switch (entity+810 bit 0x800000). */
+int rf_level_entity_cower_read(const rf_level_owned_entity *entity,uint32_t *cower);
 
 /*464212/464225 ->46483c..464874: authored default waypoint name and mode.
  * Full retained-record validation, no ABI/hash change; preserves output on error. */

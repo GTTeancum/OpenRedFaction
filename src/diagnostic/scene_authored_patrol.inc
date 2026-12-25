@@ -89,11 +89,15 @@ static int scene_patrol_resources(uint32_t slot,const rf_entity_motion_selection
     const rf_entity_playback_model *m;const rf_entity_pose *pose;
     uint32_t skeleton,count=2,unique=0,cache[21];int32_t ids[21];uint64_t missing=0;int status;
     if(!selection||demand>1||!campaign_poses.items||slot>=campaign_npc_body_count||slot>=campaign_poses.count)return RF_RANGE;
+    /* A rigid model (admin_bot) has no clips to keep loaded. */
+    if(campaign_seeds.items&&campaign_seeds.items[slot].class_index<campaign_seeds.class_count&&
+       campaign_seeds.classes[campaign_seeds.items[slot].class_index].model_kind!=2)return RF_OK;
     skeleton=selection->mapping.skeleton;
     if(!campaign_playback_resources.models||!campaign_motion_catalog.models||
        skeleton>=campaign_playback_resources.model_count||skeleton>=campaign_motion_catalog.model_count)return RF_NOT_FOUND;
     m=campaign_playback_resources.models+skeleton;pose=campaign_poses.items+slot;
     ids[0]=selection->mapping.states[0];ids[1]=selection->mapping.states[2];
+    if(ids[1]<0)ids[1]=ids[0];
     if(!m->resources||!m->cache_ids||!campaign_motion_catalog.models[skeleton].items)return scene_patrol_failure(RF_FORMAT,__LINE__);
     if(demand){
         if(pose->skeleton!=skeleton||pose->playback.completion.active.count>16||pose->playback.completion.frozen||pose->playback.completion.active.freeze_slot!=-1)return RF_NOT_FOUND;
@@ -127,6 +131,16 @@ static int scene_patrol_resources(uint32_t slot,const rf_entity_motion_selection
     for(uint32_t j=0;j<count;j++){status=campaign_npc_motion_require(skeleton,(uint32_t)ids[j]);if(status)return scene_patrol_failure(status,__LINE__);}
     return RF_OK;
 }
+static uint32_t scene_patrol_mode(uint32_t slot)
+{return slot<16&&(campaign_modes[slot].index==1||campaign_modes[slot].index==3||scene_creature_mode(slot));}
+static uint32_t scene_patrol_class_admits(const rf_entity_seed_class *c)
+{
+    uint32_t f=c->physics.flags,walks;
+    if((f&(0x200u|0x400u|0x800u|0x1000u|0x2000u|0x100000u|0x400000u))||c->physics.use_kind==1||
+       !scene_patrol_mode(c->physics.movement_index))return 0;
+    walks=!scene_creature_mode(c->physics.movement_index);
+    return walks?(f&0x11u)==0x11u:c->model_kind==2;
+}
 static int scene_patrol_path_source(uint32_t index,rf_level_waypoint_path *path,uint32_t *mode)
 {
     rf_level_entity_ai ai;rf_level_waypoint_path found={0};
@@ -146,9 +160,9 @@ static int scene_patrol_path_source(uint32_t index,rf_level_waypoint_path *path,
     if(!campaign_seeds.items||!campaign_seeds.classes)return RF_RANGE;
     cls=campaign_seeds.items[index].class_index;if(cls>=campaign_seeds.class_count)return scene_patrol_failure(RF_FORMAT,__LINE__);
     {const rf_entity_seed_class *c=campaign_seeds.classes+cls;
-     if((c->physics.flags&0x20011u)!=0x20011u||(c->physics.flags&(0x200u|0x400000u))||
-        c->physics.use_kind==1||c->model_kind!=2||c->physics.movement_index>=16||
-        (campaign_modes[c->physics.movement_index].index!=1&&campaign_modes[c->physics.movement_index].index!=3))return RF_NOT_FOUND;}
+     /* 4270f0/407a50 patrol any class. Seats, turrets and cameras have their
+      * own owners; walkers need the walk and sentient flags. */
+     if(!scene_patrol_class_admits(c))return RF_NOT_FOUND;}
     /* A real authored seat or attachment is not an ordinary walking owner. */
     if(campaign_seeds.items[index].spawn.seat_host_uid!=-1)return RF_NOT_FOUND;
     status=rf_level_entity_ai_read(record,&ai);if(status)return scene_patrol_failure(status,__LINE__);
@@ -245,7 +259,7 @@ static uint32_t scene_patrol_dwell_owner(const campaign_npc_body *o)
         !o->script_once.count&&scene_waypoint_animation_owned(o)&&!o->scripted_physics_seen&&
         o->view.linked_handle==-1&&o->attachment_75c==-1&&!o->controller_handle&&
         !o->alarm.present&&!o->flight.entered&&!o->medic.pending&&
-        o->movement_slot<16&&(campaign_modes[o->movement_slot].index==1||campaign_modes[o->movement_slot].index==3);
+        o->movement_slot<16&&(scene_patrol_mode(o->movement_slot));
 }
 static int scene_patrol_dwell_route(const rf_campaign_actor_route *a,
     const rf_level_waypoint_path *path,uint32_t *reached)
@@ -270,7 +284,7 @@ static int scene_patrol_candidate(uint32_t slot,const rf_npc_checkpoint_record *
         if(r->script_animation.active!=1||r->script_animation.loop||r->script_animation.freeze||
            !r->animation_present||r->playback.completion.frozen||r->playback.completion.active.freeze_slot!=-1||
            r->flags&(2u|0x4000u)||!r->movement_present||r->movement_slot>=16||
-           (campaign_modes[r->movement_slot].index!=1&&campaign_modes[r->movement_slot].index!=3)||
+           !scene_patrol_mode(r->movement_slot)||
            r->ai_mode!=4||r->combat_alert||r->combat.active||r->look.active||r->shot_count||
            r->controller_uid||r->physics.present||r->ai_suppressed||r->alarm.present||
            r->flight.entered||r->guard_retreat.present||!r->move.active||r->move.follow)return scene_patrol_failure(RF_FORMAT,__LINE__);
@@ -280,7 +294,7 @@ static int scene_patrol_candidate(uint32_t slot,const rf_npc_checkpoint_record *
     status=scene_patrol_dwell_route(&r->route,&path,&node);if(status)return scene_patrol_failure(status,__LINE__);
     if(r->retired||r->dead_pose||r->health<=0||r->flags&(2u|0x4000u)||r->ai_mode!=4||
        !r->movement_present||r->movement_slot>=16||
-       (campaign_modes[r->movement_slot].index!=1&&campaign_modes[r->movement_slot].index!=3)||
+       !scene_patrol_mode(r->movement_slot)||
        r->controller_uid||r->physics.present||r->ai_suppressed||r->combat_alert||r->combat.active||
        r->look.active||r->shot_count||r->alarm.present||
        r->flight.entered||r->guard_retreat.present||!r->move.active||r->move.follow||
@@ -362,6 +376,21 @@ static int scene_patrol_complete_prepare(campaign_npc_body *owner,int32_t now,
     status=rf_entity_ai_set_action(next,4,UINT32_MAX,UINT32_MAX,(float)now,0,0);if(status)return scene_patrol_failure(status,__LINE__);
     return scene_patrol_resources(index,&owner->selection,1);
 }
+/* Walk (0) or run (1) for an accepted movement order: 4bab00/4babb0 take it
+ * from the event (4280b0/428030), 4270f0/4023b0 from the actor's authored run
+ * switch. Actors with no live motion owner keep their speed. */
+static void scene_npc_order_speed(campaign_npc_body *owner,uint32_t run)
+{
+    if(rf_scene_mp[0]||owner->movement.mode==(int32_t)run)return;
+    (void)rf_scene_npc_set_speed(owner->registration.handle,run?1:0);
+}
+static void scene_npc_waypoint_speed(campaign_npc_body *owner)
+{
+    size_t slot=(size_t)(owner-campaign_npc_bodies);uint32_t run=0;
+    if(slot>=campaign_npc_body_count||!campaign_seeds.records.items||
+       rf_level_entity_run_read(campaign_seeds.records.items+slot,&run))return;
+    scene_npc_order_speed(owner,run);
+}
 static void scene_patrol_default_assign(campaign_npc_body *owner,
     const rf_level_waypoint_path *path,uint32_t mode,const rf_entity_ai_transition_state *next)
 {
@@ -374,7 +403,7 @@ static void scene_patrol_default_assign(campaign_npc_body *owner,
     owner->script_move.path_reverse=owner->patrol.reverse;
     owner->script_move.route_index=1;owner->script_move.retry=0;owner->navigation.retained.count=0;
     memcpy(owner->script_move.target,campaign_navigation.nodes[rf_level_waypoint_node(path,0)].candidate.position,12);
-    owner->ai_mode=*next;owner->view.action_520=4;
+    owner->ai_mode=*next;owner->view.action_520=4;scene_npc_waypoint_speed(owner);
 }
 static int scene_patrol_return(campaign_npc_body *owner,int32_t now)
 {
@@ -400,7 +429,7 @@ static int scene_patrol_initialize(campaign_npc_body *owner,uint32_t index,int32
     if(status==RF_NOT_FOUND){return RF_OK;}
     if(status){return scene_patrol_failure(status,__LINE__);}
     if(!owner->body.allocated_bytes||owner->view.linked_handle!=-1||owner->attachment_75c!=-1||
-       owner->movement_slot>=16||(campaign_modes[owner->movement_slot].index!=1&&campaign_modes[owner->movement_slot].index!=3)||
+       owner->movement_slot>=16||!scene_patrol_mode(owner->movement_slot)||
        !isfinite(owner->movement.speed)||owner->movement.speed<=0)return RF_OK;
     status=scene_patrol_resources(index,&owner->selection,1);if(status==RF_NOT_FOUND)return RF_OK;if(status)return scene_patrol_failure(status,__LINE__);
     owner->patrol.enabled=1;

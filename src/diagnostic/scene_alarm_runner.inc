@@ -159,7 +159,7 @@ static int scene_alarm_runner_request(campaign_npc_body *o,uint32_t source,int32
        (reason==SCENE_ALARM_TRIGGER_SIGHT&&o->damage.effects.affiliation!=0)||
        !isfinite(o->damage.effects.health)||o->damage.effects.health<=0||
        !isfinite(o->movement.speed)||o->movement.speed<=0||(o->object_flags&(2u|0x4000u))||
-       (o->view.flags_810&(1u|0x400u))||((o->view.flags_814|o->damage.effects.flags_814)&0x10u)||
+       (o->view.flags_810&(1u|0x400u))||
        campaign_npc_ai_suppressed(o)||(o->ai_mode.action_280!=0&&o->ai_mode.action_280!=2)||
        o->ai_mode.state_2b4||o->view.linked_handle!=-1||o->attachment_75c!=-1||o->controller_handle||
        o->patrol.enabled||o->script_move.active||o->script_move.path.count||o->navigation.retained.count||

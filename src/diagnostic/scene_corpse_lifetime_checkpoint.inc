@@ -24,7 +24,7 @@ static int scene_corpse_lifetime_values(const scene_corpse_lifetime_saved *r)
        !isfinite(r->fade)||r->fade<0||r->fade>1||
        (r->flags&~0x4c3u)||(r->object_flags&(2u|0x4000u))||
        !isfinite(r->health)||r->health<0||!isfinite(r->temperature)||
-       !isfinite(r->class_temperature)||r->motion<0||r->action<5||r->action>16||
+       !isfinite(r->class_temperature)||r->motion<0||r->action<0||!campaign_corpse_pose_name((uint32_t)r->action)||
        ((r->flags&1u)&&r->fade<=0))return RF_NOT_FOUND;
     return RF_OK;
 }

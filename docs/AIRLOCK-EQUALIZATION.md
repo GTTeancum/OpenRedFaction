@@ -107,9 +107,10 @@ restart discard the old timeline and bypass this handoff wait. Changed pressure
 itself is never a save prohibition.
 
 The controller room cache is unsaved. Save admission re-queries each current
-controller pose and requires an actual hit in exactly its cached room; a miss
-or disagreement rejects that transient endpoint. This prevents an unsaved
-retained-room miss from changing side semantics on reload.
+controller pose. A hit must agree with the cached room. A miss is a door
+standing open inside the wall: it counts as the room of its authored pose, on
+saving and on loading alike, which is the room 48a190 keeps. Only a
+disagreement rejects that transient endpoint.
 
 `scene_world_mission_prepare_with_movers` receives the already staged saved
 controller entries from `world->movers` and candidate static collision from

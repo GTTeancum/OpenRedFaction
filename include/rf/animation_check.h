@@ -81,6 +81,8 @@ typedef struct rf_animation_placement {
      * NULL or zero: one player. Campaign players with authored states only. */
     int (*secondary_select)(void *context,uint32_t frame,uint32_t enter);
     void *secondary_context;
+    /* Optional: the second human's pose after its first pass; cleared on return. */
+    const rf_animation_model_view **secondary_model;
 } rf_animation_placement;
 /* Placed streams honor frame_count (zero defaults to 64) without restarting
  * controller, playback or cache state. Fixed authored fixture requests repeat

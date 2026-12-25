@@ -46,7 +46,15 @@ uint32_t rf_xbox_gpu_wait[11];
 /* Bottleneck experiments (XDK method): bit0 issue no draws, bit1 clip
  * rasterisation to a quarter of the screen, bit2 sample 1x1 textures. */
 uint32_t rf_xbox_experiment;
-static inline uint64_t gpu_wait_clock(void){uint32_t lo,hi;__asm__ volatile("rdtsc":"=a"(lo),"=d"(hi));return ((uint64_t)hi<<32)|lo;}
+/* PCRTC_START: the surface on screen. The PC host answers for its own. */
+#ifdef RF_PC_HOST
+#define SCANOUT_ADDRESS rf_host_scanout()
+#else
+#define SCANOUT_ADDRESS (*(volatile uint32_t *)0xFD600800u)
+#define rf_host_front_read() ((void)0)
+#define rf_host_front_written() ((void)0)
+#endif
+static inline uint64_t gpu_wait_clock(void){return __builtin_ia32_rdtsc();}
 /* Running total of every wait below, never reset (frame pacing reads it). */
 uint32_t rf_xbox_wait_total;
 #define GPU_WAIT(site,expr) do{uint64_t gpu_wait_start=gpu_wait_clock();uint32_t gpu_waited;expr;gpu_waited=(uint32_t)((gpu_wait_clock()-gpu_wait_start)>>10);rf_xbox_gpu_wait[site]+=gpu_waited;rf_xbox_wait_total+=gpu_waited;}while(0)
@@ -63,6 +71,7 @@ uint32_t rf_xbox_wait_total;
  * fences), bit1 keeps full waits (no vertex halves, immediate frees). */
 static int stream_device_ready,front_screen_shown; /* tentative; defined below */
 static void loading_spinner_pulse(void);
+void rf_xbox_boot_wheel_stop(void);
 #define RING_BLOCK_WORDS 4096u
 #define RING_SPAN (PBKIT_PUSHBUFFER_SIZE/4)
 #define FENCE_MARGIN 4096u
@@ -221,10 +230,10 @@ static void target_back_buffer(void)
         ++rf_xbox_flip_waits[0];
         while(pb_busy() || pb_flips_pending()) {}
     }
-    if(((uint32_t)pb_back_buffer()&0x03ffffffu)==(*(volatile uint32_t *)0xFD600800u&0x03ffffffu)) {
+    if(((uint32_t)pb_back_buffer()&0x03ffffffu)==(SCANOUT_ADDRESS&0x03ffffffu)) {
         /* Bounded: a stuck queue (no flip will come) must not freeze the game. */
         uint32_t start=pb_get_vbl_counter();++rf_xbox_flip_waits[2];
-        while(((uint32_t)pb_back_buffer()&0x03ffffffu)==(*(volatile uint32_t *)0xFD600800u&0x03ffffffu) &&
+        while(((uint32_t)pb_back_buffer()&0x03ffffffu)==(SCANOUT_ADDRESS&0x03ffffffu) &&
               pb_get_vbl_counter()-start<4) {}
     }
     ++rf_xbox_flip_waits[1];rf_xbox_flip_waits[3]=pb_deferred_swaps();
@@ -236,6 +245,7 @@ static int device_open(void)
 {
     FILE *bits;
     if(stream_device_ready)return RF_OK;
+    rf_xbox_boot_wheel_stop(); /* pbkit replaces the frame buffer it draws in */
     /* Read the bisect switch before any GPU setup so every mode is honoured. */
     bits=fopen("D:\\render-overlap.bin","rb"); /* Previously "D:\r...": a carriage return, never opened. */
     if(bits){uint32_t mode=0;if(fread(&mode,4,1,bits)==1 && mode<=3)rf_xbox_render_sync=mode;fclose(bits);}
@@ -702,37 +712,71 @@ static int front_screen_shown;
  * while it is still); the next real frame replaces them.
  * [0] spinner frames drawn, [1] step, [2] still-screen checks. */
 uint32_t rf_xbox_loading_spinner[3];
+static void loading_wheel_draw(unsigned char *base,uint32_t pitch,uint32_t width,uint32_t height,uint32_t bytes,uint32_t step)
+{
+    static const float ring[8][2]={{0,-1},{.707f,-.707f},{1,0},{.707f,.707f},{0,1},{-.707f,.707f},{-1,0},{-.707f,-.707f}};
+    uint32_t i;float scale,cx,cy,radius;int dot,x,y,yy,xx;
+    scale=(float)height/480.0f;cx=(float)width*.5f;cy=(float)height-30.0f*scale;
+    radius=13.0f*scale;dot=(int)(3.5f*scale+.5f);if(dot<3)dot=3;
+    for(i=0;i<8;i++){
+        uint32_t age=(i-(step&7u)+8u)&7u,r=18u+(7u-age)*4u,g=80u+(7u-age)*18u,b=135u+(7u-age)*14u;
+        uint32_t argb=0xff000000u|(r<<16)|(g<<8)|b;uint16_t rgb565=(uint16_t)(((r>>3)<<11)|((g>>2)<<5)|(b>>3));
+        x=(int)(cx+ring[i][0]*radius+.5f);y=(int)(cy+ring[i][1]*radius+.5f);
+        for(yy=y-dot;yy<y+dot;yy++){
+            unsigned char *row;
+            if(yy<0 || yy>=(int)height)continue;
+            row=base+(uint32_t)yy*pitch;
+            for(xx=x-dot;xx<x+dot;xx++){
+                if(xx<0 || xx>=(int)width)continue;
+                if(bytes==4)((volatile uint32_t *)row)[xx]=argb;else ((volatile uint16_t *)row)[xx]=rgb565;
+            }
+        }
+    }
+    __builtin_ia32_sfence();
+}
 static void loading_spinner_pulse(void)
 {
     static uint32_t shown,still_since,last_draw;
-    static const float ring[8][2]={{0,-1},{.707f,-.707f},{1,0},{.707f,.707f},{0,1},{-.707f,.707f},{-1,0},{-.707f,-.707f}};
-    uint32_t scan,vbl,now,pitch,i,bytes;unsigned char *base;float scale,cx,cy,radius;int dot,x,y,yy,xx;
+    uint32_t scan,vbl,now,pitch,bytes;unsigned char *base;
     if(!stream_device_ready)return;
-    scan=*(volatile uint32_t *)0xFD600800u&0x03ffffffu;vbl=pb_get_vbl_counter();
+    scan=SCANOUT_ADDRESS&0x03ffffffu;vbl=pb_get_vbl_counter();
     if(scan!=shown){shown=scan;still_since=vbl;return;}
     ++rf_xbox_loading_spinner[2];
     if(vbl-still_since<20)return;
     now=GetTickCount();if(last_draw && now-last_draw<100)return;last_draw=now;
     bytes=XVideoGetMode().bpp==16?2:4;pitch=pb_back_buffer_pitch();
     base=(unsigned char *)(((uint32_t)pb_back_buffer()&0xfc000000u)|scan);
-    scale=(float)screen_height/480.0f;cx=(float)screen_width*.5f;cy=(float)screen_height-30.0f*scale;
-    radius=13.0f*scale;dot=(int)(3.5f*scale+.5f);if(dot<3)dot=3;
-    for(i=0;i<8;i++){
-        uint32_t age=(i-(rf_xbox_loading_spinner[1]&7u)+8u)&7u,r=18u+(7u-age)*4u,g=80u+(7u-age)*18u,b=135u+(7u-age)*14u;
-        uint32_t argb=0xff000000u|(r<<16)|(g<<8)|b;uint16_t rgb565=(uint16_t)(((r>>3)<<11)|((g>>2)<<5)|(b>>3));
-        x=(int)(cx+ring[i][0]*radius+.5f);y=(int)(cy+ring[i][1]*radius+.5f);
-        for(yy=y-dot;yy<y+dot;yy++){
-            unsigned char *row;
-            if(yy<0 || yy>=(int)screen_height)continue;
-            row=base+(uint32_t)yy*pitch;
-            for(xx=x-dot;xx<x+dot;xx++){
-                if(xx<0 || xx>=(int)screen_width)continue;
-                if(bytes==4)((volatile uint32_t *)row)[xx]=argb;else ((volatile uint16_t *)row)[xx]=rgb565;
-            }
-        }
-    }
-    __asm__ __volatile__("sfence":::"memory");
+    loading_wheel_draw(base,pitch,screen_width,screen_height,bytes,rf_xbox_loading_spinner[1]);rf_host_front_written();
     rf_xbox_loading_spinner[1]=(rf_xbox_loading_spinner[1]+1u)&7u;++rf_xbox_loading_spinner[0];
+}
+/* The same wheel from power-on until the renderer opens: black screen, no
+ * text. Its own thread, because the start-up work has no regular calls to
+ * hook. It draws only in the video mode's own frame buffer.
+ * [0] turns drawn, [1] buffer address, [2] width<<16|height, [3] bytes a pixel */
+uint32_t rf_xbox_boot_wheel[4];
+static HANDLE boot_wheel_thread;static volatile LONG boot_wheel_quit;
+static DWORD WINAPI boot_wheel_run(LPVOID context)
+{
+    VIDEO_MODE mode=XVideoGetMode();uint32_t bytes=((uint32_t)mode.bpp+7u)/8u;unsigned char *base=(unsigned char *)XVideoGetFB();(void)context;
+    if(!base || (bytes!=2 && bytes!=4))return 0;
+    rf_xbox_boot_wheel[1]=(uint32_t)base;rf_xbox_boot_wheel[2]=(uint32_t)mode.width<<16|(uint32_t)mode.height;rf_xbox_boot_wheel[3]=bytes;
+    while(!boot_wheel_quit){
+        loading_wheel_draw(base,(uint32_t)mode.width*bytes,(uint32_t)mode.width,(uint32_t)mode.height,bytes,rf_xbox_boot_wheel[0]);
+        ++rf_xbox_boot_wheel[0];Sleep(100);
+    }
+    return 0;
+}
+void rf_xbox_boot_wheel_start(void)
+{
+    VIDEO_MODE mode=XVideoGetMode();unsigned char *base=(unsigned char *)XVideoGetFB();
+    if(boot_wheel_thread || stream_device_ready || !base)return;
+    memset(base,0,(size_t)mode.width*(size_t)mode.height*(((size_t)mode.bpp+7u)/8u));
+    boot_wheel_quit=0;boot_wheel_thread=CreateThread(NULL,16384,boot_wheel_run,NULL,0,NULL);
+}
+void rf_xbox_boot_wheel_stop(void)
+{
+    if(!boot_wheel_thread)return;
+    boot_wheel_quit=1;WaitForSingleObject(boot_wheel_thread,INFINITE);CloseHandle(boot_wheel_thread);boot_wheel_thread=NULL;
 }
 static void show_front_screen(void){if(!front_screen_shown){pb_show_front_screen();front_screen_shown=1;}}
 /* Explicit menu-root owner; never retained during ordinary gameplay.
@@ -749,7 +793,8 @@ static void pause_backdrop_capture_level(uint32_t level)
 {
     const unsigned char *front;uint32_t pitch,step,w,h,x,y;
     if(pause_backdrop.rgba || XVideoGetMode().bpp!=32)return;
-    front=(const unsigned char *)(uintptr_t)((*(volatile uint32_t *)0xFD600800u&0x03ffffffu)|0x80000000u);
+    rf_host_front_read();
+    front=(const unsigned char *)(uintptr_t)((SCANOUT_ADDRESS&0x03ffffffu)|0x80000000u);
     pitch=pb_back_buffer_pitch();step=screen_width>640?2:1;w=screen_width/step;h=screen_height/step;
     if(w>1024 || h>512)return;
     pause_backdrop.width=1024;pause_backdrop.height=512;pause_backdrop.bytes=1024u*512u*4u;pause_backdrop.source_format=7;
@@ -1034,7 +1079,7 @@ static int retained_world_prepare(const rf_scene_world_geometry *scene,const flo
             }
         }
         if(at!=count)return RF_FORMAT;
-        __asm__ volatile("sfence" ::: "memory");
+        __builtin_ia32_sfence();
         retained_world.count=count;retained_world.face_count=g->faces;
         retained_world.bytes=count*sizeof(rf_preview_vertex);retained_world.ready=1;
         rf_xbox_retained_world[0]=1;rf_xbox_retained_world[1]=retained_world.bytes;
@@ -1162,7 +1207,7 @@ static const gpu_texture *liquid_wave_texture(const rf_materials *materials,cons
     if(liquid_waves[i].frame!=liquid_wave_frame) {
         liquid_waves[i].frame=liquid_wave_frame;
         if(rf_liquid_wave_update(&liquid_waves[i].wave,&liquid_waves[i].image))return NULL;
-        __asm__ volatile("sfence" ::: "memory");++rf_xbox_liquid_waves[2];
+        __builtin_ia32_sfence();++rf_xbox_liquid_waves[2];
     }
     return &liquid_waves[i].texture;
 }
@@ -1381,10 +1426,10 @@ static int ps2_buttons_cb(rf_scene_particle_sink sink,void *context,const void *
 static int ps2_multi_cb(rf_scene_particle_sink sink,void *context,const void *p)
 {const ps2_args *x=p;return rf_xbox_ps2_draw_multi(sink,context,x->multi);}
 static int ps2_mp_name_cb(rf_scene_particle_sink sink,void *context,const void *p)
-{const ps2_args *x=p;return rf_xbox_ps2_draw_mp_name(sink,context,(const char *)x->actions,x->a[0],x->a[1],x->a[2],x->a[3]);}
-int rf_xbox_ps2_mp_name_frame(const char *name,uint32_t row,uint32_t col,uint32_t done,uint32_t level)
+{const ps2_args *x=p;return rf_xbox_ps2_draw_mp_name(sink,context,x->a[4],(const char *)x->actions,x->a[0],x->a[1],x->a[2],x->a[3]);}
+int rf_xbox_ps2_mp_name_frame(uint32_t player,const char *name,uint32_t row,uint32_t col,uint32_t done,uint32_t level)
 {
-    ps2_args x={.a={row,col,done,level>255?255:level}};x.actions=(const char *const *)(const void *)name;
+    ps2_args x={.a={row,col,done,level>255?255:level,player}};x.actions=(const char *const *)(const void *)name;
     if(!rf_xbox_ps2_active())return RF_RANGE;
     return ps2_frame(ps2_mp_name_cb,&x);
 }
@@ -1634,7 +1679,7 @@ static int lowres_choose(void)
                 v.texture[0]=corner[i][0]/640.f*tw;v.texture[1]=corner[i][1]/480.f*th;v.texture[2]=1;
                 v.lightmap_texture[2]=1;lowres_quad[q*6+i]=v;}
         }
-        __asm__ volatile("sfence" ::: "memory");
+        __builtin_ia32_sfence();
     }
     level=lowres_level;
     lowres_width=(uint32_t)((float)screen_width*lowres_scales[level]);lowres_height=(uint32_t)((float)screen_height*lowres_scales[level]);
@@ -1728,7 +1773,7 @@ int rf_xbox_movie_planes(uint32_t width,uint32_t height,uint8_t **luma,uint32_t 
             v.lightmap_texture[0]=v.texture[0]*.5f;v.lightmap_texture[1]=v.texture[1]*.5f;v.lightmap_texture[2]=1;
             movie_quad[i]=v;}
         memset(movie_luma,16,movie_luma_pitch*height);memset(movie_chroma,128,movie_chroma_pitch*(height/2)); /* black */
-        __asm__ volatile("sfence" ::: "memory");
+        __builtin_ia32_sfence();
         movie_width=width;movie_height=height;
     }
     *luma=movie_luma;*luma_pitch=movie_luma_pitch;*chroma=movie_chroma;*chroma_pitch=movie_chroma_pitch;
@@ -1742,7 +1787,7 @@ int rf_xbox_movie_present(void)
     uint32_t *p,i;
     if(!movie_luma)return RF_RANGE;
     {int opened=device_open();if(opened)return opened;}
-    __asm__ volatile("sfence" ::: "memory");
+    __builtin_ia32_sfence();
     while(pb_busy()) {}
     pb_reset(); /* the caller paces pictures; the flip itself waits for VBlank */target_back_buffer();screen_constants();
     screen_erase_depth();screen_fill(0xff000000);
@@ -1907,7 +1952,7 @@ static int preview(const rf_preview_mesh *mesh, const rf_materials *materials, c
          rf_scene_update_monitor_images(lightmaps);t2=GetTickCount();
          if(t1-t0>rf_xbox_frame_image_ms[0])rf_xbox_frame_image_ms[0]=t1-t0;
          if(t2-t1>rf_xbox_frame_image_ms[1])rf_xbox_frame_image_ms[1]=t2-t1;}
-        __asm__ volatile("sfence" ::: "memory");
+        __builtin_ia32_sfence();
     }
     renderer_mark(1,&profile_previous,profiling);
     /* GPU memory is PAGE_WRITECOMBINE. Reading it back on the733MHz CPU
@@ -1923,7 +1968,7 @@ static int preview(const rf_preview_mesh *mesh, const rf_materials *materials, c
         }
         gpu[i]=value;
     }
-    __asm__ volatile("sfence" ::: "memory");
+    __builtin_ia32_sfence();
     {
         MM_STATISTICS statistics = {0};
         statistics.Length = sizeof(statistics);
@@ -1996,7 +2041,7 @@ static int preview(const rf_preview_mesh *mesh, const rf_materials *materials, c
             /* Quarter-area fill experiment: every window clip to 320x240. */
             for(c=0;c<8;c++){p=pb_push1(p,NV097_SET_WINDOW_CLIP_HORIZONTAL+4*c,319u<<16);p=pb_push1(p,NV097_SET_WINDOW_CLIP_VERTICAL+4*c,239u<<16);}
             pb_end(p);}
-        {uint32_t shown=*(volatile uint32_t *)0xFD600800u&0x03ffffffu;
+        {uint32_t shown=SCANOUT_ADDRESS&0x03ffffffu;
          ++rf_xbox_scanout_hazard[0];rf_xbox_scanout_hazard[2]=shown;
          if(shown==((uint32_t)pb_back_buffer()&0x03ffffffu))++rf_xbox_scanout_hazard[1];}
         if(split_view==2){}
@@ -2332,7 +2377,7 @@ int rf_xbox_particle_draw(const rf_particle_draw_vertex *vertices,uint32_t count
         if(hud_batch_ready && ((hud_batch_mode==0x18000u)!=solid))++rf_xbox_hud_texture[3];
         /* Lazy first-use assets may have been decoded after the frame's bulk
          * vertex fence. Publish their native write-combined pixel stores now. */
-        if(!solid)__asm__ volatile("sfence" ::: "memory");
+        if(!solid)__builtin_ia32_sfence();
     }
     if(!(particle_batch_active && particle_program_loaded)) {
     p=pb_begin();
@@ -2518,7 +2563,7 @@ static int packed_lightmap_test(void)
          * CPU write-combining, then rebind through the normal draw path. */
         status=rf_lightmap_upload_image_1555(&image,rgb,sizeof(rgb),24,8,0,8,2,&dirty);
         rf_lightmap_update_diagnostic[2]=dirty;
-        __asm__ volatile("sfence" ::: "memory");
+        __builtin_ia32_sfence();
         if(!status) {
             screen_fill(0xff204060);screen_erase_depth();while(pb_busy()) {}
             status=rf_xbox_particle_draw(vertices,4,&image,RF_PARTICLE_NORMAL_MODE,1,0,0,0);while(pb_busy()) {}
@@ -2698,7 +2743,7 @@ static int corona_pixel_test(void)
     rf_image image={2,2,16,0,NULL,0,0,0};rf_particle_draw_vertex v[4];uint32_t i,j,*p;int status=RF_OK;
     unsigned char *pixels=MmAllocateContiguousMemoryEx(16,0,0x03ffb000,0,PAGE_READWRITE|PAGE_WRITECOMBINE);
     if(!pixels)return RF_IO;
-    memcpy(pixels,corona_texels,16);image.rgba=pixels;__asm__ volatile("sfence" ::: "memory");
+    memcpy(pixels,corona_texels,16);image.rgba=pixels;__builtin_ia32_sfence();
     rf_corona_pixel_diagnostic[0]=0x52464352;
     for(i=0;i<36;++i){
         screen_fill(0xff204060);while(pb_busy()) {}
@@ -2731,7 +2776,7 @@ void rf_xbox_particle_pixel_test(void)
     pixels=MmAllocateContiguousMemoryEx(4,0,0x03ffb000,0,PAGE_READWRITE|PAGE_WRITECOMBINE);
     if(!pixels){rf_particle_pixel_diagnostic[1]=0x80000002u;return;}
     *pixels=0x80ffffff;image.rgba=(unsigned char *)pixels;
-    __asm__ volatile("sfence" ::: "memory");
+    __builtin_ia32_sfence();
     pb_wait_for_vbl();pb_reset();target_back_buffer();screen_constants();
     screen_erase_depth();screen_fill(0xff204060);
     while(pb_busy()) {}
@@ -2756,7 +2801,7 @@ void rf_xbox_particle_pixel_test(void)
         if(i==2 || i==8)for(j=0;j<4;j++)v[j].fog=i==8?0x80000000:0;
         if(i>=9) {
             *pixels=i==9?0x80402010:i==10?0x00ffffff:0xffffffff;
-            __asm__ volatile("sfence" ::: "memory");
+            __builtin_ia32_sfence();
             if(i==9)for(j=0;j<4;j++)v[j].argb=0xffffffff;
         }
         if(i==3)for(j=0;j<4;j++)v[j].argb=0x80ff0000;

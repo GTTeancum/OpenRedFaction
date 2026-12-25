@@ -602,3 +602,74 @@ python tools/replay_area3_shaft.py
 python tools/replay_area3_shaft.py --landing
 python tools/xemu_render_check.py --spawn --level L2S2a.rfl --input artifacts/area3-shaft-replay/input.bin --seconds 900
 ```
+
+## Aim spread and time between shots (December 23, 2026)
+
+- Spread: RF.exe `4c8770` multiplies a non-player shooter's `ai_spread_degrees` by the table at `593e04` (1.8, 1.5, 1.2, 1.0 from Easy to Impossible). PS2 table `28e990` holds the same values; neither exempts multiplayer. Port: `combat_enemy_spread_degrees`.
+- Delay: RF.exe `425830`. Continuous-fire weapons wait twice their fire time. Others wait their fire time (rail and fusion 6000 ms, rocket 4000 ms, HEAP 1500 to 3499 ms, scoped rifle 400 to 599 ms or 60 to 159 ms) plus 0 to 200 ms unless melee. Port: `campaign_npc_cadence`.
+- Measured with the pistol on the PC build, standing player, L1S2: Easy 22 hits of 127 at 12 to 20 m, Impossible (the old aim) 30 of 97; past 20 m, 3 of 39 against 11 of 32.
+- The single-player firing gate is still a 30 degree horizontal cone; the original uses a dot product of 0.9 in three dimensions.
+
+## Fear, held fire and security cameras (December 23, 2026)
+
+- Fear: RF.exe `406fb0`, `407570`, `403320`, `41a350`, `404120`, `404f70`, `4085f0`. Port and rule list: header of `scene_npc_fear.inc`. `407fb0`: an armed humanoid hit by its own target runs 2 to 3 s one time in four. `405af0`: a melee-only fighter runs 5 s from a manned vehicle it can see. The 1 to 3 s flee from fire particles (`495120`) is covered only by our burning panic.
+- Held fire: `402180` with `40c5b0`. No new shot starts while a living, visible character of the shooter's own side (outcasts excepted) has a body sphere on the muzzle to target line. Port: `scene_sight_friend_blocks`; retry after 18 frames.
+- Security cameras (class `camera2`; `464010` gives mode 2 the camera mode 15): `404360` sweeps between two authored yaw limits and rests 4 s at each; `404700` looks every 600, 450, 300 or 200 ms by difficulty within 30 m; `4048b0` sends the characters whose record names the camera and fires its Alarm event; an unseen target beyond 20 m is dropped. Mode 11 (`404290`, `4042c0`, `404530`) only watches. Port: `scene_security_camera.inc`.
+- Cameras use the static turret owner (`scene_turret_cameras_open`), appended after the authored and generated turrets so the saved turret rows do not change. Camera state is not saved.
+- Checked on the PC build: L2S1 (4 cameras) and L3S1 (3; 2162 spots the player and sends 2 guards), and an older L2S1 save loads. Alarm firing and destruction are not exercised yet.
+
+## Script-led audit, chapters 3 to 5 (December 24, 2026)
+
+- Placed dead: `464010` with a named corpse pose calls `416940`; the body never fades, is outside the five-body limit and counts as living for When_Dead. Port: `scene_authored_corpses.inc`. It runs after the save is read (frame 0) and after the saved bodies are matched, or older saves are refused.
+- Per-character switches of `464010`: `rf_level_entity_switches_read`, applied in `scene_npc_switches.inc`.
+- Holstered: `408f00` sets 7d0 bits 0x300; taking a target runs `408f20`; `407500` clears 0x100 (may fire) and 0x200 (weapon shown). Port: `scene_npc_unholster.inc`.
+- Attack order during a Goto waits for arrival: `scene_latched_attack.inc`.
+- Triggers (`scene_trigger_extra.inc`): `4bf8a8` keeps an attached trigger on its character and disables it while that character is hidden; `4c06d0` rejects a prop trigger once the prop is gone; `48be00` lets a trigger with flag 2 react only to a projectile fired by the player.
+- Attached and shot triggers were ignored before: L1S1, L7S2 and L19S3 use the first kind; L1S3, L4S4, L6S2, L6S3 and L7S1 the second. Prop triggers: L3S1, L3S2, L5S4.
+
+## Script-led audit, chapters 6 to 8 (December 24, 2026)
+
+- Cutscenes: level table 45b950 picks the RFCS mix; one-shot sounds, music and alarm stop, and L6S3/L8S4/L11S3/L14S3 freeze AI (`scene_cutscene_rules.inc`).
+- UnHide 4bcdf0: a non-friendly character waits, retried every 500 ms, while the player has a clear line to it.
+- Alarm: linked characters appear and run to the player instead of attacking from anywhere.
+- Teleport_Player 4b9820/45bb00 calls 4279d0 first: out of the seat with no search for a free spot.
+- Boarding 4a1970 -> 427240 has no fit test, so a landed Fighter now uses the head-path rule already used for the Jeep and APC.
+- Never-leave: 464010 late switch 12 sets +814 bit 0x80. A Fighter authored with it (L7S2 3472) is the player's vehicle.
+- Load_Level 4bb970 marks the player's host 426fc0 to travel. We add one record to the next level's entity section and seat the player on arrival (`scene_vehicle_carry_level.inc`, `scene_vehicle_carry.inc`; save wrapper RFCV1). Same-class rule is ours, for the 64 MB budget.
+
+## Script-led audit, chapters 9 to 11 (December 24, 2026)
+
+- Black_Out_Player fades (1.5 s out, 6 s in by default) and holds; its kill and fail flags act at full black (`scene_blackout_tick`).
+- Ambient creatures: `403880` sends a waiting ambient flyer or swimmer to a random nearby node. Orders and patrols of flying and swimming modes are three-dimensional. Port: `scene_creature_routes.inc`; patrol admission in `scene_authored_patrol.inc`.
+- Asleep: `464010` stores the authored mode as the default (`407eb0`) and enters it (`407ee0`). Mode Catatonic does not think; an order replaces it and the default returns when the order ends. Port: `scene_npc_sleep.inc`.
+- Hidden: `41e4b0` returns at once for a hidden character (`40a110`), so orders and patrols start when it is shown.
+- Held against a wall and a sloped floor together, a walker moves along the line where they meet (`scene_npc_crease_step`). This is our own rule, standing in for the original's sphere physics.
+- Saves: a starting tilt is ignored when loading into a fresh scene; grenades have no magazine; a character on a platform is saved by position and finds the platform again on the first step; a swimming player is recognised at load by a position below the water surface.
+
+## Script-led audit, chapters 12 to 14 (December 25, 2026)
+
+- Sleep: only the loader sets the default mode (`407eb0`). Set_AI_Mode is a temporary hold that the next order clears (`scene_npc_sleep.inc`).
+- Hand-held props: the last two strings of an entity record name a left and a right model, drawn from the hand tag and removed by Drop_Weapon (`4b9c20`). Port: `scene_held_props.inc`.
+- Vehicle routes: `40bb70` counts a node as reached at 3 units for a Jeep or APC, or inside the node's radius less the hull's (`40b2e0`). `40b6d0` scales the throttle by how squarely the hull faces its target and never slows for a node. Port: `scene_vehicle_ground_node_reached`.
+- Running over: `427550` calls `41a000` for each body a vehicle touches. A class with the crusher flag, squared speed over 0.5 and a flesh contact call `429790` (1,000,000 damage of type 9, squash sound); the contact is then dropped. Port: `scene_vehicle_crush.inc`. The player on foot is left out.
+- Steering: a wheel resting on the floor blocked every turn in `scene_vehicle_collision_resolve`. Floor contacts are now tried again slightly above the floor. This is our own rule, as our contact solver differs from the original's.
+
+## Script-led audit, chapters 15, 17 and 18 (December 25, 2026)
+
+- Triggers: `48bb00` offers every object that touches a trigger to `4bfc60`/`4c06d0`, so an AI-driven vehicle passes filters 1, 2 and 3. Port: `scene_vehicle_other_triggers` in `scene.c`.
+- Attack on a prop: `4bcac0` stores any linked object as the target. Port: `scene_prop_attack.inc` aims a Shoot_At order at the prop. Seeing the player ends the order; that rule is ours.
+- Losing sight: `405af0` and `406cc0` drop the target of every class once class field 718 has passed. Port: `scene_blind_pursuit.inc` for soldiers on foot, `scene_robot_blind.inc` for the rest.
+- Retaliation: `407fb0` ignores damage from oneself and from one's own side, so a blast of its own does not end an order.
+- UnHide: `4bcdf0` waits until the player cannot see the spot, except for friendly and named characters. Already in `scene_cutscene_rules.inc`.
+- Creation bit 4 (`nocollide`, L18S1 companion 8614) becomes object flag 0x20000. Already honoured by `collision.c`.
+- Remove_Object on an emitter: `45d630` -> `4973d0` switches it off.
+
+## Script-led audit, chapters 19 and 20 (December 25, 2026)
+
+- Spotting: `403a80` passes `401de0` the larger of 100 and the attack range (`4077a0`, `401cc0`: the level's own range, else the weapon's). Port: `scene_vehicle_ai_acquire`, `scene_vehicle_ai_reach`.
+- Vehicle attack movement (`406cc0`): `406b70` asks for a chase when the target is beyond attack range (1.5 times it from idle) or unseen for 500 ms, never for attack style 2. A chase follows the target's live position, seen or not. Back in range it idles 500-1000 ms, then `4065d0` flies a random route for 3-8 s. This replaces the earlier "last seen point" rule. Port: `scene_vehicle_ai_move_tick`.
+- Facing: `406990` turns the craft to its target (`40cb50`) while `40b6d0` moves it along the route (7d0 bit 8). Port: `scene_vehicle_ai_steer`. A craft that gains no ground for 2.5 s picks a new route; that rule is ours.
+- Firing: `401930` stops beyond weapon field +cc. No code writing that field was found, so ours keeps to attack range.
+- Boarding: `4a1970` -> `42a130` refuses a craft with 810 bit 0x10000, set by the level for piloted craft. Port: `scene_vehicle_manned`; a Jeep still answers by seat.
+- L20S2 special cases in the original: `4b9820` teleports the craft with its player; `45bb00` deletes Fighters without a pilot when a cutscene starts; `4316a0` switches off trigger 18344 when it ends.
+- Snakes (class 728 bit 0x20): `41ee40` crushes the player along the fallen body, 1600 ms after death (2000 ms over radius 6). Port: `scene_snake_fall.inc`, for one second after landing.

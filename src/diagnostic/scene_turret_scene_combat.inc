@@ -219,7 +219,7 @@ static int scene_turret_scene_shot(void *context,uint32_t source,uint32_t intend
         ++rf_scene_turret_shots[0];return RF_OK;
     }
     damage=player_source==UINT32_MAX?combat_enemy_primary_damage(definition):definition->damage;
-    spread_degrees=player_source==UINT32_MAX?definition->ai_spread_degrees:definition->spread_degrees;
+    spread_degrees=player_source==UINT32_MAX?combat_enemy_spread_degrees(NULL,definition):definition->spread_degrees;
     if(!isfinite(damage) || damage<0)return RF_FORMAT;
     if(weapon==scene_turret_vauss_id && definition->piercing_enabled) {
         const scene_turret_operator_binding *binding=scene_turret_operator_find(source);

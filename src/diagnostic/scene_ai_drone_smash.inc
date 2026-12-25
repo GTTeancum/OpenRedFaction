@@ -279,7 +279,7 @@ static int scene_ai_drone_smash_begin(scene_stream *stream,uint32_t source_slot,
         status=rf_timer_set(deadlines+i,now,delay_ms[i]);if(status)return status;
     }
     remaining=owner->combat_burst_remaining;due=owner->combat_due;
-    status=campaign_enemy_cadence(primary,frame,&remaining,&due);if(status)return status;
+    status=campaign_npc_cadence(source_slot,next.weapon,primary,frame,&remaining,&due);if(status)return status;
     if(scene_ai_drone_smash_ticket==UINT64_MAX)return RF_RANGE;
     next.ticket=++scene_ai_drone_smash_ticket;next.phase=1;next.remaining=(1u<<count)-1;
     next.due_ms[0]=next.due_ms[1]=-1;*pending=next;

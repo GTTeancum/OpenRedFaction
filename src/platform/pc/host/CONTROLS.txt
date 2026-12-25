@@ -1,0 +1,34 @@
+OpenRedFaction - PC test build
+
+ON FOOT
+  W A S D            move                 Mouse           look
+  Left button        fire                 Right button    alternate fire
+  Wheel, Q / Tab     previous / next weapon
+  1 - 9, 0           pick a carried weapon, in order
+  R  reload          E or F  use          Space  jump
+  C or Ctrl  crouch  Shift   fine aim     H      holster
+
+VEHICLES
+  Jeep, APC, Driller steer with A and D. The mouse steers the fighter and
+  the submarine; Space rises, C sinks.
+
+GAME
+  F5  quick save     F9  quick load       Esc or P  pause
+  M   mark the prop under the crosshair (prop-marks.txt in this folder)
+  Alt+Enter          full screen
+  F10                leave to Windows: pauses and minimises the game
+  Alt (held)         frees the mouse pointer
+
+OVER REMOTE DESKTOP
+  Use F10 to leave; Alt+Tab usually stays on the computer you are sitting at.
+  The view keeps turning while the pointer rests on the edge of the screen.
+
+MENUS
+  Arrows or W A S D  move                 Enter, Space, left click   accept (A)
+  Esc, right click   back (B)             X, Y                       X, Y
+
+CONTROLLERS
+  An Xbox controller works alongside the keyboard. Press F3 to make it
+  player 2 for two-player bot matches; the keyboard stays player 1.
+
+Saves are in the "saves" folder. Settings are in openrf.ini.

@@ -161,6 +161,10 @@ static int scene_ai_rocket_tick_inner(scene_stream *stream,uint32_t frame)
                 if(status)return status;
             }
             {uint32_t handled;status=scene_clutter_projectile_damage(contact,shot->damage,3,&handled);if(status)return status;}
+            if((tag&0xffff0000u)==SCENE_HUMAN_ROCKET_OWNER){
+                scene_mp_round_count(shot->source,1);
+                status=scene_human_other_damage(frame,shot->damage,3,shot->source,NULL);if(status)return status;
+            }
             if(tag==SCENE_AI_PROJECTILE_PLAYER || (tag&0xffff0000u)==SCENE_ACTOR_ROCKET_OWNER){
                 uint32_t target,index=tag&0xffffu,entered,bits;float amount=0,difficulty=1,seconds=(float)frame/60;
                 combat_feedback feedback={(int32_t)((uint64_t)frame*1000/60),0};

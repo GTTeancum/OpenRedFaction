@@ -802,6 +802,10 @@ extern char rf_scene_mp_player_class[32],rf_scene_mp_player_skin[32];
 /* The human's name (+0x144; PLAYER NAME screen), "" when none was entered. */
 extern char rf_scene_mp_player_name[32];
 extern uint32_t rf_scene_mp_player_model[3];
+/* Humans in the match, 1 or 2 (the menu's two routes); the second human's
+ * name, class and skin, used only with 2. */
+extern uint32_t rf_scene_mp_players;
+extern char rf_scene_mp_second_name[32],rf_scene_mp_second_class[32],rf_scene_mp_second_skin[32];
 /* Path of the PS2 menu pack (PS2-only multiplayer sound effects), or NULL. */
 extern const char *rf_scene_ps2_pack_path;
 uint32_t rf_scene_mp_match_over(void);
@@ -1052,6 +1056,17 @@ int rf_scene_showcase_camera(rf_level *level);
 /* Edge-triggered ordinary quick-save request, consumed at a simulation boundary.
  * This never sends host input; frontends call it from their own input providers. */
 void rf_scene_save_button(uint32_t held);
+/* Tester aid (scene_prop_mark.inc): on press, write down the prop under the
+ * crosshair. The sink stores the text; nonzero = not stored. */
+void rf_scene_mark_button(uint32_t held);
+/* Pointer input (PC host only; the pads leave both at zero). look: pitch and
+ * yaw in radians for the first player, zeroed once taken; left alone in
+ * vehicles, turrets, cutscenes and death. weapon: 1..n selects the nth
+ * carried weapon in cycling order, zeroed once taken. */
+extern float rf_scene_pointer_look[2];
+extern uint32_t rf_scene_weapon_request;
+extern int (*rf_scene_mark_sink)(const char *text,uint32_t bytes);
+extern uint32_t rf_scene_mark_count;
 void rf_scene_load_button(uint32_t held);
 uint32_t rf_scene_quickload_pending(void);
 /* A terminal failure can request a fresh load of its current section. */
@@ -1136,10 +1151,15 @@ int rf_scene_replay_header(FILE *file,uint32_t *count,uint32_t *record_size);
 extern uint32_t rf_scene_player_jump[4],rf_scene_player_jump_frames[128][8];
 typedef int (*rf_scene_input_poll)(void *context,uint32_t frame,rf_scene_input *input);
 void rf_scene_set_input(rf_scene_input_poll poll,void *context,uint32_t frame_limit);
+/* The second human's input; cleared by rf_scene_set_input(NULL,...). */
+void rf_scene_set_second_input(rf_scene_input_poll poll);
 /* Campaign-start diagnostic: copy the level start and load miner1 by class.
  * NULL disables. This connects placement/look only; complete player factory,
  * weapon selection, class cache ownership and campaign events remain separate. */
 int rf_scene_set_campaign_spawn(const rf_level *level);
+/* After the next section is open and the player placed in it: bring along the
+ * vehicle the player left in. `placed` is 0 when no arrival marker matched. */
+void rf_scene_vehicle_carry_place(rf_level *level,const rf_level_transition_request *request,const float departing[3],uint32_t placed);
 /* Explicit authored dm03 wet-playback pose; caller enables DEV weapon supply. */
 extern uint32_t rf_scene_water_test_enabled;
 int rf_scene_water_test_place(rf_level *level);

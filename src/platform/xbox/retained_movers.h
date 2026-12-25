@@ -129,7 +129,7 @@ static int retained_movers_upload(const rf_geometry_movers *movers,const rf_geom
         if(!usable || vertices!=e->vertices || count!=e->group_count){e->ready=0;continue;} /* left unused; still CPU */
         e->first_group=group_at;group_at+=count;at+=vertices;
     }
-    __asm__ volatile("sfence" ::: "memory");
+    __builtin_ia32_sfence();
     retained_movers.vertex_count=total;retained_movers.group_count=group_at;retained_movers.state=1;
     rf_xbox_retained_movers[0]=1;rf_xbox_retained_movers[1]=total*sizeof(rf_preview_vertex);
     rf_xbox_retained_movers[2]=(uint32_t)descriptor;

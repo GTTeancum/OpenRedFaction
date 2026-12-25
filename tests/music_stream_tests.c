@@ -14,7 +14,7 @@ int main(int argc,char **argv)
     rf_vpp archive={0};rf_music_stream stream={0};int16_t mixed[800*2];uint32_t i,blocks=0,heard=0;
     CHECK(argc==2);CHECK(rf_vpp_open(&archive,argv[1])==RF_OK);
     CHECK(rf_music_start(&stream,&archive,"Tribes_Ext.wav")==RF_OK);
-    CHECK(sizeof(stream)<5000 && stream.total_frames>2000000);
+    CHECK(sizeof(stream)<9000 && stream.total_frames>2000000);
     while(stream.block_index<3 && blocks<20) {
         memset(mixed,0,sizeof(mixed));CHECK(rf_music_mix(&stream,mixed,800)==RF_OK);
         for(i=0;i<1600;i++)heard+=(mixed[i]!=0);

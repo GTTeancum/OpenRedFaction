@@ -17,7 +17,7 @@ static int scene_npc_checkpoint_move_binding(uint32_t uid,uint32_t handle,uint32
         const rf_runtime_event *runtime=campaign_events.items+i;const rf_level_event *record;
         if(!runtime->authored||runtime->authored->record.uid!=uid)continue;
         if(++found!=1)return RF_FORMAT;record=&runtime->authored->record;
-        if((follow==1&&strcmp(record->type,"Goto_Player"))||
+        if((follow==1&&!scene_move_event_follows(record->type))||
            (follow==0&&strcmp(record->type,"Goto")&&strcmp(record->type,"Follow_Waypoints")))return RF_FORMAT;
         if(record->link_count&&!runtime->links)return RF_FORMAT;
         linked=0;for(j=0;j<record->link_count;j++)if((runtime->links[j].kind==1||runtime->links[j].kind==2)&&
@@ -54,7 +54,7 @@ static int scene_actor_route_admit(const campaign_npc_body *o,const rf_campaign_
     if(a->origin==SCENE_MOVE_ORIGIN_ACTOR_DEFAULT){authored=default_path;mode=default_mode;}
     else if(a->origin==SCENE_MOVE_ORIGIN_EVENT){
         const rf_level_event *event=scene_actor_route_event(a->event);uint32_t follow;
-        if(!event)return RF_NOT_FOUND;follow=!strcmp(event->type,"Goto_Player");
+        if(!event)return RF_NOT_FOUND;follow=scene_move_event_follows(event->type);
         if(a->action==10&&!follow)return RF_FORMAT;
         status=scene_npc_checkpoint_move_binding(a->event,o->registration.handle,follow,&authored,&mode);if(status)return status;
     }
@@ -140,7 +140,7 @@ static int scene_actor_route_capture(const campaign_npc_body *o,uint32_t section
         if(o->script_move.origin==SCENE_MOVE_ORIGIN_ACTOR_DEFAULT&&o->script_move.follow)return RF_FORMAT;
         if(o->script_move.origin==SCENE_MOVE_ORIGIN_EVENT){
             const rf_level_event *event=scene_actor_route_event(o->script_move.event);
-            if(!event||o->script_move.follow!=(uint32_t)!strcmp(event->type,"Goto_Player"))return RF_FORMAT;
+            if(!event||o->script_move.follow!=scene_move_event_follows(event->type))return RF_FORMAT;
         }
         if(o->patrol.enabled&&o->script_animation.active&&o->script_move.origin==SCENE_MOVE_ORIGIN_ACTOR_DEFAULT&&
            !scene_patrol_dwell_owner(o))return RF_NOT_FOUND;
@@ -201,7 +201,7 @@ static void scene_actor_route_publish(campaign_npc_body *o,const rf_campaign_act
         o->script_move.event=a->event;o->script_move.path=*path;o->script_move.path_index=a->cursor;
         o->script_move.path_mode=(a->flags>>2)&3;o->script_move.path_reverse=(a->flags>>4)&1;
         o->script_move.follow=a->origin==SCENE_MOVE_ORIGIN_EVENT&&
-            !strcmp(scene_actor_route_event(a->event)->type,"Goto_Player");
+            scene_move_event_follows(scene_actor_route_event(a->event)->type);
     }
 }
 /* Legacy RFCH did not encode the old AI sidecar. At section revisit only,
@@ -263,7 +263,7 @@ static int campaign_ai_mode_restore(campaign_npc_body *o,int32_t now)
         const rf_level_event *event=scene_actor_route_event(a->event);
         memcpy(o->script_move.target,o->script_move.follow?scene_actor_body.state.position:event->position,12);
     }
-    o->ai_mode=next;o->view.action_520=next.action_280;
+    o->ai_mode=next;o->view.action_520=next.action_280;scene_npc_sleep_mode(o,next.action_280==1);
     return RF_OK;
 }
 #endif

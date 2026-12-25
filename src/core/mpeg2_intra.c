@@ -220,7 +220,7 @@ static int slice_decode(rf_mpeg2_intra *d,const uint8_t *data,const uint8_t *end
     predictor[0]=predictor[1]=predictor[2]=1<<(7+d->dc_precision);
     address=row*d->mb_width-1u;
     for(;;){
-        uint32_t increment=0,x,y,field=0,k;
+        uint32_t increment=0,x,y,field=0,quant=0,k;
         if(bits_left(&b)<=0 || !bits_peek(&b,23))break; /* next start code or end */
         for(;;){
             const mpeg2_entry *e=&table_b1[bits_peek(&b,11)];
@@ -236,9 +236,11 @@ static int slice_decode(rf_mpeg2_intra *d,const uint8_t *data,const uint8_t *end
         /* Table B.2 (I pictures): 1 intra, 01 intra + quantiser scale. */
         if(!bits_get(&b,1)){
             if(!bits_get(&b,1))return RF_FORMAT;
-            code=bits_get(&b,5);scale=d->q_scale_type?nonlinear_scale[code]:code*2;
+            quant=1;
         }
-        if(!d->frame_pred_frame_dct)field=bits_get(&b,1); /* dct_type */
+        /* 6.2.5: dct_type (macroblock_modes) comes before quantiser_scale_code. */
+        if(!d->frame_pred_frame_dct)field=bits_get(&b,1);
+        if(quant){code=bits_get(&b,5);scale=d->q_scale_type?nonlinear_scale[code]:code*2;}
         x=(address%d->mb_width)*16;y=(address/d->mb_width)*16;
         for(k=0;k<4;k++){
             uint8_t *p;uint32_t stride=d->stride[0];

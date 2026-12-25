@@ -27,7 +27,7 @@ def mirror(x, local, remote, manifest, prefix=''):
         listing = {}
     entries = {p.name: p for p in local.iterdir()}
     for name, (size, is_dir) in listing.items():
-        if name not in entries:
+        if name not in entries and name.lower() != 'prop-marks.txt':  # the player's marks
             if is_dir:
                 raise RuntimeError('Refusing to remove unexpected console folder ' + remote + name)
             x.ok('delete name="%s"' % (remote + name))

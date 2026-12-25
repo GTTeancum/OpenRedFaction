@@ -3,6 +3,8 @@
  * and within-tick relative actor motion remain separate reconstruction work. */
 #define SCENE_ACTOR_ROCKET_OWNER 0x40000000u
 #define SCENE_MOVER_ROCKET_OWNER 0x20000000u
+/* Two-player: the human that is not live (index in the low bits). */
+#define SCENE_HUMAN_ROCKET_OWNER 0x01000000u
 uint32_t rf_scene_rocket_contacts[8]; /* queries,actors,movers,direct,amount bits,UID,status,reserved */
 static uint32_t scene_rocket_body_hit(const rf_physics_body *body,const float start[3],
     const float delta[3],float radius,float limit,rf_collision_ray_hit *out)
@@ -27,6 +29,16 @@ static uint32_t scene_rocket_body_hit(const rf_physics_body *body,const float st
         found=1;
     }
     if(found)*out=best;return found;
+}
+static void scene_human_other_sweep(const float start[3],const float delta[3],float radius,
+    rf_weapon_flight_contact *out,uint32_t *liquid,uint32_t *matched)
+{
+    scene_human_ref other;rf_collision_ray_hit hit;
+    if(!scene_human_other(&other) ||
+       !scene_rocket_body_hit(scene_human_other_body(),start,delta,radius,*matched?out->hit.fraction:1,&hit) ||
+       (*matched && hit.fraction>=out->hit.fraction))return;
+    out->hit=hit;out->object=SCENE_HUMAN_ROCKET_OWNER|other.index;out->room=UINT32_MAX;out->face=UINT32_MAX;
+    *liquid=0;*matched=1;
 }
 static int scene_rocket_objects_sweep(scene_stream *s,const float start[3],const float delta[3],
     float radius,uint32_t flags,rf_weapon_flight_contact *out,uint32_t *liquid,uint32_t *matched)
@@ -55,5 +67,6 @@ static int scene_rocket_objects_sweep(scene_stream *s,const float start[3],const
         out->room=npc->room.room?npc->room.room-1:UINT32_MAX;out->face=UINT32_MAX;
         *liquid=0;*matched=1;
     }
+    scene_human_other_sweep(start,delta,radius,out,liquid,matched);
     (void)s;return RF_OK;
 }

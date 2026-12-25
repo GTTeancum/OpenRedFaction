@@ -53,6 +53,11 @@ static int scene_flame_tick(scene_stream *stream,uint32_t frame,const float orig
     if(!*pulse)return RF_OK;
     {uint32_t host_contact;float host_amount;
      status=scene_driller_flame_pulse(stream,frame,origin,forward,&request,&host_contact,&host_amount);if(status)return status;}
+    {scene_human_ref other;
+     if(scene_human_other(&other)){
+        status=scene_flame_body_contact(stream,scene_human_other_body(),origin,forward,&contact);if(status)return status;
+        if(contact){++rf_scene_human_hits[0];status=scene_human_other_damage(frame,request.amount,request.kind,request.source,NULL);if(status)return status;}
+     }}
     memcpy(&bits,&seconds,4);
     for(i=0;i<campaign_npc_body_count;i++) {
         campaign_npc_body *owner=campaign_npc_bodies+i;uint32_t handle=owner->registration.handle;float amount=0;

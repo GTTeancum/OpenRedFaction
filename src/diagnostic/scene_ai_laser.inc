@@ -34,7 +34,7 @@ static int scene_ai_laser_prepare(campaign_npc_body *owner,const float target[3]
     float ray[3],direction[3],up[3]={0,1,0};double length;uint32_t k;int status;
     if(!owner || !target || !profile || !random || !out)return RF_RANGE;
     for(k=0;k<3;k++)ray[k]=target[k]-owner->eye_position[k];
-    status=rf_weapon_spread_ray(ray,profile->primary.ai_spread_degrees,random,direction);
+    status=rf_weapon_spread_ray(ray,combat_enemy_spread_degrees(owner,&profile->primary),random,direction);
     if(status)return status;
     status=rf_weapon_flight_launch(&next.flight,owner->eye_position,direction,
         profile->speed,profile->lifetime,profile->radius);if(status)return status;

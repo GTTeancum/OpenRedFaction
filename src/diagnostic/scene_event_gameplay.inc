@@ -91,7 +91,10 @@ static int campaign_teleport_player(void *context,const rf_level_event *event)
          * Last destination wins if a chain requests several teleports this frame.
          * Linked callbacks see the previous pose until this boundary (port policy). */
         uint32_t i;if(!event->has_orientation)return RF_FORMAT;
-        if(campaign_teleport_ready && campaign_player_view.linked_handle!=-1)return RF_NOT_FOUND;
+        /* 4b9820 takes the player out of a vehicle first; a mounted gun has no
+         * such path. L20S2 moves the vehicle itself with him. */
+        if(campaign_teleport_ready && campaign_player_view.linked_handle!=-1 &&
+           !scene_driller_active(scene_actor_collision_owner))return RF_NOT_FOUND;
         for(i=0;i<3;i++)if(!isfinite(event->position[i]))return RF_FORMAT;
         for(i=0;i<9;i++)if(!isfinite(event->orientation_disk[i]))return RF_FORMAT;
         campaign_teleport_destination=*event;campaign_teleport_pending=1;return RF_OK;
@@ -102,6 +105,18 @@ static int campaign_teleport_begin(void)
 {
     int status=RF_OK;campaign_teleport_ready=1;
     if(campaign_teleport_pending) {
+        if(campaign_player_view.linked_handle!=-1&&!strcmp(campaign_current_level,"L20S2.rfl")){
+            status=scene_vehicle_teleport_host(scene_actor_collision_owner,&campaign_teleport_destination);
+            campaign_teleport_pending=0;return status==RF_NOT_FOUND?RF_OK:status;
+        }
+        if(campaign_player_view.linked_handle!=-1){
+            uint32_t exited=0,host=(uint32_t)campaign_player_view.linked_handle;
+            status=scene_vehicle_teleport_exit(scene_actor_collision_owner,&exited);
+            if(status==RF_NOT_FOUND||(!status&&!exited)){campaign_teleport_pending=0;return RF_OK;}
+            if(status)return status;
+            /* 45bb00/45bda0: in a cutscene the abandoned craft leaves the picture. */
+            if(campaign_cutscene_runtime.active){status=campaign_set_visible(NULL,host,0);if(status&&status!=RF_NOT_FOUND)return status;}
+        }
         status=campaign_teleport_apply(&campaign_teleport_destination);
         if(!status)campaign_teleport_pending=0;
     }

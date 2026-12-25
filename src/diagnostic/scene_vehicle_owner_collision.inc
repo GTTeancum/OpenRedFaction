@@ -59,7 +59,8 @@ static int scene_vehicle_owner_collision_query_ex(scene_stream *s,uint32_t actor
     }
     for(uint32_t i=0;i<campaign_npc_body_count;i++){
         const campaign_npc_body *o=campaign_npc_bodies+i;
-        if(!scene_vehicle_entry_npc_live(o)||scene_npc_seat_related(o->registration.handle,actor)||
+        if(!scene_vehicle_entry_npc_live(o)||scene_vehicle_crush_pending(o->registration.handle)||
+           scene_npc_seat_related(o->registration.handle,actor)||
            scene_secondary_vehicle_rider(actor,o->registration.handle)||
            scene_secondary_vehicle_rider(carry_host,o->registration.handle))continue;
         status=scene_vehicle_wreck_actor_sweep(&o->body,o->registration.handle,actor,query,hit,found);if(status)return status;

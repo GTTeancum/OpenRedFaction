@@ -34,6 +34,35 @@ static int campaign_enemy_cadence(const rf_weapon_primary_definition *definition
     return RF_OK;
 }
 
+/* 425830 tail and 4c9a20: the wait after a shot by anyone but the player.
+ * A continuous-fire weapon (weapon flags bit 2) waits twice its fire time. Others
+ * wait their fire time, replaced for a few weapons, plus 0..200 ms (4fa3b0);
+ * melee weapons (0x20) take no extra. Burst shots inside a burst keep theirs. */
+static int campaign_npc_cadence(uint32_t slot,int32_t weapon,const rf_weapon_primary_definition *definition,
+    uint32_t frame,uint32_t *remaining,uint32_t *due)
+{
+    uint32_t flags,ms=0,draw,ticks;int status=campaign_enemy_cadence(definition,frame,remaining,due);
+    if(status || *remaining || !definition || weapon<0 || (uint32_t)weapon>=campaign_weapon_supply.names.count)return status;
+    {int32_t reset=rf_weapon_name_find(&campaign_weapon_reset.names,campaign_weapon_supply.names.names[weapon]);
+     flags=reset>=0 && (uint32_t)reset<campaign_weapon_reset.names.count?campaign_weapon_reset.definitions[reset].flags_264:0;}
+    if(flags&2u)ticks=(uint32_t)ceilf(definition->fire_seconds*120.0f);
+    else {
+        ticks=*due-frame;
+        if(weapon==campaign_fusion_id || weapon==campaign_rail_id)ms=6000;
+        else if(weapon==campaign_rocket_id)ms=4000;
+        else if(weapon==rf_weapon_name_find(&campaign_weapon_supply.names,"HEAP")){rf_random_next(&campaign_enemy_spread_random,&draw);ms=1500+draw%2000;}
+        else if(weapon==rf_weapon_name_find(&campaign_weapon_supply.names,"scope_assault_rifle")) {
+            uint32_t quick=slot<campaign_seeds.records.count && campaign_seeds.items[slot].class_index<campaign_seeds.class_count &&
+                (campaign_seeds.classes[campaign_seeds.items[slot].class_index].physics.flags&0x2000000u);
+            rf_random_next(&campaign_enemy_spread_random,&draw);ms=quick?60+draw%100:400+draw%200;
+        }
+        if(ms)ticks=(ms*60+999)/1000;
+        if(!(flags&0x20u)){rf_random_next(&campaign_enemy_spread_random,&draw);ticks+=(draw%201*60+500)/1000;}
+    }
+    if(frame>UINT32_MAX-ticks)return RF_RANGE;
+    *due=frame+ticks;return RF_OK;
+}
+
 static int campaign_enemy_ammo_validate(const rf_weapon_inventory *inventory,
     const rf_weapon_acquire_definition *ammo,const rf_weapon_primary_definition *definition,
     int32_t weapon)

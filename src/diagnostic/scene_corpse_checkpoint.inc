@@ -10,7 +10,7 @@ static void scene_corpse_checkpoint_reset(void)
     memset(rf_scene_corpse_checkpoint,0,sizeof(rf_scene_corpse_checkpoint));
 }
 static void scene_corpse_checkpoint_schedule(void)
-{scene_corpse_checkpoint_pending=1;++rf_scene_corpse_checkpoint[0];}
+{scene_corpse_checkpoint_pending=1;scene_authored_corpses_pending=1;++rf_scene_corpse_checkpoint[0];}
 static void scene_corpse_checkpoint_tick(void)
 {
     uint32_t i;
@@ -21,8 +21,8 @@ static void scene_corpse_checkpoint_tick(void)
         const campaign_model_owner *model=campaign_model_owners+i;
         uint32_t before;rf_motion_playback_state playback;rf_entity_pose *restored;
         if(!actor->registration.view || actor->damage.effects.health>0 ||
-           !(actor->view.flags_810&1u) || actor->death.action_824<5 ||
-           actor->death.action_824>16 || !model->registration.loaded || model->owned)
+           !(actor->view.flags_810&1u) || actor->death.action_824<0 ||
+           !campaign_corpse_pose_name((uint32_t)actor->death.action_824) || !model->registration.loaded || model->owned)
             continue;
         ++rf_scene_corpse_checkpoint[1];
         rf_scene_corpse_checkpoint[4]=(uint32_t)campaign_seeds.records.items[i].record.uid;

@@ -18,7 +18,7 @@ static int scene_ai_direct_fire_owned(uint32_t slot,uint32_t frame,const float t
         campaign_enemy_laser_select(owner,&campaign_weapon_supply,&selected);
     if(status==RF_NOT_FOUND)return RF_OK;if(status)return status;
     burst=remaining=owner->combat_burst_remaining;due=owner->combat_due;
-    if(!once){status=campaign_enemy_cadence(selected.primary,frame,&remaining,&due);if(status)return status;}
+    if(!once){status=campaign_npc_cadence(slot,campaign_npc_bodies[slot].view.weapons[0],selected.primary,frame,&remaining,&due);if(status)return status;}
     /* Both launches are callback-free through debit and publication. A full
      * pool preserves ammo, spread RNG, the once FIFO and accepted cadence. */
     status=sonar?scene_ai_sonar_launch(owner,target):scene_ai_laser_launch(owner,target);

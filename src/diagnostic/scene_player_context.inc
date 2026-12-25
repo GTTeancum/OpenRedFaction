@@ -8,6 +8,7 @@
     X(actor_look) \
     X(campaign_actor_controller) \
     X(campaign_blackout_deadline) \
+    X(campaign_blackout_fade) \
     X(campaign_camera_effect) \
     X(campaign_climb) \
     X(campaign_crouched) \
@@ -181,8 +182,6 @@
     X(scene_flame_canister_held) \
     X(scene_flame_canister_pending) \
     X(scene_flame_input) \
-    X(scene_flame_stream_frame) \
-    X(scene_flame_stream_type) \
     X(scene_fusion_input) \
     X(scene_grenade_empty_selection) \
     X(scene_grenade_throw) \
@@ -270,4 +269,5 @@ __attribute__((unused)) static void scene_player_clone(void)
         memcpy(store,scene_player_regions[i].address,scene_player_regions[i].bytes);store+=scene_player_regions[i].bytes;
     }
 }
+static void scene_player_forget(void){memset(scene_player_store,0,sizeof(scene_player_store));}
 static void scene_player_test_mark(void){++rf_scene_player_context[3];}

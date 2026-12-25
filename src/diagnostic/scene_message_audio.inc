@@ -75,6 +75,18 @@ static campaign_npc_body *campaign_message_speaker(uint32_t uid)
     }
     return NULL;
 }
+static uint32_t scene_npc_fear_panicking(const campaign_npc_body *);
+/* 4bb210: a character only speaks its scripted line in modes 1, 2, 4, 8, 13 and
+ * 14. One that is fighting, fleeing, panicking or running for an alarm drops
+ * the line and its subtitle. */
+static uint32_t campaign_message_speaker_busy(const rf_level_event *event)
+{
+    const campaign_npc_body *o;int32_t mode;
+    if(event->flags[0]==1||!event->words[1]||event->words[1]>=0x80000000u||event->values[0]==-1.f)return 0;
+    o=campaign_message_speaker(event->words[1]);if(!o)return 0;
+    mode=o->ai_mode.action_280;
+    return o->combat_alert||o->combat_scripted||o->alarm.present||mode==3||mode==7||mode==16||mode==17||scene_npc_fear_panicking(o);
+}
 static void campaign_message_audio_refresh(void)
 {
     uint32_t i;rf_scene_message_playback[5]=0;

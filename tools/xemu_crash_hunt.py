@@ -126,6 +126,7 @@ def main():
     parser.add_argument('--dev-npc', choices=tuple('23456789ABC'), help='Developer NPC fixture mode (3 grenade, 4 rocket, 5 riot shield, C shotgun, ...)')
     parser.add_argument('--world-arrays', action='store_true', help='Draw the retained world with draw arrays instead of inline indices')
     parser.add_argument('--load-only', action='store_true', help='With --save-load-every: save once, then only load')
+    parser.add_argument('--mark', type=int, nargs='+', metavar='FRAME', help='replay frames that press the prop marker (Back+White+RT)')
     parser.add_argument('--quick-actions', type=lambda v: int(v,0), nargs=2, metavar=('SAVE','LOAD'), help='Replay frames that press quick-save and quick-load (0xffffffff = never)')
     parser.add_argument('--loadout', type=int, choices=(1,2,4,5,6,7,8), help='Diagnostic pistol/rifle/shotgun/rocket/grenade/sniper/railgun start; ordinary finite ammunition')
     parser.add_argument('--god', action='store_true', help='Test-only invincibility: player and characters are topped up to 5000 health each frame')
@@ -171,6 +172,10 @@ def main():
     parser.add_argument('--player-swap-test', action='store_true', help='two-player stage 1: exchange the per-player state out and back each frame')
     parser.add_argument('--menu-script', help='with --frontend-shot: menu presses as ms:key,... (keys up down left right accept cancel alternate back start), e.g. 8000:down,1500:accept')
     parser.add_argument('--frontend-shot', type=float, metavar='SECONDS', help='boot to the front end (no level) and capture it after SECONDS (xemu)')
+    parser.add_argument('--boot-shot', type=int, metavar='TURNS', help='with --frontend-shot: capture the start-up loading wheel after TURNS steps instead')
+    parser.add_argument('--boot-iso', metavar='ISO', help='with --frontend-shot: boot this finished disc image (inside the project) instead of packing one')
+    parser.add_argument('--mp-second', metavar='CLASS:SKIN', help='with --mp: a two-player match, the second human as this character')
+    parser.add_argument('--human-face', type=int, choices=(1,2), help='with --mp-second: hold the second human in front of the first (2: and shoot it)')
     parser.add_argument('--split-test', action='store_true', help='two-player stage 3a: a second human with fixed test input')
     parser.add_argument('--shot-on-fade', action='store_true', help='multiplayer: capture while a fading dropped item is drawn (after --shot-after)')
     parser.add_argument('--shot-on-rocket', action='store_true', help='capture while a player rocket body is in flight (game holds the frame; after --shot-after)')
@@ -310,7 +315,7 @@ def main():
         result['xbe_sha256'] = hashlib.sha256((disc / 'default.xbe').read_bytes()).hexdigest()
         result['map_sha256'] = hashlib.sha256((ROOT / 'build/xbox/main.map').read_bytes()).hexdigest()
         # This folder is exclusively owned by this harness; no other staging is touched.
-        for name in ('campaign-actor.bin', 'campaign-level.bin', 'campaign-spawn.flag', 'player-replay.bin', 'dev-room.flag', 'firearms-test.flag', 'crash-loadout.bin', 'crash-aim.flag', 'crash-god.flag', 'crash-aim-point.bin', 'crash-aim-actor.bin', 'crash-scenario.flag', 'crash-ram-log.flag', 'crash-start.vpp', 'scene-fixture.vpp', 'crash-paced.flag', 'audio-output.flag', 'crash-experiment.bin', 'render-overlap.bin', 'campaign-quick-actions.bin', 'renderer-world-indices-off.flag', 'authored-source.bin', 'vehicle-test.flag', 'dev-npc.flag', 'crash-run-nonce.bin', 'openrf.ini', 'dev-slot.bin', 'tracer-hold.flag', 'mp-match.bin', 'crash-bot.flag', 'crash-hold.flag', 'player-swap-test.flag', 'split-test.flag', 'tester-profile.flag', 'menu-script.bin'):
+        for name in ('campaign-actor.bin', 'campaign-level.bin', 'campaign-spawn.flag', 'player-replay.bin', 'mp-second.bin', 'human-face.flag', 'dev-room.flag', 'firearms-test.flag', 'crash-loadout.bin', 'crash-aim.flag', 'crash-god.flag', 'crash-aim-point.bin', 'crash-aim-actor.bin', 'crash-scenario.flag', 'crash-ram-log.flag', 'crash-start.vpp', 'scene-fixture.vpp', 'crash-paced.flag', 'audio-output.flag', 'crash-experiment.bin', 'render-overlap.bin', 'campaign-quick-actions.bin', 'renderer-world-indices-off.flag', 'authored-source.bin', 'vehicle-test.flag', 'dev-npc.flag', 'crash-run-nonce.bin', 'openrf.ini', 'dev-slot.bin', 'tracer-hold.flag', 'mp-match.bin', 'crash-bot.flag', 'crash-hold.flag', 'player-swap-test.flag', 'split-test.flag', 'tester-profile.flag', 'menu-script.bin'):
             (disc / name).unlink(missing_ok=True)
         ini = []
         if args.frame_rate: ini += ['frame_rate = %s' % args.frame_rate, 'fallback = 30_smooth']
@@ -544,6 +549,10 @@ def main():
             (disc / 'crash-bot.flag').write_bytes(b'')
         if args.player_swap_test:
             (disc / 'player-swap-test.flag').write_bytes(b'')
+        if args.mp_second:
+            cls,_,skin=args.mp_second.partition(':')
+            (disc / 'mp-second.bin').write_bytes(b''.join(t.encode().ljust(32,b'\0') for t in ('Player 2',cls,skin or 'default')))
+        if args.human_face:(disc / 'human-face.flag').write_text(str(args.human_face))
         if args.split_test:
             (disc / 'split-test.flag').write_bytes(b'')
         if args.shot_on_fade or args.shot_on_lean or args.shot_on_rocket:
@@ -562,6 +571,8 @@ def main():
         if args.experiment: (disc / 'crash-experiment.bin').write_bytes(struct.pack('<I',args.experiment))
         if args.world_arrays: (disc / 'renderer-world-indices-off.flag').write_bytes(b'')
         if args.quick_actions: (disc / 'campaign-quick-actions.bin').write_bytes(struct.pack('<2I',*args.quick_actions))
+        if args.mark:
+            (disc / 'campaign-quick-actions.bin').write_bytes(b'RFQA' + struct.pack('<I', len(args.mark)) + b''.join(struct.pack('<2I', f, 3) for f in sorted(args.mark)))
         if args.save_load_every:
             pairs = [(f, (1 if i == 0 else 2) if args.load_only else 1 + (i % 2)) for i, f in enumerate(range(args.save_load_every, args.frames, args.save_load_every))][:64]
             (disc / 'campaign-quick-actions.bin').write_bytes(b'RFQA' + struct.pack('<I', len(pairs)) + b''.join(struct.pack('<2I', *p) for p in pairs))
@@ -613,8 +624,11 @@ def main():
                   keys={'none':0,'up':1,'down':2,'accept':4,'cancel':8,'left':16,'right':32,'alternate':64,'back':128,'start':0x80000000,'igr':0x40000000}
                   steps=[(int(t),keys[k]) for t,k in (x.split(':') for x in args.menu_script.split(','))]+[(2000,0)] # stays connected while the last press is read
                   (disc/'menu-script.bin').write_bytes(b''.join(struct.pack('<2I',t,k) for t,k in steps))
-          iso.unlink(missing_ok=True)
-          with (run / 'pack.log').open('wb') as log:
+          if args.boot_iso:
+              iso = confined_path(ROOT, Path(args.boot_iso).resolve())
+          else:
+           iso.unlink(missing_ok=True)
+           with (run / 'pack.log').open('wb') as log:
               subprocess.run([str(packer),'-c',str(disc),str(iso)],cwd=run,env=runtime_env,check=True,stdout=log,stderr=subprocess.STDOUT)
           shutil.copyfile(emu/'EEPROM/eeprom.bin',run/'eeprom.bin')
           if args.resolution == '720':
@@ -704,7 +718,7 @@ dvd_path = '{iso.as_posix()}'
           counts['rf_scene_mp_player_model']=3
           counts['rf_scene_mp_attack']=5
           counts['rf_scene_player_context']=4
-          counts['rf_scene_split']=10;counts['rf_scene_mp_human2']=12;counts['rf_scene_split_failure']=4;counts['rf_xbox_video_two_player']=4;counts['rf_xbox_menu_buffer']=1;counts['rf_hud_control_text_diagnostic']=8;counts['rf_xbox_menu_script']=4;counts['rf_xbox_movie_diagnostic']=12;counts['rf_xbox_music_diagnostic']=12;counts['rf_xbox_transition_target']=16
+          counts['rf_scene_split']=10;counts['rf_scene_human_draw']=8;counts['rf_scene_human_hits']=4;counts['rf_scene_mp_human2']=12;counts['rf_scene_split_failure']=4;counts['rf_xbox_video_two_player']=4;counts['rf_xbox_menu_buffer']=1;counts['rf_hud_control_text_diagnostic']=8;counts['rf_xbox_menu_script']=4;counts['rf_xbox_movie_diagnostic']=12;counts['rf_xbox_music_diagnostic']=12;counts['rf_xbox_transition_target']=16
           counts['rf_scene_mp_bot_debug']=56
           counts['rf_scene_mp_step_ups']=2
           counts['rf_scene_mp_unplanned']=1
@@ -715,6 +729,8 @@ dvd_path = '{iso.as_posix()}'
           counts['rf_scene_crash_hold']=1
           counts['rf_scene_mp_targets']=4
           counts['rf_scene_mp_drops']=3
+          if args.boot_shot:counts['rf_xbox_boot_wheel']=4;counts['rf_xbox_loading_spinner']=3
+          if args.mark:counts['rf_scene_mark_text']=384;counts['rf_scene_mark_count']=1
           counts['rf_scene_player_life']=8
           counts['rf_scene_pistol_rules']=7
           counts['rf_scene_ps2_damage_text']=1
@@ -798,10 +814,13 @@ dvd_path = '{iso.as_posix()}'
                     # --shot-on-ir: capture only while the weapon screen shows heat,
                     # at least 120 inputs apart; otherwise evenly through the replay.
                     actor=(sample.get('rf_scene_crash_aim_trace') or [0,0,0,0])[3]*(((sample.get('rf_scene_crash_aim_range') or [0])[0] or 99999)<args.shot_range) # aligned fire on a visible character in range
+                    if args.human_face:actor=int(((sample.get('rf_scene_human_draw') or [0]*4)[3])>200)
                     if args.shot_on_corpse:actor=(sample.get('rf_scene_live_corpses') or [0]*4)[3] # corpse vertices drawn this frame
                     if args.shot_on_dead:actor=(sample.get('rf_scene_player_life') or [0]*3)[2] # player dead
                     if args.shot_on_fade or args.shot_on_lean or args.shot_on_rocket:actor=int((sample.get('rf_scene_crash_hold') or [0])[0]==2) # the game holds the event frame
                     if args.frontend_shot:actor=int(sample['elapsed_seconds']>=args.frontend_shot)
+                    boot=sample.get('rf_xbox_boot_wheel') or [0]*4
+                    if args.boot_shot:actor=int(boot[0]>=args.boot_shot and boot[1]!=0)
                     if (actor>0) if args.frontend_shot else (actor>0 and consumed>=args.shot_after and consumed>=last_shot_input+60) if args.shot_on_actor or args.shot_on_corpse or args.shot_on_dead or args.shot_on_lean or args.shot_on_fade or args.shot_on_rocket else (ir>0 and consumed>=last_shot_input+120) if args.shot_on_ir else consumed>=args.frames*(shots_taken+1)//(args.screenshots+1):
                         last_shot_input=consumed
                         if args.shot_delay:time.sleep(args.shot_delay) # let a menu or end screen fade in
@@ -824,6 +843,7 @@ dvd_path = '{iso.as_posix()}'
                                 raw=run/f'shot_{shots_taken:02d}.raw';phys=hazard[2]&0x03FFFFFF
                                 diag=sample.get('rf_diagnostic') or []
                                 if args.frontend_shot:phys=(sample.get('rf_xbox_menu_buffer') or [phys])[0]&0x03FFFFFF # menus report no scanout
+                                if args.boot_shot:phys,w,h,bpp=boot[1]&0x03FFFFFF,boot[2]>>16,boot[2]&0xffff,boot[3]*8
                                 if not phys and len(diag)>35:phys=diag[32]&0x03FFFFFF # last drawn back buffer
                                 # XEMU stops responding after a pmemsave of this size (with or
                                 # without stop/cont), so an XEMU capture ends the run: the

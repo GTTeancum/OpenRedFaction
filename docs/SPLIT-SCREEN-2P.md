@@ -1,14 +1,27 @@
 # Two-player split screen (PS2) — design
 
-Status: shelved (2026-11-06). Stages 1, 2, 3a, 3b and 4 are in the code;
-two-player ran at about 8 pictures per second in XEMU (one player about 27),
-well under the 30 fps bar for publishing. The code stays in but nothing a
-player can reach starts it: only the test flag `split-test.flag` (never read
-by the tester profile). The main menu's MULTIPLAYER entry reads BOT MATCH and
-opens Player vs. Bots directly (`PLAYER_MP_CHOOSE_MODE` in main.c restores the
-Choose Mode popup). Two-player matches switch the display to 480 (no gain:
-the cost is preparing the world twice, not pixels). Two players only (the
-PS2 limit); the engine's quarter-screen layouts are never used.
+Status: playable from the menu, December 22, checked in XEMU only. BOT MATCH
+opens Choose Mode: One Player vs. Bots, or Two Players vs. Bots (needs a second
+controller). `rf_scene_mp_players` carries the choice into the match; with 1
+none of the two-player code runs. Two-player matches switch the display to 480.
+Console figure of December 20 (stock Xbox, dm05, 4 bots): about 25 fps with two
+players, 56 with one; not measured again since the work below. Two players only
+(the PS2 limit); the engine's quarter-screen layouts are never used.
+
+## Stage 5: two real players (December 22)
+
+- Input: `rf_xbox_input_poll_second`, handed to the scene by
+  `rf_scene_set_second_input`. Player 2's Start, or losing the pad, pauses.
+- Hits between humans (`scene_human_combat.inc`): each human's shots, throws
+  and projectiles run in its own pass, so the victim is always the parked
+  human; `campaign_player_damage_apply` makes it live for the request.
+- Projectile pools record which human's pass flies each entry.
+- Drawing (`scene_human_draw.inc`): the parked human with its own character
+  model and held weapon. Every human character has the same 25-bone tree, so
+  player 2's model uses the shared motions. A dead human is not drawn.
+- `scene_player2_close` resets everything at match end.
+- Harness: `--mp-second CLASS:SKIN` (scripted second player), `--human-face 1|2`
+  (second player held in front of the first; 2 also shoots it).
 
 ## PS2 behaviour (traced)
 

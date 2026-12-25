@@ -20,6 +20,11 @@ static inline int rf_prepare_stdio_request(const char *filename,size_t *out)
     base=sizeof(FILE)+1026u; /* 1 ungetc + 1 filename NUL + 1024 buffer. */
     length=strlen(filename);if(length>SIZE_MAX-base)return RF_RANGE;
     *out=base+length;return RF_OK;
+#elif defined(RF_PC_HOST)
+    /* PC host of the Xbox program: charge what the console would (its FILE
+     * is under 128 bytes), so the same admission limits apply. */
+    if(!filename||!out)return RF_RANGE;
+    *out=128u+1026u+strlen(filename);return RF_OK;
 #else
     (void)filename;(void)out;return RF_NOT_FOUND;
 #endif

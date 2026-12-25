@@ -142,7 +142,8 @@ static int scene_checkpoint_player_state_scope(const scene_stream *s,uint32_t li
        scene_checkpoint_player_support_uid(s,&support_uid)))){rf_scene_player_save_block=__LINE__;return RF_RANGE;}
     if(campaign_player_damage.state.effects.health<=0||campaign_crouched||(rf_scene_actor_stance_flags&0x400u)||
        campaign_climb.region||(campaign_player_view.linked_handle!=-1&&
-           !(modes==2&&scene_turret_player_checkpoint_player_allowed()))||rf_scene_actor_landing[1]!=1||
+           !(modes==2&&scene_turret_player_checkpoint_player_allowed()))||
+       (rf_scene_actor_landing[1]!=1&&!(modes==2&&rf_scene_actor_landing[1]==4))|| /* 4: swimming, restored by position */
        ((!rocket_trigger)&&!drop_trigger&&(combat_trigger.cooldown||combat_trigger.held))||
        (!drop_trigger&&(combat_trigger.remaining||combat_trigger.delay))||(rf_scene_combat[6]&&modes!=2)||
        (!modes&&(rf_scene_rockets[3]||scene_ai_grenade_pending()||scene_ai_rocket_pending()))||(modes!=2&&scene_fusion_save_pending())||(modes!=2&&scene_burning_save_pending())||(modes!=2&&(scene_flame_input_pending()||scene_flame_canister_save_pending()))){rf_scene_player_save_block=__LINE__;return RF_RANGE;}

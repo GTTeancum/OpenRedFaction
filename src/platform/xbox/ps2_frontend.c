@@ -460,13 +460,16 @@ int rf_xbox_ps2_draw_multi(rf_scene_particle_sink sink,void *context,const rf_xb
     drawn();
     status=backdrop(sink,context,0x606060u);if(status)return status;
     if(m->step==RF_XBOX_PS2_MP_MODE){
-        const char *items[2]={str(53),str(54)};static const uint32_t modes[2]={0,1};
+        /* Port: the two routes (PS2: Player vs. Player, Player vs. Bots). */
+        static const char *const items[2]={"One Player vs. Bots","Two Players vs. Bots"};uint32_t modes[2]={1,m->second_ready};
         for(i=0;i<RF_XBOX_PS2_SLOTS;i++){offsets[i][0]=main_text[i].x;offsets[i][1]=main_text[i].y;}
         status=slot_frame(sink,context,1,ids,(const uint8_t (*)[2])offsets,enabled);if(status)return status;
-        return popup(sink,context,str(52),items,2,m->selection,modes,NULL);
+        return popup(sink,context,str(52),items,2,m->selection,modes,m->second_ready?NULL:"Two players need a second controller");
     }
     {
-        status=options_frame(sink,context,str(m->step==RF_XBOX_PS2_MP_CHARACTER_STEP?62:m->step==RF_XBOX_PS2_MP_ENVIRONMENT_STEP?63:105));if(status)return status;
+        const char *title=str(m->step==RF_XBOX_PS2_MP_CHARACTER_STEP?62:m->step==RF_XBOX_PS2_MP_ENVIRONMENT_STEP?63:105);char whose[64];
+        if(m->players==2 && m->step==RF_XBOX_PS2_MP_CHARACTER_STEP){snprintf(whose,sizeof(whose),"P%u %s",(unsigned)m->player+1,title);title=whose;}
+        status=options_frame(sink,context,title);if(status)return status;
         status=m->step==RF_XBOX_PS2_MP_CHARACTER_STEP?draw_mp_character(sink,context,m):
             m->step==RF_XBOX_PS2_MP_ENVIRONMENT_STEP?draw_mp_environment(sink,context,m):draw_mp_options(sink,context,m);
         if(status)return status;
@@ -651,14 +654,15 @@ int rf_xbox_ps2_draw_mp_stats(rf_scene_particle_sink sink,void *context,const rf
 static const char mp_name_grid[6][14]={"ABCDEFGHIJKLM","NOPQRSTUVWXYZ","abcdefghijklm","nopqrstuvwxyz","1234567890-!\xac","#####$$$$$$$$"};
 unsigned char rf_xbox_ps2_mp_name_char(uint32_t row,uint32_t col){return row<6 && col<13?(unsigned char)mp_name_grid[row][col]:0;}
 uint32_t rf_xbox_ps2_mp_name_width(const char *name){return ps2 && name?width_of(RF_PS2_FONT_STANDARD,name):0;}
-int rf_xbox_ps2_draw_mp_name(rf_scene_particle_sink sink,void *context,const char *name,uint32_t row,uint32_t col,uint32_t done,uint32_t level)
+int rf_xbox_ps2_draw_mp_name(rf_scene_particle_sink sink,void *context,uint32_t player,const char *name,uint32_t row,uint32_t col,uint32_t done,uint32_t level)
 {
     const int32_t x0=0x90;char line[64],cell[2]={0,0};uint32_t r,c;int status;
     uint32_t text_color=mp_stats_fade(RF_PS2_COLOR_TEXT,level),highlight=(level<<24)|0x8a7613u;
     if(!ps2 || !sink || !name)return RF_RANGE;
     drawn();
     status=backdrop(sink,context,0x606060u);if(status)return status;
-    status=options_frame(sink,context,str(111));if(status)return status;
+    if(player)snprintf(line,sizeof(line),"PLAYER %u NAME",(unsigned)player);
+    status=options_frame(sink,context,player?line:str(111));if(status)return status;
     status=name_box(sink,context,x0+30,153,274,level);if(status)return status;
     status=text(sink,context,RF_PS2_FONT_STANDARD,x0+0xa4-(int32_t)(width_of(RF_PS2_FONT_STANDARD,name)>>1),0x9a,name,text_color);if(status)return status;
     if(!done){
@@ -674,7 +678,7 @@ int rf_xbox_ps2_draw_mp_name(rf_scene_particle_sink sink,void *context,const cha
         }
         status=text(sink,context,RF_PS2_FONT_STANDARD,x0+0x53-(int32_t)(width_of(RF_PS2_FONT_STANDARD,str(106))>>1),0x123,str(106),text_color);if(status)return status;
         status=text(sink,context,RF_PS2_FONT_STANDARD,x0+0xdb-(int32_t)(width_of(RF_PS2_FONT_STANDARD,str(107))>>1),0x123,str(107),text_color);if(status)return status;
-        snprintf(line,sizeof(line),"%s Back to Main Menu","Y");status=text(sink,context,RF_PS2_FONT_STANDARD,x0+0x47,0x199,line,text_color);if(status)return status;
+        snprintf(line,sizeof(line),player==2?"%s Back to Player 1 Name":"%s Back to Choose Mode","Y");status=text(sink,context,RF_PS2_FONT_STANDARD,x0+0x47,0x199,line,text_color);if(status)return status;
         snprintf(line,sizeof(line),str(108),"A");status=text(sink,context,RF_PS2_FONT_STANDARD,x0+0x47,0x16d,line,text_color);if(status)return status;
         snprintf(line,sizeof(line),str(109),"B");status=text(sink,context,RF_PS2_FONT_STANDARD,x0+0x47,0x183,line,text_color);if(status)return status;
     }else{
@@ -722,10 +726,10 @@ static int draw_mp_character(rf_scene_particle_sink sink,void *context,const rf_
         {0x2d,0x76,0xf9,1},{0x2d,0x77,1,0xca},{0x30,0x13e,0xf3,1},{0x123,0x7a,1,0xc5},
         {0x2e,0x77,0xf7,1},{0x2e,0x78,1,200},{0x2f,0x13f,0xf6,1},{0x124,0x78,1,199},
         {0x2f,0x78,0xf5,1},{0x2f,0x79,1,0xc5},{0x2d,0x140,0xf9,1},{0x125,0x77,1,0xc9}};
-    const int32_t x0=0x90;uint32_t level=m->level,c=m->values[RF_XBOX_PS2_MP_CHARACTER]%13;
+    const int32_t x0=0x90;uint32_t level=m->level,c=(m->player?m->second_character:m->values[RF_XBOX_PS2_MP_CHARACTER])%13;const char *name=m->player?m->second_name:m->name;
     uint32_t text_color=mp_stats_fade(RF_PS2_COLOR_TEXT,level),arrow=mp_stats_fade(RF_PS2_COLOR_SELECTED,level);
     rf_hud_sprite s;char line[64];int status;
-    status=centred(sink,context,x0+0xa9,0x61,m->name?m->name:"",text_color);if(status)return status;
+    status=centred(sink,context,x0+0xa9,0x61,name?name:"",text_color);if(status)return status;
     status=rf_ps2_menu_feature(ps2,characters[c].picture,&s);if(status)return status;
     status=quad(sink,context,&s,(float)(x0+0x30),0x79,(float)s.width,(float)s.height,(level<<24)|0xffffffu,0);if(status)return status;
     status=mp_frame(sink,context,lines,x0,level);if(status)return status;
@@ -735,7 +739,7 @@ static int draw_mp_character(rf_scene_particle_sink sink,void *context,const rf_
     status=text(sink,context,RF_PS2_FONT_STANDARD,x0+0x113,0x14b,"\xab",arrow);if(status)return status;
     snprintf(line,sizeof(line),str(32),"A");status=text(sink,context,RF_PS2_FONT_STANDARD,x0+0x67,0x179,line,text_color);if(status)return status;
     status=text(sink,context,RF_PS2_FONT_STANDARD,x0+0x67,399,"Y",text_color);if(status)return status;
-    return text(sink,context,RF_PS2_FONT_STANDARD,x0+0x84,399,"Back to Player Name",text_color);
+    return text(sink,context,RF_PS2_FONT_STANDARD,x0+0x84,399,m->player?"Back to Player 1 Character":"Back to Player Name",text_color);
 }
 /* ENVIRONMENT (state 0x16, 26ac00): title 63; the picture (record 0x40 at
  * 1eae110) at (45, 107) in its frame; the name box (42, 326, 364), the

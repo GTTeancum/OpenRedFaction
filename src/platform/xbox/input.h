@@ -78,6 +78,16 @@ uint32_t rf_xbox_input_connection_lost(void);
 /* True while this native input owner is open and its latest alternate sample
  * was suppressed. Replay does not open it. Zero LT then is not a release. */
 uint32_t rf_xbox_input_alt_sample_suppressed(void);
+/* Second controller (two-player split screen). It shares the first pad's
+ * options and button map and never owns menus, saves, rumble or the end-of-
+ * session chord. Call after rf_xbox_input_poll, which pumps USB. A missing pad
+ * gives neutral input. Its Start press, or losing it, pauses through the next
+ * rf_xbox_input_poll. */
+int rf_xbox_input_poll_second(void *context,uint32_t frame,rf_scene_input *input);
+/* Attaches a second pad when there is one; true while it is present. */
+uint32_t rf_xbox_input_second_connected(void);
+/* Menu edges of the latest second-pad poll (its own setup screens). */
+uint32_t rf_xbox_input_second_menu_pressed(void);
 enum {
     RF_XBOX_MENU_UP=1u,RF_XBOX_MENU_DOWN=2u,
     RF_XBOX_MENU_ACCEPT=4u,RF_XBOX_MENU_CANCEL=8u,
@@ -98,4 +108,5 @@ extern volatile uint32_t rf_xbox_input_menu_observation;
  * responsive, suppresses save/load and gameplay, and records held action
  * buttons/triggers so resume requires their release before another action. */
 void rf_xbox_input_set_paused(uint32_t paused);
+uint32_t rf_xbox_input_paused(void);
 #endif

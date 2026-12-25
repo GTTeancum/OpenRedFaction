@@ -50,25 +50,48 @@ static int scene_turrets_close(void)
     }
     free(scene_turrets);scene_turrets=NULL;scene_turret_count=scene_turret_authored_count=scene_turret_capacity=0;return RF_OK;
 }
+/* Security cameras are static owners too. They are appended after the authored
+ * and generated turrets, so saved turret rows and head indices never move. */
+static uint32_t scene_turret_seed_camera(uint32_t seed)
+{return !strcmp(campaign_seeds.records.items[seed].record.class_name,"camera2");}
+static int scene_turret_owners_fill(rf_vpp *tables,uint32_t cameras,uint32_t n);
 static int scene_turrets_open(rf_vpp *tables)
 {
-    rf_entity_physics_config configs[SCENE_TURRET_CLASS_LIMIT];uint32_t loaded=0,count=0,generated=0,i,j,n=0;int status;
+    uint32_t count=0,cameras=0,generated=0,i,j;int status;
     if(!tables || scene_turrets || scene_turret_count)return RF_RANGE;
     if(campaign_seeds.records.count && (!campaign_seeds.records.items || !campaign_seeds.items || !campaign_seeds.classes))return RF_RANGE;
     memset(rf_scene_turret_owners,0,sizeof(rf_scene_turret_owners));
     for(i=0;i<campaign_seeds.records.count;i++)for(j=0;j<scene_turret_model_pair_count;j++)
-        if(campaign_seeds.items[i].class_index==scene_turret_model_pairs[j].class_index){++count;break;}
+        if(campaign_seeds.items[i].class_index==scene_turret_model_pairs[j].class_index){if(scene_turret_seed_camera(i))++cameras;else ++count;break;}
     status=scene_turret_generated_required(&generated);if(status)return status;
-    if(count>SCENE_TURRET_OWNER_LIMIT-generated)return RF_RANGE;
-    if(!count&&!generated)return RF_OK;
-    scene_turrets=calloc(count+generated,sizeof(*scene_turrets));if(!scene_turrets)return RF_IO;
-    scene_turret_capacity=count+generated;scene_turret_count=scene_turret_authored_count=count;
+    if(generated>SCENE_TURRET_OWNER_LIMIT||count>SCENE_TURRET_OWNER_LIMIT-generated||
+       cameras>SCENE_TURRET_OWNER_LIMIT-generated-count)return RF_RANGE;
+    if(!count&&!generated&&!cameras)return RF_OK;
+    scene_turrets=calloc(count+generated+cameras,sizeof(*scene_turrets));if(!scene_turrets)return RF_IO;
+    scene_turret_capacity=count+generated+cameras;scene_turret_count=scene_turret_authored_count=count;
+    return scene_turret_owners_fill(tables,0,0);
+}
+/* Call once, after scene_turret_generated_open. */
+static int scene_turret_cameras_open(rf_vpp *tables)
+{
+    uint32_t i,j,count=0,first=scene_turret_count;
+    if(!tables)return RF_RANGE;
+    for(i=0;i<campaign_seeds.records.count;i++)for(j=0;j<scene_turret_model_pair_count;j++)
+        if(campaign_seeds.items[i].class_index==scene_turret_model_pairs[j].class_index){count+=scene_turret_seed_camera(i);break;}
+    if(!count)return RF_OK;
+    if(!scene_turrets||first>scene_turret_capacity||count>scene_turret_capacity-first)return RF_RANGE;
+    scene_turret_count=first+count;
+    return scene_turret_owners_fill(tables,1,first);
+}
+static int scene_turret_owners_fill(rf_vpp *tables,uint32_t cameras,uint32_t n)
+{
+    rf_entity_physics_config configs[SCENE_TURRET_CLASS_LIMIT];uint32_t loaded=0,i,j;int status;
     for(i=0;i<campaign_seeds.records.count;i++) {
         uint32_t cls=campaign_seeds.items[i].class_index;
         const rf_entity_seed_class *definition;const rf_level_entity *record;
         rf_entity_creation_vitals_state vitals={0};rf_level_entity_vitals authored;scene_turret_owner *o;
         for(j=0;j<scene_turret_model_pair_count;j++)if(cls==scene_turret_model_pairs[j].class_index)break;
-        if(j==scene_turret_model_pair_count)continue;
+        if(j==scene_turret_model_pair_count||scene_turret_seed_camera(i)!=cameras)continue;
         if(cls>=campaign_seeds.class_count){status=RF_FORMAT;goto fail;}
         definition=campaign_seeds.classes+cls;record=&campaign_seeds.records.items[i].record;
         if(!(loaded&(1u<<j))) {
@@ -116,7 +139,7 @@ static int scene_turrets_open(rf_vpp *tables)
         status=rf_entity_view_register(&campaign_registry,&campaign_entities,&o->view,&o->registration);if(status)goto fail;
         o->damage.effects.handle=o->registration.handle;o->damage.effects.flags_810=o->view.flags_810;
     }
-    rf_scene_turret_owners[0]=count;rf_scene_turret_owners[1]=scene_turret_capacity*sizeof(*scene_turrets);return RF_OK;
+    rf_scene_turret_owners[0]=scene_turret_count;rf_scene_turret_owners[1]=scene_turret_capacity*sizeof(*scene_turrets);return RF_OK;
 fail:
     ++rf_scene_turret_owners[7];(void)scene_turrets_close();return status;
 }

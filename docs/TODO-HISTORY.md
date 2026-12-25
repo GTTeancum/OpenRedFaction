@@ -2,6 +2,18 @@
 
 Completed work and working notes moved out of TO-DO.MD on November 2, 2026, verbatim. TO-DO.MD lists open items only.
 
+## December 22: two-player bot match and installer (XEMU)
+
+- Start-up: no debug text; a black screen with the loading wheel until the renderer opens (`rf_xbox_boot_wheel_start`). Only a start that cannot continue writes text. Seen in XEMU: wheel, then the main menu.
+- Prop marker: Back + White + right trigger (`src/diagnostic/scene_prop_mark.inc`). XEMU: names the lamp under the crosshair at its level-file position. Pressed by script, not with the real buttons; the file on the console is untried.
+- In-game reset (L + R + Back + Black, as in Perfect-Dark-X) now also listens to the second controller; compiled, not tried with a second pad.
+
+- Pausing a two-player match drew the menu in the top half only; the menu and the match results now use the whole screen.
+- The in-match pause screen could stay on OPTIONS when a direction was pressed; any direction now swaps OPTIONS and QUIT.
+- A one-player match started after leaving a two-player one is full screen, with the second player gone.
+- Our MPEG-2 decoder read a macroblock's quantiser scale before dct_type (ISO 13818-2 6.2.5 has dct_type first). It only matters in pictures that mix frame and field DCT, as the PS2 menu pictures do. All 189 menu pictures now match FFmpeg's planes within 4 levels of 255.
+- XDVDFS: the console does not follow a directory link to an earlier entry, so entries are written parent first. With backward links the disc went to the dashboard.
+
 ## Fixed and checked notes (front page, November 1)
 
 Fixed November 1: see-through walls. Railings, lattices and glass now draw in the blended pass; console screenshots of the ctf06 railings and glass_house glass confirm it.

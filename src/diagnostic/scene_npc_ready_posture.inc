@@ -111,7 +111,7 @@ static int32_t scene_npc_posture_state(const campaign_npc_body *o,int32_t state)
 /* 41f6ee..41f729 candidate states. */
 static void scene_npc_posture_states(const campaign_npc_body *o,int32_t *idle,int32_t *walk,int32_t *run)
 {
-    int32_t mode=o->view.action_520;int ready=0,eligible=0;
+    int32_t mode=scene_npc_fear_panicking(o)?17:o->view.action_520;int ready=0,eligible=0;
     *idle=0;*walk=2;*run=4;
     if(mode==17){*walk=*run=o->selection.mapping.states[7]>=0?7:4;}
     else if(mode==7||(mode==12&&o->ai_mode.state_2b4==1)){
@@ -233,6 +233,18 @@ static int scene_npc_dodge_speed(campaign_npc_body *o,uint32_t slot,int32_t mode
     status=rf_scene_npc_set_speed(o->registration.handle,mode);
     if(!status&&slot<RF_CAMPAIGN_ACTOR_SLOTS)scene_npc_dodge_walk[slot]=mode==0;
     return status;
+}
+/* 41fd2a: the combat posture restores run speed every frame unless a
+ * sidestep holds walk speed, so an actor walking to an order speeds up as
+ * soon as it is ready to fight. */
+static int scene_npc_combat_run(uint32_t slot)
+{
+    campaign_npc_body *o=campaign_npc_bodies+slot;int ready=0,eligible=0;int32_t action=o->view.action_520;
+    if(rf_scene_mp[0]||slot>=RF_CAMPAIGN_ACTOR_SLOTS||!o->registration.view||o->movement.mode!=0||
+       scene_npc_dodge_walk[slot]||o->damage.effects.health<=0||(o->view.flags_810&0x401u)||
+       (o->object_flags&0x4000u)||action==1||action==7||action==16)return RF_OK;
+    if(rf_entity_combat_predicates(&campaign_entities,&o->view,NULL,0,&ready,&eligible)||!ready||!eligible)return RF_OK;
+    return rf_scene_npc_set_speed(o->registration.handle,1);
 }
 /* Called once per moved frame for an actor on a combat repositioning route,
  * after its locomotion state was chosen. move is the horizontal unit step. */

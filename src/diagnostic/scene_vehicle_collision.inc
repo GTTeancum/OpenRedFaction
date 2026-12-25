@@ -17,7 +17,10 @@ typedef struct scene_vehicle_collision {
     /* Optional test/custom provider; NULL selects the live scene gateway. */
     int (*query)(void *,const rf_collision_body_query *,rf_geometry_body_hit *,uint32_t *);
     void *query_context;
+    uint32_t crusher; /* Own handle when the class runs people over, else 0. */
 } scene_vehicle_collision;
+/* scene_vehicle_crush.inc */
+static int scene_vehicle_crush_collect(const scene_vehicle_collision *,const rf_vehicle_rigid_state *,const float next[3]);
 /* Last downward world/mover support contact from a real host translation
  * sweep, not an extra support query. Count,frame,solid,room,face,sphere,
  * fraction,normal xyz,point xyz,start xyz,end xyz,hit sphere radius.
@@ -54,6 +57,7 @@ static int scene_vehicle_collision_resolve(void *context,const rf_vehicle_rigid_
     float at[3],remaining[3];uint32_t pass,i,j,found;int status;
     if(!current || !proposed || !resolved)return RF_RANGE;
     status=scene_vehicle_collision_valid(c);if(status)return status;
+    status=scene_vehicle_crush_collect(c,current,proposed->position);if(status)return status;
     value=*proposed;memcpy(at,current->position,12);
     for(i=0;i<3;++i){remaining[i]=proposed->position[i]-at[i];if(!isfinite(remaining[i]))return RF_FORMAT;}
     /* At most three contacts; never publish unswept remaining displacement. */
@@ -103,6 +107,7 @@ static int scene_vehicle_collision_resolve(void *context,const rf_vehicle_rigid_
     if(memcmp(current->orientation,proposed->orientation,36)){
         /* Rotation is checked independently at the corrected position. Keep
          * the complete old basis if any authored sphere's center path blocks. */
+        float eased=0;
         for(j=0;j<c->count;++j){
             rf_collision_body_sphere sphere={{0,0,0},0};rf_collision_body_query q={0};rf_geometry_body_hit h={0};float length=0;
             sphere.radius=c->spheres[j].radius;q.spheres=&sphere;q.count=1;q.radius=sphere.radius;q.flags=c->flags;q.limit=1;
@@ -112,8 +117,23 @@ static int scene_vehicle_collision_resolve(void *context,const rf_vehicle_rigid_
                 length+=(q.end[i]-q.start[i])*(q.end[i]-q.start[i]);}
             if(length<1e-12f)continue;
             status=scene_vehicle_collision_query(c,&q,&h,&found);if(status)return status;
-            if(found){memcpy(value.orientation,current->orientation,36);memset(value.momentum,0,12);memset(value.angular_velocity,0,12);break;}
+            /* A wheel sphere resting on the floor touches it on every turn, so
+             * a floor contact only blocks when the same path is still blocked
+             * just above it. A wheel pressed further in needs the second,
+             * larger margin and eases the hull up a quarter centimetre, so
+             * the next sweep can lift out of the floor again. */
+            if(found&&h.contact.normal[1]>.7f){
+                q.start[1]+=.0025f;q.end[1]+=.0025f;memset(&h,0,sizeof(h));found=0;
+                status=scene_vehicle_collision_query(c,&q,&h,&found);if(status)return status;
+                if(found&&h.contact.normal[1]>.7f){
+                    q.start[1]+=.0175f;q.end[1]+=.0175f;memset(&h,0,sizeof(h));found=0;
+                    status=scene_vehicle_collision_query(c,&q,&h,&found);if(status)return status;
+                    if(!found)eased=.0025f;
+                }
+            }
+            if(found){memcpy(value.orientation,current->orientation,36);memset(value.momentum,0,12);memset(value.angular_velocity,0,12);eased=0;break;}
         }
+        value.position[1]+=eased;
     }
     *resolved=value;return RF_OK;
 }

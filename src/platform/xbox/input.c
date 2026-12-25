@@ -6,21 +6,22 @@
 #include <stdio.h>
 #include <string.h>
 #include <windows.h>
-static SDL_GameController *controller;
+static SDL_GameController *controller,*second_controller;
+static uint32_t second_start_held,second_release,second_rearm,second_pause,second_menu_held,second_menu_edge;
 /* Harness-only menu script (D:\menu-script.bin, written by
- * tools/xemu_crash_hunt.py --menu-script; never on a player disc): up to 32
+ * tools/xemu_crash_hunt.py --menu-script; never on a player disc): up to 64
  * pairs {milliseconds to wait, RF_XBOX_MENU_* bits, bit 31 = Start, bit 30 =
  * the in-game reset combination}. While
  * steps remain it stands in for a controller: one menu press per step, so
  * the user-facing menu path can be driven in XEMU without host input. */
-static uint32_t menu_script[32][2],menu_script_count,menu_script_next,menu_script_due,menu_script_read;
+static uint32_t menu_script[64][2],menu_script_count,menu_script_next,menu_script_due,menu_script_read;
 uint32_t rf_xbox_menu_script[4]; /* steps, steps done, last bits, active */
 static void menu_script_load(void)
 {
     FILE *f;uint32_t n=0;
     if(menu_script_read)return;
     menu_script_read=1;f=fopen("D:\\menu-script.bin","rb");if(!f)return;
-    while(n<32 && fread(menu_script[n],4,2,f)==2)++n;
+    while(n<64 && fread(menu_script[n],4,2,f)==2)++n;
     fclose(f);menu_script_count=n;rf_xbox_menu_script[0]=n;rf_xbox_menu_script[3]=n!=0;
 }
 static uint32_t menu_script_active(void){return menu_script_next<menu_script_count;}
@@ -134,12 +135,37 @@ uint32_t rf_xbox_input_alt_sample_suppressed(void){return initialized&&!alt_samp
 uint32_t rf_xbox_input_menu_pressed(void){return menu_edge;}
 void rf_xbox_input_set_paused(uint32_t paused)
 {pause_mode=paused!=0;if(pause_mode)input_rumble_cancel();}
+uint32_t rf_xbox_input_paused(void){return pause_mode;}
 static void stick(Sint16 raw_x,Sint16 raw_y,float *x,float *y)
 {
     float a=raw_x/(raw_x<0?32768.0f:32767.0f),b=raw_y/(raw_y<0?32768.0f:32767.0f);
     float length=sqrtf(a*a+b*b),scale,deadzone=input_options.deadzone_percent/100.0f;
     if(length<=deadzone){*x=*y=0;return;}
     scale=(fminf(length,1)-deadzone)/((1-deadzone)*length);*x=a*scale;*y=b*scale;
+}
+static uint32_t same_pad(SDL_GameController *pad,int index)
+{
+    return pad && SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad))==SDL_JoystickGetDeviceInstanceID(index);
+}
+static void second_reset(void)
+{
+    second_start_held=second_release=second_rearm=second_pause=second_menu_held=second_menu_edge=0;
+}
+/* Physical buttons of one pad as RF_XBOX_BUTTON_* and CONTROL_* bits. */
+static uint32_t pad_controls(SDL_GameController *pad)
+{
+    static const struct {uint32_t bit;SDL_GameControllerButton button;} map[]={
+        {1u<<RF_XBOX_BUTTON_A,SDL_CONTROLLER_BUTTON_A},{1u<<RF_XBOX_BUTTON_X,SDL_CONTROLLER_BUTTON_X},
+        {1u<<RF_XBOX_BUTTON_Y,SDL_CONTROLLER_BUTTON_Y},{1u<<RF_XBOX_BUTTON_B,SDL_CONTROLLER_BUTTON_B},
+        {1u<<RF_XBOX_BUTTON_BLACK,SDL_CONTROLLER_BUTTON_RIGHTSHOULDER},{1u<<RF_XBOX_BUTTON_WHITE,SDL_CONTROLLER_BUTTON_LEFTSHOULDER},
+        {1u<<RF_XBOX_BUTTON_RCLICK,SDL_CONTROLLER_BUTTON_RIGHTSTICK},{1u<<RF_XBOX_BUTTON_LCLICK,SDL_CONTROLLER_BUTTON_LEFTSTICK},
+        {CONTROL_RIGHT,SDL_CONTROLLER_BUTTON_DPAD_RIGHT},{CONTROL_LEFT,SDL_CONTROLLER_BUTTON_DPAD_LEFT},
+        {CONTROL_UP,SDL_CONTROLLER_BUTTON_DPAD_UP},{CONTROL_DOWN,SDL_CONTROLLER_BUTTON_DPAD_DOWN}};
+    uint32_t i,controls=0;
+    if(SDL_GameControllerGetAxis(pad,SDL_CONTROLLER_AXIS_TRIGGERRIGHT)>3855)controls|=1u<<RF_XBOX_BUTTON_RT;
+    if(SDL_GameControllerGetAxis(pad,SDL_CONTROLLER_AXIS_TRIGGERLEFT)>3855)controls|=1u<<RF_XBOX_BUTTON_LT;
+    for(i=0;i<sizeof(map)/sizeof(map[0]);i++)if(SDL_GameControllerGetButton(pad,map[i].button))controls|=map[i].bit;
+    return controls;
 }
 int rf_xbox_input_open(void)
 {
@@ -155,6 +181,8 @@ void rf_xbox_input_close(void)
 {
     input_rumble_cancel();
     if(controller){SDL_GameControllerClose(controller);controller=NULL;}
+    if(second_controller){SDL_GameControllerClose(second_controller);second_controller=NULL;}
+    second_reset();
     memset(&input_rumble,0,sizeof(input_rumble));
     if(initialized){SDL_QuitSubSystem(SDL_INIT_GAMECONTROLLER);initialized=0;}
     pause_mode=pause_edge=start_held=release_controls=menu_held=menu_edge=0;
@@ -163,14 +191,21 @@ void rf_xbox_input_close(void)
 }
 int rf_xbox_input_idle_status(void)
 {
-    return initialized || controller || SDL_WasInit(SDL_INIT_GAMECONTROLLER)?RF_RANGE:RF_OK;
+    return initialized || controller || second_controller || SDL_WasInit(SDL_INIT_GAMECONTROLLER)?RF_RANGE:RF_OK;
+}
+/* LT + RT + Back + Black, from the pad's fixed physical layout. */
+static int igr_held(SDL_GameController *pad)
+{
+    SDL_Joystick *joy=SDL_GameControllerGetJoystick(pad);
+    return joy && SDL_JoystickGetAxis(joy,2)>30*256 && SDL_JoystickGetAxis(joy,5)>30*256 &&
+        SDL_JoystickGetButton(joy,6) && SDL_JoystickGetButton(joy,5);
 }
 int rf_xbox_input_poll(void *context,uint32_t frame,rf_scene_input *input)
 {
     int i;uint32_t attached=0,start,back,controls=0,actions=0,menu=0;float horizontal,vertical;(void)context;
     rf_xbox_input_menu_observation=0;alt_sample_valid=0;
     if(!initialized || !input)return RF_RANGE;
-    pause_edge=menu_edge=disconnect_edge=0;
+    pause_edge=menu_edge=disconnect_edge=0;if(pause_mode)second_rearm=1;
     memset(input,0,sizeof(*input));
     if(menu_script_active()){
         uint32_t now=GetTickCount(),bits;
@@ -194,7 +229,7 @@ int rf_xbox_input_poll(void *context,uint32_t frame,rf_scene_input *input)
         SDL_GameControllerClose(controller);controller=NULL;disconnect_edge=1;
         memset(&input_rumble,0,sizeof(input_rumble));
     }
-    if(!controller)for(i=0;i<SDL_NumJoysticks();++i)if(SDL_IsGameController(i)) {
+    if(!controller)for(i=0;i<SDL_NumJoysticks();++i)if(SDL_IsGameController(i) && !same_pad(second_controller,i)) {
         controller=SDL_GameControllerOpen(i);
         if(controller){
             memset(&input_rumble,0,sizeof(input_rumble));
@@ -212,11 +247,8 @@ int rf_xbox_input_poll(void *context,uint32_t frame,rf_scene_input *input)
     /* In-game reset: LT + RT + Back + Black held together, read from the
      * controller's fixed physical layout (axes 2/5, buttons 6/5) so no button
      * map changes it; once per hold (Perfect Dark X port/src/input.c). */
-    {SDL_Joystick *joy=SDL_GameControllerGetJoystick(controller);
-     uint32_t igr=joy && SDL_JoystickGetAxis(joy,2)>30*256 && SDL_JoystickGetAxis(joy,5)>30*256 &&
-         SDL_JoystickGetButton(joy,6) && SDL_JoystickGetButton(joy,5);
-     if(!igr)igr_latched=0;
-     else if(!igr_latched){igr_latched=1;input_rumble_cancel();rf_xbox_igr_reset();}}
+    if(!igr_held(controller))igr_latched=0;
+    else if(!igr_latched){igr_latched=1;input_rumble_cancel();rf_xbox_igr_reset();}
     start=SDL_GameControllerGetButton(controller,SDL_CONTROLLER_BUTTON_START)!=0;
     back=SDL_GameControllerGetButton(controller,SDL_CONTROLLER_BUTTON_BACK)!=0;
     /* Observe even an exit-chord return. This getter reads SDL's current
@@ -227,6 +259,7 @@ int rf_xbox_input_poll(void *context,uint32_t frame,rf_scene_input *input)
     /* Attaching a controller with Start held is not a fresh user press. */
     if(attached){start_held=start;exit_rearm=start||back;}
     pause_edge=start && !start_held && !back;start_held=start;
+    if(second_pause){second_pause=0;if(!pause_mode)pause_edge=1;}
     if(!back && !start)exit_rearm=0;
     if(back && start && !exit_rearm) {
         input_rumble_cancel();
@@ -276,6 +309,11 @@ int rf_xbox_input_poll(void *context,uint32_t frame,rf_scene_input *input)
       * chord buttons through release so a remapped Fire cannot leak on Back
       * release; preserve the existing simultaneous-Holster consumption too. */
      rf_scene_save_button(save&&!load);rf_scene_load_button(load);
+     /* Back + White + right trigger marks the prop under the crosshair.
+      * Neither button acts on the game while Back is held. */
+     {uint32_t mark=(1u<<RF_XBOX_BUTTON_WHITE)|(1u<<RF_XBOX_BUTTON_RT);
+      rf_scene_mark_button(back && !load && !save && (controls&~release_controls&mark)==mark);
+      if(back)chord_controls|=controls&mark;}
      if(back && (controls&((1u<<RF_XBOX_BUTTON_X)|(1u<<RF_XBOX_BUTTON_Y)))){
          input_rumble_cancel();
          chord_controls|=controls&((1u<<RF_XBOX_BUTTON_X)|(1u<<RF_XBOX_BUTTON_Y)|
@@ -330,4 +368,70 @@ int rf_xbox_input_poll(void *context,uint32_t frame,rf_scene_input *input)
     input->use=!!(actions&INPUT_USE);input->crouch=!!(actions&INPUT_CROUCH);
     input_rumble_update();
     rf_player_input_diagnostic[5]=input->crouch;return RF_OK;
+}
+
+uint32_t rf_xbox_input_second_menu_pressed(void){return second_menu_edge;}
+uint32_t rf_xbox_input_second_connected(void)
+{
+    int i;
+    if(!initialized)return 0;
+    if(menu_script_active())return 1; /* Harness: the script stands in for both pads. */
+    if(second_controller && !SDL_GameControllerGetAttached(second_controller)){
+        SDL_GameControllerClose(second_controller);second_controller=NULL;second_reset();second_pause=1;
+    }
+    /* The first pad is always chosen first, by rf_xbox_input_poll. */
+    if(!second_controller && controller)for(i=0;i<SDL_NumJoysticks();++i)if(SDL_IsGameController(i) && !same_pad(controller,i)){
+        second_controller=SDL_GameControllerOpen(i);
+        if(second_controller){SDL_GameControllerUpdate();second_reset();second_rearm=second_start_held=1;break;}
+    }
+    return second_controller!=NULL;
+}
+int rf_xbox_input_poll_second(void *context,uint32_t frame,rf_scene_input *input)
+{
+    uint32_t controls,start,back,actions=0,menu=0,i,southpaw=input_options.stick_layout==RF_XBOX_STICK_LAYOUT_SOUTHPAW;
+    float x,y,sensitivity=input_options.look_sensitivity_percent/100.0f;(void)context;(void)frame;
+    if(!input)return RF_RANGE;
+    memset(input,0,sizeof(*input));second_menu_edge=0;
+    if(!rf_xbox_input_second_connected() || !second_controller)return RF_OK;
+    if(igr_held(second_controller)){input_rumble_cancel();rf_xbox_igr_reset();} /* every pad, as in Perfect Dark X; does not return */
+    controls=pad_controls(second_controller);
+    start=SDL_GameControllerGetButton(second_controller,SDL_CONTROLLER_BUTTON_START)!=0;
+    back=SDL_GameControllerGetButton(second_controller,SDL_CONTROLLER_BUTTON_BACK)!=0;
+    if(start && !second_start_held && !back)second_pause=1;
+    second_start_held=start;
+    if(controls&CONTROL_UP)menu|=RF_XBOX_MENU_UP;
+    if(controls&CONTROL_DOWN)menu|=RF_XBOX_MENU_DOWN;
+    if(controls&CONTROL_LEFT)menu|=RF_XBOX_MENU_LEFT;
+    if(controls&CONTROL_RIGHT)menu|=RF_XBOX_MENU_RIGHT;
+    if(controls&(1u<<RF_XBOX_BUTTON_A))menu|=RF_XBOX_MENU_ACCEPT;
+    if(controls&(1u<<RF_XBOX_BUTTON_B))menu|=RF_XBOX_MENU_CANCEL;
+    if(controls&(1u<<RF_XBOX_BUTTON_X))menu|=RF_XBOX_MENU_ALTERNATE;
+    if(controls&(1u<<RF_XBOX_BUTTON_Y))menu|=RF_XBOX_MENU_BACK;
+    /* After attach or a pause, buttons still held must be released first. */
+    if(second_rearm){second_rearm=0;second_release=controls;second_menu_held=menu;}
+    second_menu_edge=menu&~second_menu_held;second_menu_held=menu;
+    if(pause_mode)return RF_OK;
+    second_release&=controls;controls&=~second_release;
+    {static const uint32_t action_bits[RF_XBOX_BIND_COUNT]={
+        INPUT_FIRE,INPUT_ALT,INPUT_JUMP,INPUT_USE,INPUT_RELOAD,INPUT_CROUCH,
+        INPUT_NEXT,INPUT_PREVIOUS,INPUT_FINE_AIM,INPUT_HOLSTER};
+     for(i=0;i<RF_XBOX_BIND_COUNT;i++)if(controls&(1u<<bindings[i]))actions|=action_bits[i];}
+    if(controls&CONTROL_RIGHT)actions|=INPUT_NEXT;
+    if(controls&CONTROL_LEFT)actions|=INPUT_PREVIOUS;
+    stick(SDL_GameControllerGetAxis(second_controller,southpaw?SDL_CONTROLLER_AXIS_RIGHTX:SDL_CONTROLLER_AXIS_LEFTX),
+          SDL_GameControllerGetAxis(second_controller,southpaw?SDL_CONTROLLER_AXIS_RIGHTY:SDL_CONTROLLER_AXIS_LEFTY),&x,&y);
+    input->move[0]=x;input->move[2]=-y;
+    stick(SDL_GameControllerGetAxis(second_controller,southpaw?SDL_CONTROLLER_AXIS_LEFTX:SDL_CONTROLLER_AXIS_RIGHTX),
+          SDL_GameControllerGetAxis(second_controller,southpaw?SDL_CONTROLLER_AXIS_LEFTY:SDL_CONTROLLER_AXIS_RIGHTY),&x,&y);
+    if(!input_options.invert_y)y=-y;
+    input->look[0]=fmaxf(-1,fminf(1,y*sensitivity));
+    input->look[1]=fmaxf(-1,fminf(1,x*sensitivity));
+    if(actions&INPUT_FINE_AIM){input->look[0]*=.5f;input->look[1]*=.5f;}
+    input->holster=!!(actions&INPUT_HOLSTER);
+    input->fire=!!(actions&INPUT_FIRE);input->alt_fire=!!(actions&INPUT_ALT);
+    {uint32_t forward=!!(actions&INPUT_NEXT),backward=!!(actions&INPUT_PREVIOUS);
+     input->cycle_weapon=forward==backward?0:forward?1:2;}
+    input->reload=!!(actions&INPUT_RELOAD);input->jump=!!(actions&INPUT_JUMP);
+    input->use=!!(actions&INPUT_USE);input->crouch=!!(actions&INPUT_CROUCH);
+    return RF_OK;
 }

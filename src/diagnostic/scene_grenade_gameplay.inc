@@ -12,6 +12,7 @@ typedef struct scene_grenade_projectile {
     uint32_t has_contact;
 } scene_grenade_projectile;
 static scene_grenade_projectile scene_grenades[SCENE_GRENADE_CAPACITY];
+static uint8_t scene_grenade_human[SCENE_GRENADE_CAPACITY]; /* which human's pass flies it */
 static rf_grenade_throw scene_grenade_throw;
 /* starts, releases, bounces, detonations, live, pool exhaustion, limited, status */
 uint32_t rf_scene_grenades[8];
@@ -67,12 +68,13 @@ static int scene_grenades_tick(scene_stream *s,uint32_t frame,const float positi
     if(released)*released=0;
     if(!frame){scene_projectile_flight_audio_stop_family(SCENE_FLIGHT_AUDIO_PLAYER_GRENADE);memset(scene_grenades,0,sizeof(scene_grenades));memset(&scene_grenade_throw,0,sizeof(scene_grenade_throw));memset(rf_scene_grenades,0,sizeof(rf_scene_grenades));}
     if(!frame)memset(rf_scene_grenade_contact_trace,0,sizeof(rf_scene_grenade_contact_trace));
-    rf_scene_grenades[4]=0;
-    for(i=0;i<SCENE_GRENADE_CAPACITY;i++)if(scene_grenades[i].flight.lifecycle.active){
-        rf_grenade_flight_event event;
+    if(scene_follow_primary)rf_scene_grenades[4]=0;
+    for(i=0;i<SCENE_GRENADE_CAPACITY;i++)if(scene_grenades[i].flight.lifecycle.active && scene_grenade_human[i]==scene_pass_human()){
+        rf_grenade_flight_event event;float flown_from[3];memcpy(flown_from,scene_grenades[i].flight.position,12);
         status=rf_grenade_flight_step_objects(&scene_grenades[i].flight,1.f/60,scene_gravity.vector,
             .45f,scene_grenade_sweep,scene_grenade_object_contact,s,&event);
         if(status){scene_projectile_flight_audio_stop(SCENE_FLIGHT_AUDIO_PLAYER_GRENADE,i);rf_scene_grenades[7]=(uint32_t)status;return status;}
+        status=scene_trigger_shot(s,frame,flown_from,scene_grenades[i].flight.position);if(status)return status;
         scene_projectile_flight_audio_step(SCENE_FLIGHT_AUDIO_PLAYER_GRENADE,i,
             scene_grenades[i].flight.lifecycle.active,scene_grenades[i].flight.position);
         if(event.object_contact){uint32_t exploded;
@@ -122,7 +124,7 @@ static int scene_grenades_tick(scene_stream *s,uint32_t frame,const float positi
         }else if(i==SCENE_GRENADE_CAPACITY)++rf_scene_grenades[5];
         status=rf_grenade_throw_resolve(&scene_grenade_throw,spawned,reserve);if(status)return status;
         if(spawned){scene_projectile_flight_audio_stop(SCENE_FLIGHT_AUDIO_PLAYER_GRENADE,i);
-            scene_grenades[i]=pending;
+            scene_grenades[i]=pending;scene_grenade_human[i]=(uint8_t)scene_pass_human();
             scene_projectile_flight_audio_start(SCENE_FLIGHT_AUDIO_PLAYER_GRENADE,i,scene_grenades[i].flight.position);
             if(released)*released=1;++rf_scene_grenades[1];++rf_scene_grenades[4];
             if(rf_scene_combat_trace)printf("GRENADE_RELEASE %u %u %u %d %.9g %.9g %.9g\n",frame,i,action.alternate,*reserve,position[0],position[1],position[2]);}

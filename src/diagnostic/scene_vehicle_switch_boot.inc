@@ -57,7 +57,7 @@ static int scene_vehicle_switch_boot_seats_read(const rf_level *level,const unsi
                     }
                     if(j==switch_count)return RF_FORMAT;
                     int status=rf_level_entity_find(level,(int32_t)actor,&source);if(status)return status;
-                    status=scene_vehicle_selection_metadata(level,section,&source,&spawn,&vitals);if(status)return status;
+                    status=scene_vehicle_selection_metadata(level,section,&source,&spawn,&vitals,NULL);if(status)return status;
                     if(spawn.seat_host_uid!=(int32_t)host)return RF_FORMAT;
                     uint32_t *out=scene_vehicle_switch_boot_seats[scene_vehicle_switch_boot_seat_count++];
                     out[0]=actor;out[1]=host;out[2]=tag;
@@ -77,6 +77,57 @@ static int scene_vehicle_switch_boot_seats_read(const rf_level *level,const unsi
         p+=16;n=inner;
     }
     return RF_FORMAT;
+}
+/* A save made in a level the player drove into names a vehicle the level file
+ * does not hold, so it has to be back in the entity section before the level's
+ * entities open. The weapon catalog hash is not known yet: only the level name
+ * is checked here, and the normal load still validates everything. */
+static int scene_vehicle_carry_boot_validate(const void *data,uint32_t bytes,void *context)
+{
+    rf_world_checkpoint bundle;int status=rf_world_checkpoint_decode(data,bytes,0,&bundle);if(status)return status;
+    return strcmp(bundle.level,context)?RF_FORMAT:RF_OK;
+}
+static int scene_vehicle_carry_boot(rf_level *level)
+{
+#ifndef RF_IMAGE_XBOX_NATIVE
+    const char *path=scene_live_load_active?"redfaction-save":getenv("RF_REPLAY_WORLD_SNAPSHOT_IN");
+#else
+    rf_xbox_checkpoint_storage storage={0};uint32_t enabled=0,fixture=0;
+#endif
+    rf_checkpoint_file_selection selection={0};rf_world_checkpoint world;rf_world_checkpoint_slice slice;
+    scene_vehicle_carry_state saved={0};char name[sizeof(world.level)]={0};unsigned char *data;uint32_t bytes=0;int status;
+    if(scene_vehicle_carry_present||(!scene_live_load_active&&scene_world_startup_snapshot_consumed))return RF_OK;
+#ifdef RF_IMAGE_XBOX_NATIVE
+    if(!scene_live_load_active){
+        status=scene_world_storage_flag("D:\\world-fixture-load.flag",&fixture);if(status)return status;
+        if(!fixture){status=scene_world_storage_flag("D:\\world-hdd-load.flag",&enabled);if(status||!enabled)return status;}
+    }
+#else
+    if(!path||!*path)return RF_OK;
+#endif
+    if(strlen(campaign_current_level)>=sizeof(name))return RF_OK;strcpy(name,campaign_current_level);
+    data=malloc(RF_CHECKPOINT_FILE_MAX);if(!data)return RF_IO;
+#ifdef RF_IMAGE_XBOX_NATIVE
+    (void)selection;
+    if(fixture)status=rf_checkpoint_file_load(SCENE_WORLD_FIXTURE_BASE,data,RF_CHECKPOINT_FILE_MAX,&bytes,scene_vehicle_carry_boot_validate,name,&selection);
+    else{status=scene_live_load_active&&scene_live_load_auto_source?
+        rf_xbox_checkpoint_storage_open_world_auto(&storage,0):rf_xbox_checkpoint_storage_open_world(&storage,0);
+        if(!status)status=rf_xbox_checkpoint_storage_load(&storage,data,RF_CHECKPOINT_FILE_MAX,&bytes,scene_vehicle_carry_boot_validate,name);
+        {int closed=scene_world_storage_close(&storage);if(!status)status=closed;}}
+#else
+    status=rf_checkpoint_file_load(path,data,RF_CHECKPOINT_FILE_MAX,&bytes,scene_vehicle_carry_boot_validate,name,&selection);
+#endif
+    if(!status)status=rf_world_checkpoint_decode(data,bytes,0,&world);
+    if(!status){slice=world.sections[RF_WORLD_VEHICLE-1];status=scene_vehicle_carry_checkpoint_strip(&slice,&saved);}
+    free(data);
+    /* An unreadable save is reported by the load that follows. */
+    if(status||!saved.profile)return RF_OK;
+    scene_vehicle_carry=saved;scene_vehicle_carry_install(level);
+    if(!scene_vehicle_carry_present)return RF_OK;
+    ++rf_scene_vehicle_carry[4];
+    campaign_authored_vehicle_uid=SCENE_VEHICLE_CARRY_UID;rf_scene_vehicle_enabled=saved.profile;
+    memcpy(campaign_authored_vehicle_position,saved.position,12);memcpy(campaign_authored_vehicle_basis,saved.basis,36);
+    return RF_OK;
 }
 /* Read-only ordinary-save resource demand. This does not grant inventory or
  * publish gameplay; the normal world transaction still validates every owner. */
@@ -120,7 +171,8 @@ static int scene_vehicle_switch_boot_select(const rf_level *level,const char *ta
     if(status)goto done;
     /* No wrapper is a normal legacy save, including an empty vehicle slice. */
     rf_scene_vehicle_switch_boot_failure[2]=4;status=rf_world_checkpoint_decode(data,bytes,0,&world);if(status)goto done;
-    const rf_world_checkpoint_slice *slice=world.sections+RF_WORLD_VEHICLE-1;
+    rf_world_checkpoint_slice stripped=world.sections[RF_WORLD_VEHICLE-1];const rf_world_checkpoint_slice *slice=&stripped;
+    status=scene_vehicle_carry_checkpoint_strip(&stripped,NULL);if(status)goto done;
     rf_scene_vehicle_switch_boot_failure[2]=5;status=scene_vehicle_switch_checkpoint_peek(slice->data,slice->bytes,&uid,&profile,&count);if(status||!uid)goto done;rf_scene_vehicle_switch_boot_failure[2]=6;
     if(!campaign_authored_vehicle_uid||(scene_history_word((const unsigned char *)slice->data+4)==1&&profile!=rf_scene_vehicle_enabled)||profile<1||profile>5||
        uid>0x7fffffffu||!count||count>RF_OBJECT_CAPACITY){status=RF_FORMAT;goto done;}
@@ -128,7 +180,7 @@ static int scene_vehicle_switch_boot_select(const rf_level *level,const char *ta
     if(profile==5?strcmp(selected.class_name,"Fighter01")!=0:scene_vehicle_selection_profile(selected.class_name)!=profile){status=RF_FORMAT;goto done;}
     {const rf_level_section *section=rf_level_find(level,0x30000);
      if(!section){status=RF_FORMAT;goto done;}
-     status=scene_vehicle_selection_metadata(level,section,&selected,&spawn,&vitals);if(status)goto done;
+     status=scene_vehicle_selection_metadata(level,section,&selected,&spawn,&vitals,NULL);if(status)goto done;
      /* Hidden authored owners can now be revealed before an ordinary handoff.
       * Source identity/class/seat/group/vitals remain authored admission;
       * saved runtime visibility is restored by the existing RFVC/RFVA flags. */
@@ -150,7 +202,7 @@ static int scene_vehicle_switch_boot_select(const rf_level *level,const char *ta
             if(!section||row_uid>0x7fffffffu){status=RF_FORMAT;goto done;}
             status=rf_level_entity_find(level,(int32_t)row_uid,&row);if(status)goto done;
             if(row_profile==5?strcmp(row.class_name,"Fighter01")!=0:scene_vehicle_selection_profile(row.class_name)!=row_profile){status=RF_FORMAT;goto done;}
-            status=scene_vehicle_selection_metadata(level,section,&row,&row_spawn,&row_vitals);if(status)goto done;
+            status=scene_vehicle_selection_metadata(level,section,&row,&row_spawn,&row_vitals,NULL);if(status)goto done;
             if(row_spawn.seat_host_uid!=-1||(row_vitals.health<=0&&row_vitals.health!=-1)){
                 status=RF_FORMAT;goto done;
             }

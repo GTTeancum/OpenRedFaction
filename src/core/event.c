@@ -835,7 +835,9 @@ static void startup_event_action(void *context,rf_event_state *state,uint32_t ac
         for(i=0;i<c->event->authored->record.link_count;i++) {
             const rf_level_link_target *link=c->event->links+i;int status;
             if(link->kind!=1 && link->kind!=2)continue;
+            c->triggers->slay_action=c->event->authored->record.texts[0];
             status=c->triggers->slay_object(c->triggers->slay_context,link->value,source,c->now);
+            c->triggers->slay_action=NULL;
             if(status==RF_NOT_FOUND){++c->report->other_targets;continue;}
             if(status){c->status=status;return;}
         }
@@ -848,6 +850,9 @@ static void startup_event_action(void *context,rf_event_state *state,uint32_t ac
             if(link->kind==0 && c->triggers->remove_item) {
                 status=c->triggers->remove_item(c->triggers->removal_item_context,
                     c->event->authored->links[i]);
+                /* 4b9a10 -> 45d630/4973d0: a removed emitter stops emitting. */
+                if(status==RF_NOT_FOUND && c->particles && c->particles->state)
+                    status=rf_level_particles_set_state(c->particles,c->event->authored->links+i,1,0,c->now);
                 if(status==RF_NOT_FOUND)continue;
                 if(status){c->status=status;return;}
                 continue;
@@ -867,7 +872,7 @@ static void startup_event_action(void *context,rf_event_state *state,uint32_t ac
                 }
                 removed->state.deadline=-1;removed->state.flags|=1;
                 removed->retired=1;
-                removed->unhide.on=removed->unhide.off=0;removed->death_fired=1;
+                removed->unhide.on=removed->unhide.off=0;removed->death_fired=1;removed->shield_deadline=-1;
             } else if(kind==5) {
                 rf_runtime_trigger *removed=object;
                 removed->state.flags|=16;removed->activation.object_flags|=2;
@@ -914,12 +919,24 @@ static void startup_event_action(void *context,rf_event_state *state,uint32_t ac
     if(state->type==24) {
         if(action==2)return;
         if(!c->triggers->set_invulnerable){++c->report->unsupported_actions;return;}
+        /* 4bc7d0: a positive first value ends the protection after that many
+         * seconds (4bc8f0). OFF leaves the timer alone. */
+        if(action==1 && c->event->authored->record.values[0]>0) {
+            double ms=(double)c->event->authored->record.values[0]*1000.0+.5;
+            if(!(ms<(double)RF_TIMER_PERIOD)){c->status=RF_RANGE;return;}
+            c->status=rf_timer_set(&c->event->shield_deadline,c->now,(int32_t)ms);if(c->status)return;
+        }
         for(i=0;i<c->event->authored->record.link_count;i++) {
             const rf_level_link_target *link=c->event->links+i;int status;
             if(link->kind!=1 && link->kind!=2)continue;
             status=c->triggers->set_invulnerable(c->triggers->invulnerability_context,link->value,action==1);
             if(status==RF_NOT_FOUND){++c->report->other_targets;continue;}
             if(status){c->status=status;return;}
+        }
+        /* 4bc7d0/4bc880: an event named "player" also covers the player. */
+        if(!strcmp(c->event->authored->record.name,"player")) {
+            int status=c->triggers->set_invulnerable(c->triggers->invulnerability_context,UINT32_MAX,action==1);
+            if(status && status!=RF_NOT_FOUND)c->status=status;
         }
         return;
     }
@@ -1532,6 +1549,8 @@ static int runtime_unhide_target(void *context,uint32_t uid,int visible)
     for(i=0;i<c->event->authored->record.link_count;i++)if(c->event->authored->links[i]==uid) {
         const rf_level_link_target *link=c->event->links+i;int status;
         if(link->kind!=1 && link->kind!=2)return 1;
+        if(visible && c->triggers->unhide_admits &&
+           !c->triggers->unhide_admits(c->triggers->visibility_context,link->value))return 0;
         status=c->triggers->set_visible(c->triggers->visibility_context,link->value,visible!=0);
         if(status==RF_NOT_FOUND){++c->report->other_targets;return 1;}
         if(status)c->status=status;
@@ -1585,6 +1604,14 @@ int rf_runtime_events_tick(rf_runtime_events *events,rf_runtime_triggers *trigge
                 event->authored->record.link_count,runtime_unhide_target,&context);
             if(status)return status;if(context.status)return context.status;
             continue;
+        }
+        if(event->state.type==24 && event->shield_deadline>=0) {
+            status=rf_timer_expired(event->shield_deadline,now,&expired);if(status)return status;
+            if(expired) {
+                event->shield_deadline=-1;context.event=event;
+                startup_event_action(&context,&event->state,0,event->state.source,event->state.actor,0);
+                if(context.status)return context.status;
+            }
         }
         if(event->state.type==16) {
             if(event->state.deadline>=0) {
@@ -1911,7 +1938,7 @@ int rf_runtime_events_open(const rf_level *level,rf_object_registry *registry,
         }
         item->state.type=(uint32_t)rf_event_type_id(item->authored->record.type);
         item->state.delay=item->authored->record.delay;item->state.deadline=-1;
-        item->siren_voice=-1;
+        item->siren_voice=-1;item->shield_deadline=-1;
         if(item->state.type==32) {
             const rf_level_event *record=&item->authored->record;
             item->switch_state=switch_cursor++;

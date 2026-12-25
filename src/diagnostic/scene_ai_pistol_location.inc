@@ -66,7 +66,7 @@ static int scene_ai_pistol_capture(uint32_t slot,int32_t weapon,
     s.epoch=scene_robot_death_epoch;s.active=1;s.source=o->registration.handle;s.slot=slot;s.cls=cls;
     s.affiliation=o->damage.effects.affiliation;s.flags=campaign_weapon_reset.definitions[reset].flags_268;
     s.weapon=weapon;s.kind=selected->primary->damage_kind;s.base=base;
-    s.spread=selected->primary->ai_spread_degrees;s.speed=scene_player_body_geometry[0].speed;
+    s.spread=combat_enemy_spread_degrees(o,selected->primary);s.speed=scene_player_body_geometry[0].speed;
     s.radius=scene_player_body_geometry[0].collision_radius;s.intended=intended;s.intended_slot=intended_slot;
     s.scripted=o->combat_scripted;s.target=o->combat_target;s.once=once;
     if(once){if(!o->script_once.count)return RF_FORMAT;s.single=o->script_once.requests[0];}

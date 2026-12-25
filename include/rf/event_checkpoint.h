@@ -19,7 +19,8 @@ typedef struct rf_event_checkpoint_refs {
     int (*handle_from_uid)(void *,uint32_t uid,uint32_t *handle);
     void *context;
 } rf_event_checkpoint_refs;
-/* RFEC3 single-event component, RFEC4 for Alarm_Siren45 only; see
+/* RFEC3 single-event component, RFEC4 for Alarm_Siren45 only,
+ * RFEC5 for Make_Invulnerable24 while its timer runs; see
  * docs/EVENT-CHECKPOINT-COMPONENT.md and docs/ALARMS.md.
  * Common delayed dispatch/UnHide requests retain remaining time and refs.
  * Supported event-owned state includes common flags/mode,
