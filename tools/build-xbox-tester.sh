@@ -38,7 +38,7 @@ for path in "$disc"/*; do
         exit 1
     fi
     case "${path##*/}" in
-        default.xbe|tester-profile.flag|openrf.ini|rfdds.vpp|bluebeard.bty|geomod-template.bin|driller-single.bin|driller-double.bin) ;;
+        default.xbe|tester-profile.flag|openrf.ini|rfdds.vpp|bluebeard.bty|geomod-template.bin|driller-single.bin|driller-double.bin|apc-ram.bin) ;;
         tables.vpp|levels1.vpp|levels2.vpp|levels3.vpp|levelsm.vpp|maps1.vpp|maps2.vpp|maps3.vpp|maps4.vpp|maps_en.vpp|meshes.vpp|motions.vpp|audio.vpp|music.vpp|ui.vpp|ps2mainmenu.vpp|ps2menu.vpp) ;;
         *) echo "Refusing unexpected tester package file: $path" >&2; exit 1 ;;
     esac
@@ -81,6 +81,7 @@ borrow_asset "$root/Installed_Game/bluebeard.bty" bluebeard.bty
 for shape in geomod-template driller-single driller-double; do
     borrow_asset "$root/build/data/$shape.bin" "$shape.bin"
 done
+[[ ! -f "$root/build/data/apc-ram.bin" ]] || borrow_asset "$root/build/data/apc-ram.bin" apc-ram.bin
 # Optional PS2 menus (Xbox only), converted from the user's own PS2 disc image
 # by tools/build_ps2_menu_pack.py; an absent pack keeps the PC menus.
 ps2_iso="${RF_PS2_ISO:-$root/Red Faction (USA) (v2.00).iso}"

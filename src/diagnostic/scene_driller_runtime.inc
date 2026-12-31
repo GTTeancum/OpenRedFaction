@@ -22,7 +22,7 @@
 #include "scene_driller_projectile_contact.inc"
 struct scene_driller_runtime {
     uint32_t rest_steps; /* consecutive full steps that left an idle chassis unmoved */
-    scene_driller_physics physics;scene_vehicle_collision collision;scene_jeep_seat_state jeep_seat;
+    scene_driller_physics physics;scene_vehicle_ram ram;scene_vehicle_collision collision;scene_jeep_seat_state jeep_seat;
     scene_submarine_motion submarine;scene_fighter_motion fighter;rf_liquid_rooms submarine_liquids;
     rf_vehicle_submersible_parameters submarine_parameters;
     scene_driller_support_context support;scene_driller_entry_exit entry;
@@ -107,6 +107,19 @@ static uint32_t scene_campaign_vehicle_target(const scene_stream *s,uint32_t han
     {uint32_t affiliation,alive;scene_turret_owner *o=scene_turret_lookup(handle);
      if(o&&!scene_turret_target(handle,position,&affiliation,&alive)){*health=o->damage.effects.health;return alive;}}
     return 0;
+}
+/* The hole an APC leaves (Holey_APC.v3d in 4e6d60), packed beside the drill
+ * shapes. Without the file the APC takes the damage but leaves no hole. */
+static rf_geomod_template scene_vehicle_ram_shape;
+static void scene_vehicle_ram_shape_open(void)
+{
+    rf_geomod_template *shape=&scene_vehicle_ram_shape;
+    if(shape->face_count)return;
+#ifdef RF_IMAGE_XBOX_NATIVE
+    if(rf_geomod_template_load("D:\\apc-ram.bin",shape))memset(shape,0,sizeof(*shape));
+#else
+    if(rf_geomod_template_load("build/data/apc-ram.bin",shape))memset(shape,0,sizeof(*shape));
+#endif
 }
 static int scene_driller_runtime_cut(void *context,const float *center,const float *basis,
     const char *name,float radius,uint32_t flags,uint32_t source,uint32_t *accepted)
@@ -648,6 +661,7 @@ static int scene_driller_runtime_open(scene_stream *s)
 #endif
     if(status)goto fail;
     }
+    if(rf_scene_vehicle_enabled==2)scene_vehicle_ram_shape_open();
     stage=1;status=scene_vehicle_profile_physics_prepare(rf_scene_vehicle_enabled,s->driller,
         s->driller_position,s->driller_basis,scene_gravity.acceleration,&r->physics);
     if(status)goto fail;
@@ -857,6 +871,8 @@ static int scene_vehicle_vector_small(const float v[3],float limit)
 {return fabsf(v[0])<=limit && fabsf(v[1])<=limit && fabsf(v[2])<=limit;}
 static int scene_vehicle_carry_board(scene_stream *,uint32_t *);
 static int scene_vehicle_crush_flush(uint32_t frame);
+static int scene_vehicle_ram_flush(scene_stream *,uint32_t,scene_vehicle_ram *,uint32_t,const rf_vehicle_rigid_state *,float,
+    const rf_static_model_tags *,uint32_t);
 static int scene_driller_runtime_tick(scene_stream *s,uint32_t frame)
 {
     scene_driller_runtime *r;rf_vehicle_rigid_command command={0};rf_vehicle_rigid_backend backend;
@@ -952,6 +968,9 @@ static int scene_driller_runtime_tick(scene_stream *s,uint32_t frame)
             int idle=!command.controlled && command.throttle==0 && command.turn==0 &&
                 scene_vehicle_vector_small(v->force,0) && scene_vehicle_vector_small(v->torque,0);
             r->collision.crusher=rf_scene_vehicle_enabled!=4&&r->entry.host.alive?r->entry.host.handle:0;
+            r->ram.class_flags=rf_scene_vehicle_enabled==2?0x200u:rf_scene_vehicle_enabled==1?0x400u:0;
+            r->ram.speed=r->physics.parameters.maximum_speed;r->ram.route=0;
+            r->collision.ram=r->ram.class_flags&&r->entry.host.alive?&r->ram:NULL;
             if(idle && r->rest_steps>=2 && frame%30){
                 memset(v->velocity,0,12);memset(v->momentum,0,12);++rf_scene_vehicle_rest[0];status=RF_OK;
             } else {float before[12];uint32_t k,still=1;
@@ -964,6 +983,8 @@ static int scene_driller_runtime_tick(scene_stream *s,uint32_t frame)
             rf_scene_vehicle_rest[7]=r->rest_steps;
             prestep_profile_mark(7,&physics_clock);} /* row7: rigid vehicle physics step */
         if(!status)status=scene_vehicle_crush_flush(frame);
+        if(!status)status=scene_vehicle_ram_flush(s,frame,&r->ram,r->entry.host.handle,&r->physics.state,r->collision.radius,
+            &s->driller->tags,r->entry.session.active);
         if(status)goto fail;
     }
     stage=3;

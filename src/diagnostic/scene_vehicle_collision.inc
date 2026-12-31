@@ -6,8 +6,15 @@
 #define SCENE_VEHICLE_COLLISION_INC
 #include "rf/vehicle_rigid.h"
 #include "rf/geometry.h"
+#include "rf/entity.h"
 #include <math.h>
 #include <string.h>
+/* A hard hit on the level (scene_vehicle_ram.inc). The class flags and speed
+ * come from the owner; route is 0 until a contact qualifies. */
+typedef struct scene_vehicle_ram {
+    uint32_t class_flags;float speed;
+    uint32_t route;rf_geometry_body_hit hit;
+} scene_vehicle_ram;
 typedef struct scene_vehicle_collision {
     const rf_geometry_collision_world *world;
     const rf_geometry_collision_movers *movers;
@@ -18,6 +25,7 @@ typedef struct scene_vehicle_collision {
     int (*query)(void *,const rf_collision_body_query *,rf_geometry_body_hit *,uint32_t *);
     void *query_context;
     uint32_t crusher; /* Own handle when the class runs people over, else 0. */
+    scene_vehicle_ram *ram; /* NULL when the class does not ram walls. */
 } scene_vehicle_collision;
 /* scene_vehicle_crush.inc */
 static int scene_vehicle_crush_collect(const scene_vehicle_collision *,const rf_vehicle_rigid_state *,const float next[3]);
@@ -96,6 +104,13 @@ static int scene_vehicle_collision_resolve(void *context,const rf_vehicle_rigid_
         for(i=0;i<3;++i)n2+=hit.contact.normal[i]*hit.contact.normal[i];
         if(!isfinite(n2) || n2<1e-12f)return RF_FORMAT;
         for(i=0;i<3;++i)normal[i]=hit.contact.normal[i]/sqrtf(n2);
+        if(c->ram && !c->ram->route && hit.solid==UINT32_MAX && hit.room!=UINT32_MAX) {
+            rf_entity_contact_surface surface={0};uint32_t route;
+            surface.class_flags=c->ram->class_flags;surface.material=hit.contact.material;surface.speed=c->ram->speed;
+            memcpy(surface.velocity,current->velocity,12);memcpy(surface.forward,current->orientation+6,12);memcpy(surface.normal,normal,12);
+            status=rf_entity_contact_surface_route(&surface,&route);if(status)return status;
+            if(route==RF_CONTACT_SURFACE_APC || route==RF_CONTACT_SURFACE_DRILLER){c->ram->route=route;c->ram->hit=hit;memcpy(c->ram->hit.contact.normal,normal,12);}
+        }
         /* One millimetre separation, explicit first-pass contact policy. */
         f=fmaxf(0,f-.001f/sqrtf(length));
         for(i=0;i<3;++i){at[i]+=remaining[i]*f;remaining[i]*=1-f;dot+=remaining[i]*normal[i];

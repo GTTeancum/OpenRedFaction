@@ -20022,6 +20022,7 @@ static void scene_vehicle_hud_values(const scene_stream *s,float *health,int32_t
 #include "scene_vehicle_wreck_exit.inc"
 #include "scene_vehicle_entry_collision.inc"
 #include "scene_vehicle_crush.inc"
+#include "scene_vehicle_ram.inc"
 #include "scene_snake_fall.inc"
 #include "scene_vehicle_owner_collision.inc"
 #include "scene_secondary_vehicle_carry.inc"

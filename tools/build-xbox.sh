@@ -52,6 +52,13 @@ for shape in driller-single driller-double; do
         rm -f "$root/build/xbox/redfaction-diagnostic.iso"
     fi
 done
+# The hole an APC leaves in walls, from the same tool.
+if [[ ! -f "$root/build/data/apc-ram.bin" ]]; then
+    echo "apc-ram.bin is missing, so APCs will not break walls. Run python tools/pack_driller_templates.py again." >&2
+elif [[ "$root/build/data/apc-ram.bin" -nt "$root/build/xbox/disc/apc-ram.bin" ]]; then
+    cp "$root/build/data/apc-ram.bin" "$root/build/xbox/disc/apc-ram.bin"
+    rm -f "$root/build/xbox/redfaction-diagnostic.iso"
+fi
 # Full-size DXT texture pack, generated from the user's own archives by the
 # host tool (never tracked). Rebuild it when missing or older than maps1.vpp.
 pack_tool="$root/build/pc/Release/rf_dds_pack.exe"

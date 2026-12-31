@@ -53,6 +53,7 @@ static void scene_vehicle_profile_preload(scene_stream *s,const char *tables_pat
 #endif
             if(status)scene_vehicle_profile_pack_close(&s->vehicle_profile_packs[profile]);
         }
+        if(!status&&profile==2)scene_vehicle_ram_shape_open();
         if(!status){
             uint32_t bytes=s->vehicle_profile_packs[profile]->resident_bytes;
             remaining-=bytes;rf_scene_vehicle_profile_packs[3]+=bytes;

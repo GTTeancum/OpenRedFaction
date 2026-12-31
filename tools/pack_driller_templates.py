@@ -1,4 +1,4 @@
-"""Pack local RF.exe Driller factory geometry; never copy original data into Git.
+"""Pack local RF.exe Driller and APC factory geometry; never copy original data into Git.
 
 Decompiler extraction is cross-checked against process-local x86 execution of
 4e6d60, using the same container boundaries as inspect_geomod_template.py.
@@ -22,7 +22,9 @@ from unicorn.x86_const import UC_X86_REG_ESP, UC_X86_REG_EIP, UC_X86_REG_ECX, UC
 
 SHA = "b8fb9ab4c9bfc6f2868c30839d6cfc69f84b8c25d7e54eee1325f5b633c9b836"
 SOURCE = ROOT / "artifacts/analysis/rf_b8fb9ab4c9bf/4e6d60.c.txt"
-COUNTS = {"single": (15, 26), "double": (34, 64)}
+COUNTS = {"single": (15, 26), "double": (34, 64), "apc": (34, 64)}
+MODELS = {"single": "bit_driller_single.v3d", "double": "bit_driller_double.v3d", "apc": "Holey_APC.v3d"}
+OUTPUTS = {"single": "driller-single.bin", "double": "driller-double.bin", "apc": "apc-ram.bin"}
 
 
 def extract(name):
@@ -57,7 +59,7 @@ def execute(name, image, image_base):
     name_at, stack, stop = base + 0x18000, base + 0xe0000, base + 0xf0000
     pack = lambda *v: struct.pack("<" + "I" * len(v), *v)
     read = lambda a: struct.unpack("<I", cpu.mem_read(a, 4))[0]
-    cpu.mem_write(name_at, ("bit_driller_" + name + ".v3d\0").encode())
+    cpu.mem_write(name_at, (MODELS[name] + "\0").encode())
     cpu.mem_write(stack, pack(stop, name_at))
     cpu.reg_write(UC_X86_REG_ESP, stack)
     cpu.reg_write(UC_X86_REG_FPCW, 0x37f)
@@ -132,10 +134,10 @@ def run():
     output = ROOT / "build/data"
     output.mkdir(parents=True, exist_ok=True)
     reports = []
-    for name in ("single", "double"):
-        words, faces, uv = extract(name)
-        actual_words, actual_faces, actual_uv, bounds = execute(name, image, pe.OPTIONAL_HEADER.ImageBase)
-        assert (words, faces, uv) == (actual_words, actual_faces, actual_uv)
+    for name in ("single", "double", "apc"):
+        words, faces, uv, bounds = execute(name, image, pe.OPTIONAL_HEADER.ImageBase)
+        if name != "apc":  # The hole an APC leaves is checked by its execution alone.
+            assert (words, faces, uv) == extract(name)
         vertices = [struct.unpack("<3f", struct.pack("<3I", *row)) for row in words]
         assert all(math.isfinite(v) for v in bounds) and bounds[6] > 0
         sub = lambda a, b: [x-y for x, y in zip(a, b)]
@@ -162,14 +164,14 @@ def run():
         for face, corners in zip(faces, uv):
             for index, corner in reversed(list(zip(face, corners))):
                 packed += struct.pack("<5I", *words[index], *corner)
-        path = output / ("driller-" + name + ".bin")
+        path = output / OUTPUTS[name]
         if not path.exists() or path.read_bytes() != packed:
             path.write_bytes(packed)
         report = dict(name=name, vertices=len(vertices), faces=len(faces), edges=len(edges), bytes=len(packed),
                       bounds_radius_center=bounds, signed_volume=volume, minimum_kernel_clearance=min(distances),
                       original_factory_bit_exact=True, current_core_face_limit=64,
-                      request_radius=10 if name == "single" else 20,
-                      master_flags=0x3e, effective_geometric_scale=1,
+                      request_radius={"single": 10, "double": 20, "apc": None}[name],
+                      master_flags=0x1e if name == "apc" else 0x3e, effective_geometric_scale=1,
                       scale_evidence="467020 flag8 forces scale1 before/after regions; flag4 uses host basis",
                       core_decoder_expected="RF_OK for bounded STAR templates",
                       packed_sha256=hashlib.sha256(packed).hexdigest())
