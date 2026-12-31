@@ -105,6 +105,7 @@ static int scene_masako_vehicle_destroy(uint32_t handle)
         if(!(f->damage.class_flags&0x800u))continue;
         f->damage.state.effects.health=0;f->damage.destroyed=1;
         scene_vehicle_attack_cancel(f->handle);scene_vehicle_ai_cancel(f->handle);
+        if(!(f->damage.object_flags&2u))scene_vehicle_death_queue(f->uid,f->pose.position,f->pose.input_matrix); /* 419420 */
         /* These static fighter classes have no replacement death model or
          * skeletal death action. 418f80 removes the old solid owner; retain
          * only its registered tombstone for ordinary When_Dead/save identity. */

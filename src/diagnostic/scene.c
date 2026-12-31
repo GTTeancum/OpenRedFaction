@@ -17920,6 +17920,7 @@ static int campaign_clear_endgame_if_killed(void *context,uint32_t handle,uint32
     ++rf_scene_endgame_clear[1];return RF_NOT_FOUND;
 }
 static int scene_script_explode_effects_start(scene_stream *,const float [3],uint32_t,float,uint32_t);
+static void scene_blast_shake(const float *,float,uint32_t); /* 4364de */
 static int scene_script_explode(void *context,const rf_level_event *event,int32_t now,uint32_t on)
 {
     scene_stream *s=context;int32_t effect;float base,magnitude,scale;uint32_t frame;int status;
@@ -17972,6 +17973,7 @@ static int scene_script_explode(void *context,const rf_level_event *event,int32_
     }
     /* The radial request is independent of a refused terrain edit. Campaign
      * geometry ownership remains open; do not use rocket defaults. */
+    scene_blast_shake(event->position,magnitude,frame);
     return scene_explosion_blast_source(s,frame,event->position,magnitude,scale,UINT32_MAX,3);
 }
 static int scene_explosion_blast(scene_stream *s,uint32_t frame,const float origin[3],float damage,float radius)
@@ -19973,6 +19975,7 @@ static int scene_vehicle_wreck_exit_try(scene_stream *,uint32_t,uint32_t,uint32_
 static int scene_vehicle_switch_boot_passive_seat(uint32_t,uint32_t,int32_t *);
 #include "scene_npc_seat_bind.inc"
 #include "scene_npc_teleport.inc"
+static void scene_vehicle_death_queue(uint32_t,const float *,const float *);
 #include "scene_masako_runtime.inc"
 #include "scene_npc_seat_checkpoint.inc"
 #include "scene_npc_jeep_seat_save_admit.inc"
@@ -22934,6 +22937,7 @@ static int scene_weapon_submit(void *context,uint32_t model,const rf_weapon_hand
 #include "scene_flame_canister_draw.inc"
 #include "scene_cutscene_shots.inc"
 #include "scene_driller_draw.inc"
+static uint32_t scene_vehicle_death_draw(scene_stream *,uint32_t,const scene_driller_damage *,const float *,const float *,int *);
 static int scene_passive_vehicle_draw(scene_stream *stream)
 {
     uint32_t index,kind,base,textures,submissions,vertices;int status;
@@ -22960,6 +22964,7 @@ static int scene_passive_vehicle_draw(scene_stream *stream)
             if(room.room<stream->visibility.state.count &&
                !stream->visibility.state.rooms[room.room].visible)continue;
         }
+        if(scene_vehicle_death_draw(stream,owner->uid,&owner->damage,owner->pose.position,owner->pose.input_matrix,&status)){if(status)return status;continue;}
         status=scene_driller_draw(stream,resource,owner->pose.position,owner->pose.input_matrix,
             base,textures,&submissions,&vertices);
         if(status){rf_scene_passive_draw[5]=(uint32_t)status;return status;}
@@ -23988,6 +23993,7 @@ done:
 #include "scene_muzzle_flash.inc"
 #include "scene_pieces.inc"
 #include "scene_object_emitters.inc"
+#include "scene_vehicle_death.inc"
 int rf_scene_draw_coronas(rf_scene_particle_sink sink,void *context)
 {
     scene_stream *stream=particle_draw_stream;scene_corona_context c={0};int status;
@@ -24325,6 +24331,8 @@ static int scene_frame_draws_body(scene_stream *stream,uint32_t frame,uint32_t *
     rf_scene_active_vehicle_draw[0]=frame;
     rf_scene_active_vehicle_draw[3]=stream->driller_runtime&&!scene_driller_visible(stream);
     if(stream->driller && scene_driller_visible(stream) && (!scene_driller_active(stream) || (rf_scene_vehicle_enabled==3 && scene_jeep_can_fire(&stream->driller_runtime->jeep_seat)))){uint32_t submissions,vertices;
+        submissions=vertices=0;
+        if(!scene_vehicle_death_draw(stream,(uint32_t)campaign_authored_vehicle_uid,&stream->driller_runtime->damage.damage,stream->driller_position,stream->driller_basis,&status))
         status=scene_driller_draw(stream,stream->driller,stream->driller_position,stream->driller_basis,stream->driller_base,stream->driller_textures,&submissions,&vertices);
         if(status)return status;
         rf_scene_active_vehicle_draw[1]=submissions;rf_scene_active_vehicle_draw[2]=vertices;
@@ -24683,7 +24691,8 @@ static int scene_frame(void *context,uint32_t frame,rf_preview_mesh *actor)
         }
         /* All combat, event, impact and liquid callers have returned. A death
          * chain may enqueue more receipts, but never recursively drains. */
-        if(campaign_spawn){status=scene_robot_death_tick(stream,frame);if(status)return scene_frame_late_failure(status,__LINE__,frame);}
+        if(campaign_spawn){status=scene_robot_death_tick(stream,frame);if(status)return scene_frame_late_failure(status,__LINE__,frame);
+            status=scene_vehicle_death_tick(stream,frame);if(status)return scene_frame_late_failure(status,__LINE__,frame);}
         if(campaign_teleport_pending){scene_player_rocket_lock_cancel(stream,!!player_input.alt_fire);scene_player_riot_cancel();scene_player_outside_audio_forget();scene_player_impact_relocated();}
         status=campaign_teleport_begin();if(status)return scene_frame_late_failure(status,__LINE__,frame);
         step_profile_mark(5,&step_clock); if(!frame)rf_scene_frame0_ms[11]=profile_clock?profile_clock():0;
@@ -25944,8 +25953,9 @@ static int scene_miner(const rf_level *level,int32_t uid,const char *meshes_path
     scene_vehicle_profile_preload_merge(stream,materials,material_budget);
     scene_late_load_mark(44,materials);
     status=scene_jeep_gunner_view_resources(stream,tables_path,&archive,&motions,maps,map_count,materials,material_budget);if(status)goto done;
-    if(campaign_spawn){scene_pieces_open(tables_path,&archive,maps,map_count);scene_pieces_merge(materials);
+    if(campaign_spawn){scene_pieces_open(tables_path,&archive,maps,map_count);
         scene_vclips_open(tables_path,&archive,maps,map_count,materials);
+        scene_vehicle_death_open(tables_path,&archive,maps,map_count,materials);scene_pieces_merge(materials);
         scene_steam_close();{rf_vpp tables={0};if(tables_path && !rf_vpp_open(&tables,tables_path)){scene_steam_open(geometry,&tables,maps,map_count);rf_vpp_close(&tables);}}}
     if(sink) {
         rf_preview_close(&actor);

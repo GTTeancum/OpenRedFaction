@@ -1,13 +1,14 @@
 #ifndef SCENE_TURRET_DEATH_EFFECTS_INC
 #define SCENE_TURRET_DEATH_EFFECTS_INC
 /* Include after scene_script_explode_runtime.inc and turret owner/combat audio.
- * Presentation only: Explode Anim Radius never becomes blast damage/GeoMod.
+ * 419420: the clip, its blast (436490: the clip's damage times this radius)
+ * and the wreckage of a class with debris; never GeoMod.
  * Explicit live->dead notifications avoid replaying effects for loaded wrecks. */
 typedef struct scene_turret_death_profile {
-    uint32_t class_index;char sound[64],clip_name[64];float radius,offset[3];int32_t clip;
+    uint32_t class_index;char sound[64],clip_name[64];float radius,offset[3],damage;int32_t clip;
 } scene_turret_death_profile;
 typedef struct scene_turret_death_pending {
-    uint32_t seen,pending,uid,profile;float position[3],origin[3];
+    uint32_t seen,pending,uid,profile,material;float position[3],origin[3],basis[9];
 } scene_turret_death_pending;
 static scene_turret_death_profile scene_turret_death_profiles[SCENE_TURRET_CLASS_LIMIT];
 static scene_turret_death_pending scene_turret_death_pending_rows[SCENE_TURRET_OWNER_LIMIT];
@@ -99,6 +100,7 @@ static int scene_turret_death_effects_open(rf_vpp *tables,rf_vpp *maps,uint32_t 
             p.clip=rf_vclip_name_lookup(campaign_clutter_catalogs.names.vclips,p.clip_name);
             status=p.clip<0?RF_NOT_FOUND:scene_script_explode_effects_open(tables,maps,map_count,(uint32_t)p.clip,p.clip_name);
             if(status){p.clip=-1;++rf_scene_turret_death_effects[4];}
+            {rf_vclip_definition clip;if(!rf_vclip_definition_load(tables,p.clip_name,65536,&clip))p.damage=(float)((double)clip.damage*p.radius);}
         }
         /* Corpse emitter lifetime is separate from the one-shot explosion.
          * No installed stationary class enables that optional emitter. */
@@ -125,7 +127,7 @@ static void scene_turret_death_effects_queue(scene_turret_owner *o)
     for(i=0;i<scene_turret_death_profile_count;i++)if(scene_turret_death_profiles[i].class_index==o->class_index)break;
     if(i==scene_turret_death_profile_count){++rf_scene_turret_death_effects[4];return;}
     pending->uid=o->uid;pending->profile=i;pending->pending=1;
-    memcpy(pending->origin,o->position,12);
+    memcpy(pending->origin,o->position,12);memcpy(pending->basis,o->basis,36);pending->material=o->material;
     scene_turret_world_vector(o->basis,scene_turret_death_profiles[i].offset,offset);
     for(i=0;i<3;i++)pending->position[i]=o->position[i]+offset[i];
 }
@@ -137,6 +139,11 @@ static int scene_turret_death_effects_tick(scene_stream *s,uint32_t frame)
         const scene_turret_death_profile *p=scene_turret_death_profiles+pending->profile;
         uint32_t before=rf_scene_script_explode_visual[0];pending->pending=0;
         if(p->sound[0]){combat_sound(p->sound,pending->origin);++rf_scene_turret_death_effects[1];}
+        if(p->clip_name[0]) {
+            scene_piece_wreck_class(p->class_index,pending->origin,pending->basis,pending->material); /* 4194c8 */
+            scene_blast_shake(pending->position,p->damage,frame);
+            if(p->damage>0 && isfinite(p->damage)){status=scene_explosion_blast_source(s,frame,pending->position,p->damage,p->radius,UINT32_MAX,3);if(status)return status;}
+        }
         if(p->clip<0){if(p->clip_name[0])++rf_scene_turret_death_effects[3];continue;}
         status=scene_script_explode_effects_start(s,pending->position,frame,p->radius,(uint32_t)p->clip);
         if(status){++rf_scene_turret_death_effects[7];++rf_scene_turret_death_effects[3];continue;}

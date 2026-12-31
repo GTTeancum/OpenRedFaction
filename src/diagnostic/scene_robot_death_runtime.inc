@@ -153,7 +153,7 @@ static int scene_robot_death_tick(scene_stream *stream,uint32_t frame)
         scene_piece_wreck_class(receipt.class_index,wreck_origin,wreck_basis,wreck_material); /* 4194c8 */
         scene_robot_death_foley(receipt.foley_group,receipt.position);
         if(epoch!=scene_robot_death_epoch){status=RF_OK;break;}
-        ++rf_scene_robot_death[4];
+        ++rf_scene_robot_death[4];scene_blast_shake(receipt.position,receipt.damage,frame);
         /* Original48929a: this source-1/kind3 request also uses force0.
          * Read difficulty only at the final player consumer; keep the paid
          * receipt raw and retain its removal-first timeline guard. */

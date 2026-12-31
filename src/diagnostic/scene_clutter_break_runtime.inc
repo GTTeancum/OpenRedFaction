@@ -117,6 +117,7 @@ static int scene_clutter_break_tick(scene_stream *s,uint32_t frame)
         /* The shared cooldown is marked already. Other owners only enqueue a
          * pending break; this bounded scan never calls itself. */
         if(profile->break_damage>0){
+            scene_blast_shake(contact.hit.point,profile->break_damage,frame);
             status=scene_explosion_blast_source(s,frame,contact.hit.point,profile->break_damage,profile->break_radius,UINT32_MAX,3);
             if(status)return status;
             printf("CLUTTER_BLAST uid%u damage%.9g radius%.9g\n",campaign_clutter_records.items[i].uid,profile->break_damage,profile->break_radius);

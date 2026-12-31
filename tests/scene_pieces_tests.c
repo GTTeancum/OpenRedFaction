@@ -90,6 +90,21 @@ int main(void)
         }
     }
     CHECK(lowest>60 && !scene_pieces.pool[0].active && !scene_pieces.pool[1].active && !scene_pieces.pool[2].active && !rf_scene_pieces[11]);
+    /* A vehicle at its end is gone, its wreckage thrown once; a class with a model to leave keeps its place. */
+    {
+        static scene_passive_vehicle vehicle[2];uint32_t thrown=rf_scene_pieces[6];
+        for(i=0;i<2;i++){vehicle[i].uid=70+i;vehicle[i].seat_driver=UINT32_MAX;vehicle[i].seat_occupants[0]=vehicle[i].seat_occupants[1]=-1;memcpy(vehicle[i].pose.position,port,12);memcpy(vehicle[i].pose.input_matrix,eye,36);}
+        records[0].record.uid=70;records[1].record.uid=71;campaign_passive_vehicles=vehicle;campaign_passive_vehicle_count=2;
+        scene_vehicle_death.count=2;scene_vehicle_death.classes[0].cls=0;scene_vehicle_death.classes[0].corpse=2;scene_vehicle_death.classes[0].slot=-1;
+        scene_vehicle_death.classes[1].cls=1;scene_vehicle_death.classes[1].corpse=-1;scene_vehicle_death.classes[1].slot=-1;
+        strcpy(scene_vehicle_death.classes[1].own.clip_name,"boom");scene_vehicle_death.classes[1].own.radius=3;
+        CHECK(!scene_vehicle_death_tick(&stream,1) && !rf_scene_vehicle_death[1]);
+        vehicle[0].damage.destroyed=vehicle[1].damage.destroyed=1;
+        CHECK(!scene_vehicle_death_tick(&stream,2) && rf_scene_vehicle_death[1]==2 && rf_scene_pieces[6]==thrown+3 && !scene_vehicle_death.queued);
+        CHECK(vehicle[0].damage.object_flags==2 && vehicle[1].damage.object_flags==(2|0x4000) && vehicle[1].pose.flags==(2|0x4000));
+        CHECK(!scene_vehicle_death_tick(&stream,3) && rf_scene_vehicle_death[1]==2);
+        campaign_passive_vehicle_count=0;campaign_passive_vehicles=NULL;scene_pieces_reset();
+    }
     /* Timers: a shot after the pause, a reload two thirds into the drop time. */
     scene_piece_later(5,UINT32_MAX,0,0,.05f);scene_piece_later(5,UINT32_MAX,0,0,.1f);CHECK(scene_piece_due[0].left==.1f && !(scene_piece_due[1].left>0));
     CHECK(rf_piece_alpha(1500,0)==255 && rf_piece_alpha(500,0)==127 && rf_piece_alpha(500,RF_PIECE_KEEP)==255 && !rf_piece_alpha(0,0));
