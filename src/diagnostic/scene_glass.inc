@@ -167,7 +167,7 @@ static int scene_glass_break(scene_stream *s,uint32_t index,const float point[3]
 }
 /* 4c4f43..4c5026 along the part of a shot from fraction `from` to `to`. A hit
  * moves on .1 beyond the pane. through: the shot also passes solid walls. */
-static int scene_glass_path(scene_stream *s,float damage,uint32_t flags_264,uint32_t flags_268,uint32_t grenade,
+static int scene_glass_path(scene_stream *s,int32_t weapon,float damage,uint32_t flags_264,uint32_t flags_268,uint32_t grenade,
     const float start[3],const float delta[3],float from,float to,uint32_t through)
 {
     float position[3],direction[3],length=0,left,step;uint32_t k,n;int status;
@@ -190,6 +190,7 @@ static int scene_glass_path(scene_stream *s,float damage,uint32_t flags_264,uint
             if(blocked)return RF_OK;
             ++rf_scene_glass[3];
             status=rf_glass_shot(&scene_glass->panes[index].life,damage,flags_264,flags_268,grenade,&broken);if(status)return status;
+            if(!broken)scene_decal_glass(s,weapon,direction,hit.hit.point,hit.hit.normal,flags_264);
             if(broken){status=scene_glass_break(s,index,hit.hit.point,direction);if(status)return status;}
         }
         step=left*hit.hit.fraction+.1f;left-=step;for(k=0;k<3;k++)position[k]+=direction[k]*step;
@@ -202,7 +203,7 @@ static int scene_glass_shot(scene_stream *s,int32_t weapon,const float start[3],
     if(!scene_glass || weapon<0 || weapon>=64 || (uint32_t)weapon>=campaign_weapon_supply.names.count)return RF_OK;
     reset=rf_weapon_name_find(&campaign_weapon_reset.names,campaign_weapon_supply.names.names[weapon]);
     if(reset>=0 && reset<64){flags_264=campaign_weapon_reset.definitions[reset].flags_264;flags_268=campaign_weapon_reset.definitions[reset].flags_268;}
-    return scene_glass_path(s,scene_glass_weapon_damage[weapon],flags_264,flags_268,weapon==campaign_grenade_id,start,delta,from,to,through);
+    return scene_glass_path(s,weapon,scene_glass_weapon_damage[weapon],flags_264,flags_268,weapon==campaign_grenade_id,start,delta,from,to,through);
 }
 /* A projectile object's movement this tick. */
 static int scene_glass_flight(scene_stream *s,int32_t weapon,const float from[3],const float to[3])
@@ -210,10 +211,10 @@ static int scene_glass_flight(scene_stream *s,int32_t weapon,const float from[3]
     float delta[3];uint32_t k;for(k=0;k<3;k++)delta[k]=to[k]-from[k];
     return scene_glass_shot(s,weapon,from,delta,0,1,0);
 }
-static int scene_glass_flight_damage(scene_stream *s,float damage,const float from[3],const float to[3])
+static int scene_glass_flight_damage(scene_stream *s,int32_t weapon,float damage,const float from[3],const float to[3])
 {
     float delta[3];uint32_t k;for(k=0;k<3;k++)delta[k]=to[k]-from[k];
-    return scene_glass_path(s,damage,0,0,0,from,delta,0,1,0);
+    return scene_glass_path(s,weapon,damage,0,0,0,from,delta,0,1,0);
 }
 /* 491f50 */
 static int scene_glass_blast(scene_stream *s,const float center[3],float radius,float damage)

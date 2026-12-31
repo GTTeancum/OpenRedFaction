@@ -233,16 +233,18 @@ static int scene_vehicle_ai_flights(scene_stream *s,scene_vehicle_ai_state *a,ui
             for(uint32_t k=0;k<3;k++)end[k]=r->flight.position[k]+r->flight.velocity[k]*fminf(scene_step_seconds,(float)r->flight.remaining);
             status=rf_weapon_flight_step(&r->flight,scene_step_seconds,scene_apc_primary_sweep,&query,&event);if(status)return status;
         }
-        status=scene_glass_flight_damage(s,missile?definition->damage:scene_vehicle_ai_gun(a->profile)->damage,r->previous,r->flight.position);if(status)return status;
+        status=scene_glass_flight_damage(s,scene_vehicle_weapon_id(a->profile,missile && a->profile!=4),missile?definition->damage:scene_vehicle_ai_gun(a->profile)->damage,r->previous,r->flight.position);if(status)return status;
         if(event.kind==1){
             scene_apc_primary_round direct={0};direct.source=r->source;direct.driver=r->driver;
             direct.damage=missile?definition->damage:scene_vehicle_ai_gun(a->profile)->damage;direct.kind=missile?3:2;
             status=scene_apc_primary_damage(s,frame,&direct,&event.contact,r->previous,end);if(status)return status;++rf_scene_vehicle_ai[4];
+            if(!missile)scene_decal_contact(s,scene_vehicle_weapon_id(a->profile,0),&event.contact);
             if(missile){float origin[3];for(uint32_t k=0;k<3;k++)origin[k]=event.contact.hit.point[k]+event.contact.hit.normal[k]*.01f;
                 status=scene_impact_start_sized(s,&event.contact,frame,a->profile==4?2:1.5f);if(status)return status;
                 scene_impact_sound(origin,frame);
                 status=scene_explosion_blast_source(s,frame,origin,definition->damage,definition->blast,r->source,3);if(status)return status;
                 status=scene_explosion_terrain(s,frame,&event.contact,definition->crater);if(status)return status;
+                scene_decal_blast(s,scene_vehicle_weapon_id(a->profile,a->profile!=4),&event.contact);
             }
         }
     }

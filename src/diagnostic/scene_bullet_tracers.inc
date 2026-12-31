@@ -67,7 +67,7 @@ static float scene_tracer_number(const char *s)
 static int scene_tracers_load(rf_vpp *tables)
 {
     rf_vpp_entry entry;char *text,*line,*next;int32_t weapon=-1;int status;
-    memset(scene_glass_weapon_damage,0,sizeof(scene_glass_weapon_damage));memset(scene_tracer_weapons,0,sizeof(scene_tracer_weapons));memset(scene_npc_rounds,0,sizeof(scene_npc_rounds));
+    memset(scene_glass_weapon_damage,0,sizeof(scene_glass_weapon_damage));memset(scene_tracer_weapons,0,sizeof(scene_tracer_weapons));scene_decal_weapons_reset();memset(scene_npc_rounds,0,sizeof(scene_npc_rounds));
     memset(scene_tracer_npc_counter,0,sizeof(scene_tracer_npc_counter));rf_scene_tracers[3]=0;memset(rf_scene_npc_round_kinds,0,sizeof(rf_scene_npc_round_kinds));scene_npc_round_player_eye_valid=0;
     if(!tables || !campaign_weapon_supply.names.count)return RF_OK;
     status=rf_vpp_find(tables,"weapons.tbl",&entry);if(status)return status==RF_NOT_FOUND?RF_OK:status;
@@ -93,6 +93,7 @@ static int scene_tracers_load(rf_vpp *tables)
         else if(!strncmp(p,"+Tracer Frequency:",18))scene_tracer_weapons[weapon].frequency=(int32_t)scene_tracer_number(value);
         else if(!strncmp(p,"$Velocity:",10)){scene_tracer_weapons[weapon].velocity=scene_tracer_number(value);scene_tracer_weapons[weapon].speed=scene_tracer_weapons[weapon].velocity*.275f;}
         else if(!strncmp(p,"$Damage:",8))scene_glass_weapon_damage[weapon]=scene_tracer_number(value);
+        else if(scene_decal_weapon_line(weapon,p,value)){}
         else if(!strncmp(p,"$Lifetime:",10))scene_tracer_weapons[weapon].lifetime=scene_tracer_number(value);
     }
     free(text);return RF_OK;

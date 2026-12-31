@@ -139,8 +139,9 @@ static int scene_apc_primary_tick(scene_stream *stream,uint32_t frame)
         for(k=0;k<3;k++)end[k]=round->flight.position[k]+round->flight.velocity[k]*fminf(dt,(float)round->flight.remaining);
         query.stream=stream;query.source=round->source;query.driver=round->driver;
         status=rf_weapon_flight_step(&round->flight,dt,scene_apc_primary_sweep,&query,&event);if(status)return status;
-        status=scene_glass_flight_damage(stream,round->damage,round->previous,round->flight.position);if(status)return status;
-        if(event.kind==1){++rf_scene_apc_primary[2];status=scene_apc_primary_damage(stream,frame,round,&event.contact,round->previous,end);if(status)return status;}
+        status=scene_glass_flight_damage(stream,scene_vehicle_weapon_id(rf_scene_vehicle_enabled,0),round->damage,round->previous,round->flight.position);if(status)return status;
+        if(event.kind==1){++rf_scene_apc_primary[2];status=scene_apc_primary_damage(stream,frame,round,&event.contact,round->previous,end);if(status)return status;
+            scene_decal_contact(stream,scene_vehicle_weapon_id(rf_scene_vehicle_enabled,0),&event.contact);}
         else if(event.kind==2)++rf_scene_apc_primary[3];
         if(round->flight.active)++rf_scene_apc_primary[4];
     }

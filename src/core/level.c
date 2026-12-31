@@ -1,3 +1,4 @@
+#include "rf/decal.h"
 #include "rf/level.h"
 #include "rf/timer.h"
 int rf_level_entity_find(const rf_level *level,int32_t uid,rf_level_entity *entity)
@@ -1228,6 +1229,38 @@ int rf_level_owned_forces_open(const rf_level *level,uint32_t budget,rf_level_ow
         }
     }
     *result=value;return RF_OK;
+}
+/* 463210, version-180 records. Its flags always include permanent, oriented
+ * and level (0xb). */
+int rf_level_decals_begin(const rf_level *level,rf_level_decal_reader *reader)
+{
+    rf_level_decal_reader next={0};const rf_level_section *section;int status;
+    if(!level || !reader)return RF_RANGE;
+    if(level->version!=180)return RF_FORMAT;
+    section=rf_level_find(level,0x1000);if(!section)return RF_NOT_FOUND;
+    next.level=level;next.section=*section;
+    status=group_number(&next,&next.count);if(status)return status;
+    if((uint64_t)next.count*84>section->size-next.cursor || (!next.count && next.cursor!=section->size))return RF_FORMAT;
+    *reader=next;return RF_OK;
+}
+int rf_level_decal_next(rf_level_decal_reader *reader,rf_level_decal *record)
+{
+    rf_level_decal_reader next;rf_level_decal value={0};char text[256];float disk[9];uint32_t i,mode,byte;int status;
+    if(!reader || !record || !reader->level || reader->section.type!=0x1000)return RF_RANGE;
+    if(reader->index>=reader->count)return reader->index==reader->count && reader->cursor==reader->section.size?RF_NOT_FOUND:RF_FORMAT;
+    next=*reader;
+    if((status=group_number(&next,&value.uid)) || (status=group_string(&next,text)) ||
+        (status=group_floats(&next,value.position,3)) || (status=group_floats(&next,disk,9)) ||
+        (status=group_string(&next,text)) || (status=trigger_byte(&next,&byte)) ||
+        (status=group_floats(&next,value.extent,3)) || (status=group_string(&next,value.bitmap)) ||
+        (status=group_number(&next,&value.alpha)) || (status=trigger_byte(&next,&byte)) ||
+        (status=group_number(&next,&mode)) || (status=group_floats(&next,&value.tiling,1)))return status;
+    for(i=0;i<9;i++)value.basis[i]=disk[(i+3)%9];
+    value.flags=RF_DECAL_PERMANENT|RF_DECAL_ORIENTED|RF_DECAL_LEVEL|(byte?RF_DECAL_SELF_LIT:0u)|
+        (mode==1?RF_DECAL_TILE_U:mode==2?RF_DECAL_TILE_V:0u);
+    value.alpha&=255u;++next.index;
+    if(next.index==next.count && next.cursor!=next.section.size)return RF_FORMAT;
+    *reader=next;*record=value;return RF_OK;
 }
 int rf_level_triggers_begin(const rf_level *level,rf_level_trigger_reader *reader)
 {

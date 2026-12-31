@@ -198,6 +198,7 @@ static int scene_ai_rocket_tick_inner(scene_stream *stream,uint32_t frame)
              if(status)return status;}
 
             status=scene_explosion_terrain(stream,frame,contact,definition->crater_radius);if(status)return status;
+            scene_decal_blast(stream,shot->weapon,contact);
         }
         if(shot->flight.active)++rf_scene_ai_rockets[3];
     }

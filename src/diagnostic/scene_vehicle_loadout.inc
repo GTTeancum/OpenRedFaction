@@ -15,6 +15,8 @@ static const char *scene_vehicle_loadout_weapon(uint32_t profile,uint32_t side)
     static const char *const secondary[]={"","","APC Rocket","","","Fighter Rocket","Fighter Rocket"};
     return profile<7?(side?secondary[profile]:primary[profile]):"";
 }
+static int32_t scene_vehicle_weapon_id(uint32_t profile,uint32_t side)
+{return rf_weapon_name_find(&campaign_weapon_supply.names,scene_vehicle_loadout_weapon(profile,side));}
 /* Outputs retain the selected IDs even if their class-specific firing adapter
  * is unsupported. Such a weapon must not silently become a different gun. */
 static int scene_vehicle_loadout_resolve(uint32_t uid,uint32_t profile,int32_t weapons[2],uint32_t *mask)

@@ -109,7 +109,7 @@ static int scene_submarine_weapon_tick(scene_stream *s,uint32_t frame,uint32_t h
         query.world=s->collision;query.composed=scene_apc_primary_sweep_all;query.context=&composed;
         for(k=0;k<3;k++)end[k]=round->flight.position[k]+round->flight.velocity[k]*fminf(dt,(float)round->flight.remaining);
         status=scene_submarine_projectile_step(round,dt,&query,&round->liquid,0,-1,-1,&event);if(status)return status;
-        status=scene_glass_flight_damage(s,state->definition.damage,round->previous,round->flight.position);if(status)return status;
+        status=scene_glass_flight_damage(s,scene_vehicle_weapon_id(4,0),state->definition.damage,round->previous,round->flight.position);if(status)return status;
         status=scene_projectile_trail_update(s,SCENE_TRAIL_SUBMARINE,i,&round->flight,frame);if(status)return status;
         if(event.has_liquid)++rf_scene_submarine_weapon[5];
         if(event.terminal.kind==2)++rf_scene_submarine_weapon[3];
@@ -129,6 +129,7 @@ static int scene_submarine_weapon_tick(scene_stream *s,uint32_t frame,uint32_t h
             scene_impact_sound(origin,frame);
             status=scene_explosion_blast_source(s,frame,origin,state->definition.damage,state->definition.blast,round->source,3);if(status)return status;
             status=scene_explosion_terrain(s,frame,contact,state->definition.crater);if(status)return status;
+            scene_decal_blast(s,scene_vehicle_weapon_id(4,0),contact);
             ++rf_scene_submarine_weapon[6];
         }
         if(round->flight.active)++rf_scene_submarine_weapon[4];

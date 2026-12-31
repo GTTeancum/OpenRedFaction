@@ -1155,7 +1155,7 @@ static int scene_player_room_locate(scene_stream *,uint32_t,const float *,rf_col
 /* scene_glass.inc: breakable panes met by shots, projectiles and blasts. */
 static int scene_glass_shot(scene_stream *,int32_t,const float *,const float *,float,float,uint32_t);
 static int scene_glass_flight(scene_stream *,int32_t,const float *,const float *);
-static int scene_glass_flight_damage(scene_stream *,float,const float *,const float *);
+static int scene_glass_flight_damage(scene_stream *,int32_t,float,const float *,const float *);
 static int scene_glass_blast(scene_stream *,const float *,float,float);
 static int scene_glass_tick(scene_stream *,uint32_t);
 static uint32_t scene_glass_checkpoint_count(void);
@@ -1163,6 +1163,20 @@ static uint32_t scene_glass_checkpoint_room(uint32_t);
 static int scene_glass_checkpoint_prepare(const uint32_t *,uint32_t);
 static void scene_glass_checkpoint_assign(void);
 static void scene_glass_checkpoint_close(void);
+/* scene_decals.inc: marks on surfaces. */
+static void scene_decal_weapons_reset(void);
+static int scene_decal_weapon_line(int32_t,const char *,const char *);
+static uint32_t scene_decal_ready(int32_t);
+static void scene_decal_weapon_mark(scene_stream *,int32_t,const float *,const float *,const float *,uint32_t,uint32_t);
+static void scene_decal_glass(scene_stream *,int32_t,const float *,const float *,const float *,uint32_t);
+static void scene_decal_contact(scene_stream *,int32_t,const rf_weapon_flight_contact *);
+static void scene_decal_blast(scene_stream *,int32_t,const rf_weapon_flight_contact *);
+static uint32_t scene_decal_crater(scene_stream *,const float *,const float *,float);
+static void scene_decal_crater_end(uint32_t,float);
+static void scene_decals_clear(void);
+static int scene_decals_tick(scene_stream *);
+static void scene_decals_lightmaps(const rf_lightmaps *);
+static uint32_t scene_explosion_carved; /* the last explosion opened a crater, which has its own burn */
 /* scene_muzzle_flash.inc: flashes at the barrels of accepted shots. */
 static void scene_muzzle_flash_shot(uint32_t,int32_t,int32_t,uint32_t,uint32_t,const float *,const float *);
 static void scene_muzzle_flash_npc(uint32_t);
@@ -1243,7 +1257,7 @@ static void scene_terrain_dirty(scene_stream *s,uint32_t x,uint32_t y,uint32_t w
 }
 int rf_scene_prepare_lightmaps(rf_lightmaps *maps)
 {
-    scene_stream *s=particle_draw_stream;rf_image *images;
+    scene_stream *s=particle_draw_stream;rf_image *images;scene_decals_lightmaps(maps);
     if(!s || !s->terrain || s->terrain_atlas_registered)return RF_OK;
     if(!maps || !maps->images || maps->count>=256)return RF_RANGE;
     if(s->terrain_checkpoint_loaded==2 && maps->count!=s->terrain_atlas_index)return RF_FORMAT;
@@ -1258,6 +1272,7 @@ int rf_scene_prepare_lightmaps(rf_lightmaps *maps)
 int rf_scene_update_lightmaps(rf_lightmaps *maps)
 {
     scene_stream *stream=particle_draw_stream;uint32_t i,j,count,*ids;rf_vfx_light_source *sources;int status=RF_OK;
+    scene_decals_lightmaps(maps);
     if(stream && stream->terrain_atlas_pending) {
         uint32_t x,y;
         if(!maps || !stream->terrain_atlas_registered || stream->terrain_atlas_index>=maps->count)return RF_RANGE;
@@ -17954,7 +17969,7 @@ uint32_t rf_scene_crash_terrain[8]; /* frame,stage,status,point xyz bits,history
 uint32_t rf_scene_geomod_shrunk[3]; /* craters applied smaller, last shrink step, still refused at smallest */
 static int scene_explosion_terrain(scene_stream *s,uint32_t frame,const rf_weapon_flight_contact *contact,float crater_radius)
 {
-    int status;
+    int status;scene_explosion_carved=0;
             /* Original concave crater template in the explicit DEV cavity. Impact effects
              * and authored surface eligibility remain separate. */
             /* Original4670c3 gates requested radius before hardness scaling. */
@@ -17967,7 +17982,9 @@ static int scene_explosion_terrain(scene_stream *s,uint32_t frame,const rf_weapo
                     s->terrain_default_hardness,(*contact).hit.point,crater_radius,&region);
                 if(status)return status;
                 if(region.hardness.allowed && !region.hardness.flags){
+                    uint32_t burn=scene_decal_crater(s,contact->hit.point,contact->hit.normal,crater_radius*region.hardness.scale);
                     status=scene_campaign_wall_cut(s,(*contact).hit.point,region.hardness.scale);
+                    scene_explosion_carved=!status;scene_decal_crater_end(burn,status?0:crater_radius*region.hardness.scale);
                     return status==RF_NOT_FOUND?RF_OK:status;
                 }
             }
@@ -18017,6 +18034,7 @@ static int scene_explosion_terrain(scene_stream *s,uint32_t frame,const rf_weapo
                       * still opens a smaller crater; history keeps the applied scale
                       * so saves and reloads rebuild the identical cut. */
                      {static const float shrink[4]={1.0f,.75f,.55f,.4f};float applied=hardness.scale;uint32_t attempt;
+                      uint32_t burn=scene_decal_crater(s,adjusted,contact->hit.normal,hardness.scale*s->terrain_template->radius);
                       for(attempt=0;attempt<4;attempt++) {
                           applied=hardness.scale*shrink[attempt];
                           stage=9;status=s->terrain_authored?scene_terrain_authored_template_edit(s,adjusted,basis,
@@ -18026,6 +18044,7 @@ static int scene_explosion_terrain(scene_stream *s,uint32_t frame,const rf_weapo
                       }
                       if(!status && attempt){record->scale=applied;++rf_scene_geomod_shrunk[0];rf_scene_geomod_shrunk[1]=attempt;}
                       else if(status==RF_NOT_FOUND)++rf_scene_geomod_shrunk[2];
+                      scene_explosion_carved=!status;scene_decal_crater_end(burn,status?0:applied*s->terrain_template->radius);
                       scene_terrain_edit_mark(timing_row,1,&timing_clock);
                       if(!status){memcpy(cleanup_center,adjusted,12);cleanup_radius=applied*s->terrain_template->radius;}}
                  }}
@@ -18125,6 +18144,7 @@ flights:
             if(rf_scene_combat_trace)printf("ROCKET_IMPACT %u %u %.9g %.9g %.9g\n",frame,event.contact.room,
                 event.contact.hit.point[0],event.contact.hit.point[1],event.contact.hit.point[2]);
             status=scene_explosion_terrain(s,frame,&event.contact,campaign_rocket.crater_radius);if(status)return status;
+            scene_decal_blast(s,campaign_rocket_id,&event.contact);
         }
         if(s->rockets[i].active)++rf_scene_rockets[3];
     }
@@ -20242,7 +20262,8 @@ static int actor_follow_view(void *context,uint32_t frame,const rf_motion_contro
     status=scene_player_rounds_tick(stream,frame);if(status)return status;
     scene_player_tracers_tick();if(scene_follow_primary)scene_rail_trail_tick();
     if(scene_follow_primary)scene_muzzle_flash_tick();
-    if(scene_follow_primary){status=scene_glass_tick(stream,frame);if(status){printf("GLASS_TICK_ERROR %u %d\n",frame,status);return status;}}
+    if(scene_follow_primary){status=scene_glass_tick(stream,frame);if(status){printf("GLASS_TICK_ERROR %u %d\n",frame,status);return status;}
+        status=scene_decals_tick(stream);if(status){printf("DECALS_TICK_ERROR %u %d\n",frame,status);return status;}}
     scene_lighting_stage_cache_tick(0);
     if(scene_follow_primary || scene_player2_live){status=scene_npc_rounds_tick(stream,frame);if(status)return status;}
     if(scene_follow_primary){status=scene_snake_fall_tick(frame);if(status)return status;}
@@ -22819,6 +22840,7 @@ static int scene_weapon_submit(void *context,uint32_t model,const rf_weapon_hand
 }
 #include "scene_human_draw.inc"
 #include "scene_remote_gameplay.inc"
+#include "scene_decals.inc"
 #include "scene_glass.inc"
 #include "scene_npc_fear.inc"
 #include "scene_security_camera.inc"
@@ -23761,7 +23783,7 @@ int rf_scene_draw_particles(rf_scene_particle_sink sink,void *context)
     scene_stream *stream=particle_draw_stream;scene_particle_workspace *workspace;
     rf_glare_base_owner fixture,*fixture_source=NULL;uint32_t fixture_hash=0;
     scene_corona_context c={0};
-    uint32_t row[6]={0,0,0,0,0,2166136261u},room,i,j;int status;
+    uint32_t row[6]={0,0,0,0,0,2166136261u},room,i,j;int status;static uint32_t decal_stamp;
     if(campaign_endgame.credits)return RF_OK;
     if(!stream || !stream->particle_workspace)return RF_OK;
     c.stream=stream;c.sink=sink;c.context=context;
@@ -23775,8 +23797,10 @@ int rf_scene_draw_particles(rf_scene_particle_sink sink,void *context)
     ++rf_scene_volume_draw[0];
     workspace=stream->particle_workspace;row[0]=stream->particle_frame;
     if(campaign_spawn){status=scene_play_vclip_draw(stream,sink,context);if(status)goto done;}
+    ++decal_stamp;status=scene_decals_draw(stream,UINT32_MAX,decal_stamp,sink,context);if(status)goto done;
     for(room=0;room<stream->visibility.state.visible_count;room++) {
         uint32_t count=0;
+        status=scene_decals_draw(stream,stream->visibility.state.order[room],decal_stamp,sink,context);if(status)goto done;
         status=scene_glass_draw(stream,stream->visibility.state.order[room],sink,context);if(status)goto done;
         status=rf_level_particles_queue_room(&stream->particles,stream->visibility.state.order[room]+1,
             &stream->particle_camera.frustum,scene_rocket_trail_lookup,stream,workspace->records,2048,&count);if(status)goto done;
@@ -25953,6 +25977,7 @@ static int scene_miner(const rf_level *level,int32_t uid,const char *meshes_path
         /* The level's own collision is only borrowed const by its readers. */
         if(campaign_spawn){status=scene_muzzle_flash_open(tables_path,maps,map_count);if(status)goto done;}
         if(campaign_spawn){status=scene_glass_open(stream,geometry,(rf_geometry_collision_world *)collision,maps,map_count);if(status)goto done;}
+        if(campaign_spawn){status=scene_decals_open(stream,geometry,level,maps,map_count);if(status)goto done;}
         scene_late_load_mark(60,materials);
         if(terrain_ui.stream) {
             rf_vpp identity_sources[9];
@@ -26140,7 +26165,7 @@ done:
     scene_hearing_view_set(NULL); /* the stream and its room flags go away; the next rendered frame sets it again */
     rf_level_visibility_close(&stream->visibility);
     free(stream->light_scratch_memory);
-    scene_glass_close(stream);
+    scene_glass_close(stream);scene_decals_close();
     scene_muzzle_flash_close();
     scene_light_regeneration_close(stream);
     rf_lightmap_rgb_close(&stream->light_rgb);free(stream->light_overlay_work);

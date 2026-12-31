@@ -60,11 +60,12 @@ static int scene_fighter_weapon_tick(scene_stream *s,uint32_t frame)
         memcpy(round->previous,round->flight.position,12);
         for(k=0;k<3;k++)end[k]=round->flight.position[k]+round->flight.velocity[k]*fminf(dt,(float)round->flight.remaining);
         status=rf_weapon_flight_step(&round->flight,dt,scene_apc_primary_sweep,&query,&event);if(status)return status;
-        status=scene_glass_flight_damage(s,state->primary.damage,round->previous,round->flight.position);if(status)return status;
+        status=scene_glass_flight_damage(s,scene_vehicle_weapon_id(5,0),state->primary.damage,round->previous,round->flight.position);if(status)return status;
         if(event.kind==1){
             scene_apc_primary_round direct={0};direct.source=round->source;direct.driver=round->driver;
             direct.damage=state->primary.damage;direct.kind=state->primary.damage_kind;
             status=scene_apc_primary_damage(s,frame,&direct,&event.contact,round->previous,end);if(status)return status;
+            scene_decal_contact(s,scene_vehicle_weapon_id(5,0),&event.contact);
             ++rf_scene_fighter_weapon[3];
         }
         if(round->flight.active)++rf_scene_fighter_weapon[5];
@@ -78,7 +79,7 @@ static int scene_fighter_weapon_tick(scene_stream *s,uint32_t frame)
         status=scene_fighter_rocket_step(round,&state->rocket,dt,scene_fighter_live_candidate,s,
             campaign_npc_body_count+campaign_passive_vehicle_count,
             scene_submarine_homing_sight,s,scene_apc_primary_sweep_all,&query,&event,&target);if(status)return status;
-        status=scene_glass_flight_damage(s,state->rocket.damage,round->previous,round->flight.position);if(status)return status;
+        status=scene_glass_flight_damage(s,scene_vehicle_weapon_id(5,1),state->rocket.damage,round->previous,round->flight.position);if(status)return status;
         status=scene_projectile_trail_update(s,SCENE_TRAIL_FIGHTER,i,&round->flight,frame);if(status)return status;
         if(target!=UINT32_MAX){++rf_scene_fighter_homing_state[1];rf_scene_fighter_homing_state[2]=target;
             if(memcmp(before,round->flight.velocity,sizeof(before)))++rf_scene_fighter_homing_state[3];}
@@ -93,6 +94,7 @@ static int scene_fighter_weapon_tick(scene_stream *s,uint32_t frame)
             scene_impact_sound(origin,frame);
             status=scene_explosion_blast_source(s,frame,origin,state->rocket.damage,state->rocket.blast,round->source,3);if(status)return status;
             status=scene_explosion_terrain(s,frame,contact,state->rocket.crater);if(status)return status;
+            scene_decal_blast(s,scene_vehicle_weapon_id(5,1),contact);
             ++rf_scene_fighter_weapon[4];
         }
         if(round->flight.active)++rf_scene_fighter_weapon[5];

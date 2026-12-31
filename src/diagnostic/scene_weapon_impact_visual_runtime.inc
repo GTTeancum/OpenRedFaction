@@ -262,8 +262,8 @@ static void scene_weapon_impact_world(scene_stream *stream,int32_t weapon,
     rf_collision_solid_hit hit;rf_geometry_materials mapping={0};
     rf_geometry_body_surfaces surfaces;float end[3];uint32_t matched=0,i,texture,material=0;
     uint32_t audio=scene_weapon_impact_audio_ready(weapon),visual=scene_weapon_impact_visual_ready(weapon);
-    int status,material_status=RF_NOT_FOUND;
-    if(!audio&&!visual)return;
+    int status,material_status=RF_NOT_FOUND;uint32_t mark=scene_decal_ready(weapon);
+    if(!audio&&!visual&&!mark)return;
     if(!stream||!stream->collision||!start||!delta||!isfinite(limit)||limit<0||limit>1){status=RF_RANGE;goto failed;}
     for(i=0;i<3;i++){
         if(!isfinite(start[i])||!isfinite(delta[i])){status=RF_FORMAT;goto failed;}
@@ -272,6 +272,7 @@ static void scene_weapon_impact_world(scene_stream *stream,int32_t weapon,
     if(audio)++rf_scene_weapon_impact_audio[4];if(visual)++rf_scene_weapon_impact_visual[14];
     status=rf_geometry_collision_ray(stream->collision,&campaign_movers,start,end,0x26,&hit,&matched);
     if(status)goto failed;if(!matched)return;
+    if(mark)scene_decal_weapon_mark(stream,weapon,delta,hit.hit.point,hit.hit.normal,hit.solid_index,0);
     if(audio){
         ++rf_scene_weapon_impact_audio[5];
         if(actor_follow_world&&campaign_surface_palette&&campaign_surface_sources){

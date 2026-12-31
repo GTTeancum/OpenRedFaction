@@ -487,7 +487,7 @@ static inline void scene_world_environment_finish(const scene_world_environment_
 {rf_scene_skybox_restore(&s->skybox_next,campaign_blackout_now);}
 static inline void scene_world_environment_assign(const scene_world_environment_stage *s)
 {
-    uint32_t i;scene_gravity=s->next;scene_glass_checkpoint_assign();
+    uint32_t i;scene_gravity=s->next;scene_glass_checkpoint_assign();scene_decals_clear();
     for(i=0;i<s->count;i++){s->owner[s->rows[i].slot].active=s->rows[i].active;s->owner[s->rows[i].slot].strength=s->rows[i].strength;}
     for(i=0;i<s->nav_count;i++){
         const scene_environment_nav_entry *e=scene_environment_nav_rows((scene_world_environment_stage *)s)+i;

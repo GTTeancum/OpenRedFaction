@@ -29,7 +29,7 @@ static int scene_apc_secondary_tick(scene_stream *stream,uint32_t frame,uint32_t
         {float elapsed=fminf(dt,(float)round->flight.remaining);
          for(k=0;k<3;k++)end[k]=round->flight.position[k]+(round->flight.velocity[k]+scene_gravity.vector[k]*elapsed)*elapsed;}
         status=scene_apc_secondary_step(round,dt,scene_gravity.vector,scene_apc_primary_sweep,&query,&event);if(status)return status;
-        status=scene_glass_flight_damage(stream,state->definition.damage,round->previous,round->flight.position);if(status)return status;
+        status=scene_glass_flight_damage(stream,scene_vehicle_weapon_id(2,1),state->definition.damage,round->previous,round->flight.position);if(status)return status;
         status=scene_projectile_trail_update(stream,SCENE_TRAIL_APC,i,&round->flight,frame);if(status)return status;
         if(event.kind==2)++rf_scene_apc_secondary[3];
         if(event.kind==1){
@@ -45,7 +45,8 @@ static int scene_apc_secondary_tick(scene_stream *stream,uint32_t frame,uint32_t
             scene_impact_sound(origin,frame);
             status=scene_explosion_blast_source(stream,frame,origin,state->definition.damage,state->definition.blast,round->source,3);if(status)return status;
             /* Air expiry is not a fabricated terrain contact. */
-            if(event.kind==1){status=scene_explosion_terrain(stream,frame,&contact,state->definition.crater);if(status)return status;}
+            if(event.kind==1){status=scene_explosion_terrain(stream,frame,&contact,state->definition.crater);if(status)return status;
+                scene_decal_blast(stream,scene_vehicle_weapon_id(2,1),&contact);}
             ++rf_scene_apc_secondary[6];
         }
         if(round->flight.active)++rf_scene_apc_secondary[4];
