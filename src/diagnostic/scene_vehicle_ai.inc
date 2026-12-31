@@ -234,7 +234,7 @@ static int scene_vehicle_ai_flights(scene_stream *s,scene_vehicle_ai_state *a,ui
             status=rf_weapon_flight_step(&r->flight,scene_step_seconds,scene_apc_primary_sweep,&query,&event);if(status)return status;
         }
         status=scene_glass_flight_damage(s,scene_vehicle_weapon_id(a->profile,missile && a->profile!=4),missile?definition->damage:scene_vehicle_ai_gun(a->profile)->damage,r->previous,r->flight.position);if(status)return status;
-        if(event.kind==1){
+        if(event.kind==1 && (missile || !scene_near_miss_flight(s,r->source,scene_vehicle_weapon_id(a->profile,0),&r->flight,&event.contact,frame))){
             scene_apc_primary_round direct={0};direct.source=r->source;direct.driver=r->driver;
             direct.damage=missile?definition->damage:scene_vehicle_ai_gun(a->profile)->damage;direct.kind=missile?3:2;
             status=scene_apc_primary_damage(s,frame,&direct,&event.contact,r->previous,end);if(status)return status;++rf_scene_vehicle_ai[4];

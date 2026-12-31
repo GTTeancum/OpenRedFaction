@@ -1090,3 +1090,28 @@ int rf_weapon_spread_ray(const float ray[3],float degrees,rf_random_state *rando
     for(i=0;i<3;i++)value[i]=(float)(value[i]*length);
     memcpy(result,value,12);*random=next;return RF_OK;
 }
+
+/* 4faf30: stored differences, then the approximate length of 4fa7a0. */
+static float shot_distance(const float from[3],const float to[3])
+{
+    float a=fabsf(from[0]-to[0]),b=fabsf(from[1]-to[1]),c=fabsf(from[2]-to[2]),t;double tail;
+    if(a<b){t=a;a=b;b=t;}if(b<c){t=b;b=c;c=t;}if(a<b){t=a;a=b;b=t;}
+    tail=(double)c*.125+(double)b*.25;return (float)(tail+tail*.5+a);
+}
+int rf_shot_near_miss(rf_shot_aim *aim,const float shooter[3],const float target[3],uint32_t steady,
+    uint32_t difficulty,int32_t now_ms,rf_random_state *random,uint32_t *missed)
+{
+    static const float likely[4]={1,.7f,.5f,.4f}; /* 593e14 */
+    double moved,away;float sure=0;uint32_t draw;
+    if(!aim || !shooter || !target || !random || !missed || difficulty>3)return RF_RANGE;
+    moved=shot_distance(aim->place,target);away=steady?10:shot_distance(shooter,target);
+    if(!isfinite(moved) || !isfinite(away))return RF_RANGE;
+    *missed=0;if(away<3)return RF_OK;
+    if(!(moved<2)){memcpy(aim->place,target,12);aim->since_ms=now_ms;}
+    else {
+        double seconds=(double)(now_ms-aim->since_ms)*(double).001f;
+        sure=(float)(seconds*seconds/sqrt((moved+1)*away));
+    }
+    rf_random_next(random,&draw);if(!((double)draw*(1.0/32768)<likely[difficulty]))return RF_OK;
+    rf_random_next(random,&draw);*missed=!((double)draw*(1.0/32768)<sure);return RF_OK;
+}

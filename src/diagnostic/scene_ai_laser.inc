@@ -193,7 +193,8 @@ static int scene_ai_laser_contact_result(scene_stream *stream,uint32_t frame,con
     if(q->kind==SCENE_LASER_CLUTTER)
         return scene_clutter_projectile_damage(contact,shot->damage,shot->damage_kind,&accepted);
     if(q->kind==SCENE_LASER_VEHICLE)
-        {scene_hurt_by_shot(shot->flight.velocity);
+        {if(scene_near_miss_vehicle(stream,shot->source,NULL,shot->weapon,contact,frame))return RF_OK;
+        scene_hurt_by_shot(shot->flight.velocity);
         return scene_driller_projectile_damage(contact,shot->source,shot->damage,shot->damage_kind,frame,&accepted,&amount);}
     if(q->kind==SCENE_LASER_WORLD)return RF_OK;
     stats[9]=q->target;
@@ -212,6 +213,7 @@ static int scene_ai_laser_contact_result(scene_stream *stream,uint32_t frame,con
             campaign_enemy_spit_weapon(shot->weapon) || campaign_enemy_cane_weapon(shot->weapon)){
              status=combat_enemy_player_difficulty(stream,q->target,&request,&difficulty);if(status)return status;
          }
+         if(scene_near_miss_shot(stream,shot->source,NULL,shot->weapon,contact->hit.point,frame))return RF_OK;
          ++stats[5];scene_hurt_by_shot(shot->flight.velocity);status=rf_scene_player_damage(q->target,&request,difficulty,clock,&effects,&amount);}
         return status?status:feedback.status;
     }

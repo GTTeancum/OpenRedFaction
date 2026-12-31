@@ -572,4 +572,14 @@ int rf_weapon_reset(rf_weapon_reset_state *state,int32_t weapon,
  * Caller performs CF5 cover query first. Malformed inputs preserve output.
  * Population, shields, attribution and damage application are separate. */
 int rf_weapon_blast_amount(const float origin[3],const float position[3],float damage,float radius,float *out);
+/* 4c8840: a shot that reached the player, or the vehicle the player drives, may
+ * still pass close by. Only for rounds faster than 100 m/s that are not melee,
+ * from further than 3 m. The shooter remembers where the target stood when it was
+ * chosen (409050). A target that stays within 2 m of that place is hit the more
+ * surely the longer it stays; one that moved on starts the count again.
+ * steady: actor+814 bit 4, which counts as 10 m away. difficulty 0..3.
+ * Uses one or two draws. Errors preserve state. */
+typedef struct rf_shot_aim {float place[3];int32_t since_ms;} rf_shot_aim;
+int rf_shot_near_miss(rf_shot_aim *aim,const float shooter[3],const float target[3],uint32_t steady,
+    uint32_t difficulty,int32_t now_ms,rf_random_state *random,uint32_t *missed);
 #endif

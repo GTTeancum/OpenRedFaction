@@ -1196,6 +1196,13 @@ static int scene_clip_play(scene_stream *,int32_t,const float *,const float *,fl
 static uint32_t scene_glass_find(uint32_t);
 static int scene_water_splash(scene_stream *,uint32_t,const float *,float,uint32_t,uint32_t);
 static int scene_water_splash_round(scene_stream *,int32_t,const float *,float,uint32_t);
+static uint32_t scene_water_surface(const scene_stream *,const float *,double *);
+/* scene_near_miss.inc: shots let off with a sound */
+static void scene_near_miss_reset(void);
+static void scene_near_miss_tick(uint32_t);
+static uint32_t scene_near_miss_line(int32_t,const char *,const char *);
+static uint32_t scene_near_miss_shot(scene_stream *,uint32_t,const float *,int32_t,const float *,uint32_t);
+static uint32_t scene_near_miss_vehicle(scene_stream *,uint32_t,const float *,int32_t,const rf_weapon_flight_contact *,uint32_t);
 static int scene_water_flight(scene_stream *,int32_t,const float *,const float *);
 static int scene_water_shot(scene_stream *,int32_t,const float *,const float *,float,float,uint32_t);
 static void scene_pieces_reset(void);
@@ -13726,6 +13733,7 @@ static int scene_npc_round_step(scene_stream *stream,uint32_t frame,scene_npc_ro
                 if(!r->penetrates_world){status=combat_shot_obstructed(stream,impact_start,spread_ray,fraction,&blocked);if(status)return scene_enemy_failure(status,__LINE__,frame,i);}
                 if(!blocked){uint32_t impact_live=scene_npc_bullet_impact_ready(weapon) &&
                         scene_driller_projectile_contact_live(&vehicle_contact,r->source);
+                    if(scene_near_miss_vehicle(stream,r->source,NULL,weapon,&vehicle_contact,frame))goto round_done;
                     scene_hurt_by_shot(spread_ray);
                     status=scene_driller_projectile_damage(&vehicle_contact,r->source,shot_damage,
                     definition?definition->damage_kind:0,frame,&handled,&applied);if(status)return scene_enemy_failure(status,__LINE__,frame,i);
@@ -13801,6 +13809,7 @@ static int scene_npc_round_step(scene_stream *stream,uint32_t frame,scene_npc_ro
              }
          } else {
              uint32_t target=campaign_player_object.handle;float difficulty;
+             if(!melee && scene_near_miss_shot(stream,r->source,NULL,weapon,bullet_point,frame))goto round_done;
              if(r->shotgun)difficulty=1; /* campaign_enemy_shotgun_fire applied pellets at 1 */
              else{status=combat_enemy_player_difficulty(stream,target,&request,&difficulty);if(status)return scene_enemy_failure(status,__LINE__,frame,i);}
              scene_hurt_by_shot(spread_ray);
@@ -19938,6 +19947,7 @@ static int scene_vehicle_switch_boot_passive_seat(uint32_t,uint32_t,int32_t *);
 #include "scene_apc_primary_draw.inc"
 #include "scene_submarine_weapon_runtime.inc"
 #include "scene_fighter_weapon_runtime.inc"
+#include "scene_near_miss.inc"
 #include "scene_vehicle_attack.inc"
 #include "scene_vehicle_attack_checkpoint.inc"
 #include "scene_vehicle_ai.inc"
@@ -20298,7 +20308,7 @@ static int actor_follow_view(void *context,uint32_t frame,const rf_motion_contro
     if(scene_follow_primary){status=scene_apc_primary_tick(stream,frame);if(status){printf("APC_TICK_ERROR %u %d\n",frame,status);return status;}}
     status=scene_player_rounds_tick(stream,frame);if(status)return status;
     scene_player_tracers_tick();if(scene_follow_primary)scene_rail_trail_tick();
-    if(scene_follow_primary){scene_muzzle_flash_tick();scene_vclips_tick(frame);}
+    if(scene_follow_primary){scene_muzzle_flash_tick();scene_vclips_tick(frame);scene_near_miss_tick(frame);}
     status=scene_water_actors_tick(stream,frame);if(status)return status;
     if(scene_follow_primary){status=scene_glass_tick(stream,frame);if(status){printf("GLASS_TICK_ERROR %u %d\n",frame,status);return status;}
         status=scene_decals_tick(stream);if(status){printf("DECALS_TICK_ERROR %u %d\n",frame,status);return status;}}

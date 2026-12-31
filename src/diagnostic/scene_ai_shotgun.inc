@@ -67,6 +67,7 @@ static int campaign_enemy_shotgun_fire(scene_stream *stream,campaign_npc_body *o
             if(blocked){++rf_scene_enemy_spread[4];continue;}
             impact_live=scene_npc_bullet_impact_ready(impact_weapon) &&
                 scene_driller_projectile_contact_live(&vehicle_contact,owner->registration.handle);
+            if(scene_near_miss_vehicle(stream,owner->registration.handle,NULL,impact_weapon,&vehicle_contact,shot_frame))continue;
             scene_hurt_by_shot(spread);
             status=scene_driller_projectile_damage(&vehicle_contact,owner->registration.handle,damage,
                 definition->damage_kind,shot_frame,&handled,&vehicle_amount);if(status)return status;
@@ -101,6 +102,7 @@ static int campaign_enemy_shotgun_fire(scene_stream *stream,campaign_npc_body *o
                 if(entered){pellet_victim->script_move.active=0;status=combat_death_start(pellet_slot);if(status)return status;}
             }
         } else {
+            if(scene_near_miss_shot(stream,owner->registration.handle,NULL,impact_weapon,impact_point,shot_frame))continue;
             scene_hurt_by_shot(spread);
             status=rf_scene_player_damage(campaign_player_object.handle,&request,1,clock_bits,effects,&applied);if(status)return status;
             player_total+=applied;
