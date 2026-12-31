@@ -38,11 +38,11 @@ int main(void)
     CHECK(!rf_physics_gravity_set(&scene_gravity,9.8f));
     CHECK(!scene_glass_open(&stream,&g,&world,NULL,0) && rf_scene_glass[0]==2 && !scene_glass_checkpoint_count());
     /* Two shots: the first spends life and flies on, the second breaks the pane. */
-    CHECK(!scene_glass_path(&stream,4,0,0,0,eye,path,0,1,0) && scene_glass->panes[0].life==6 && !rf_scene_glass[1]);
-    CHECK(!scene_glass_path(&stream,4,0,0,0,eye,path,0,.3f,0) && scene_glass->panes[0].life==6); /* stops short of it */
-    CHECK(!scene_glass_path(&stream,4,0x40,0,0,eye,path,0,1,0) && scene_glass->panes[0].life==6); /* remote charge */
+    CHECK(!scene_glass_path(&stream,-1,4,0,0,0,eye,path,0,1,0) && scene_glass->panes[0].life==6 && !rf_scene_glass[1]);
+    CHECK(!scene_glass_path(&stream,-1,4,0,0,0,eye,path,0,.3f,0) && scene_glass->panes[0].life==6); /* stops short of it */
+    CHECK(!scene_glass_path(&stream,-1,4,0x40,0,0,eye,path,0,1,0) && scene_glass->panes[0].life==6); /* remote charge */
     CHECK(!rf_geometry_collision_world_ray(&world,0x60,eye,path,1,&hit,&matched) && matched && hit.room==1);
-    CHECK(!scene_glass_path(&stream,6,0,0,0,eye,path,0,1,0) && rf_scene_glass[1]==1 && scene_glass->broken[1]);
+    CHECK(!scene_glass_path(&stream,-1,6,0,0,0,eye,path,0,1,0) && rf_scene_glass[1]==1 && scene_glass->broken[1]);
     CHECK(rf_geometry_room_broken(&g,1) && !rf_geometry_room_broken(&g,2) && scene_glass_checkpoint_count()==1 && scene_glass_checkpoint_room(0)==1);
     CHECK(!rf_geometry_collision_world_ray(&world,0x60,eye,path,1,&hit,&matched) && !matched);
     for(live=0,i=0;i<RF_GLASS_SHARDS;i++)live+=scene_glass->used[i];

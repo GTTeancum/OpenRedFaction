@@ -374,6 +374,7 @@ static int scene_ai_drone_smash_impact(scene_stream *stream,uint32_t frame,
             status=combat_enemy_player_difficulty(stream,strike->target,&request,&difficulty);
             if(status)return status;
         }
+        scene_hurt_by_shot(delta);
         status=rf_scene_player_damage(strike->target,&request,difficulty,clock_bits,&effects,&amount);
         if(!status)status=feedback.status;if(status)return status;
         if(amount>0 && campaign_player_object.handle==strike->target)

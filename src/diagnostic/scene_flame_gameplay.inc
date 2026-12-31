@@ -56,7 +56,7 @@ static int scene_flame_tick(scene_stream *stream,uint32_t frame,const float orig
     {scene_human_ref other;
      if(scene_human_other(&other)){
         status=scene_flame_body_contact(stream,scene_human_other_body(),origin,forward,&contact);if(status)return status;
-        if(contact){++rf_scene_human_hits[0];status=scene_human_other_damage(frame,request.amount,request.kind,request.source,NULL);if(status)return status;}
+        if(contact){++rf_scene_human_hits[0];scene_hurt_by_shot(forward);status=scene_human_other_damage(frame,request.amount,request.kind,request.source,NULL);if(status)return status;}
      }}
     memcpy(&bits,&seconds,4);
     for(i=0;i<campaign_npc_body_count;i++) {

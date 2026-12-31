@@ -28,6 +28,7 @@ static int scene_driller_blast(scene_stream *s,uint32_t frame,const float origin
     status=scene_blast_amount(s,origin,&body,damage,radius,&amount);if(status)return status;
     if(amount<=0)return RF_OK;
     request.amount=amount;
+    scene_hurt_by_blast(origin,body.state.position); /* 4891b0 */
     status=scene_driller_damage_runtime_receive(owner,owner->damage.state.effects.handle,&request,frame,&applied);
     if(status==RF_NOT_FOUND)return RF_OK; /* Generation retired before dispatch. */
     if(status)return status;

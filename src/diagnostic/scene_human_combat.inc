@@ -56,6 +56,7 @@ static int scene_human_ray_damage(scene_stream *stream,uint32_t frame,const floa
     float fraction,applied;int status=scene_human_ray_first(stream,start,delta,limit,&fraction,hit);
     if(status || !*hit)return status;
     ++rf_scene_human_hits[0];scene_mp_round_count(source,1);
+    scene_hurt_by_shot(delta);
     return scene_human_other_damage(frame,amount,kind,source,&applied);
 }
 /* Rail round: pierces everything, one hit per body. */
@@ -65,6 +66,7 @@ static int scene_human_rail_damage(uint32_t frame,const float start[3],const flo
     scene_human_ref other;float fraction,applied;*struck=0;
     if(!scene_human_other(&other) || !combat_body(start,delta,scene_human_other_body(),1,&fraction))return RF_OK;
     *struck=other.handle;++rf_scene_human_hits[0];scene_mp_round_count(source,1);
+    scene_hurt_by_shot(delta);
     return scene_human_other_damage(frame,amount,kind,source,&applied);
 }
 /* Whose pass is running: projectiles in the shared pools fly in the pass of

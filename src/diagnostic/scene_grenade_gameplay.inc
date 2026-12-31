@@ -86,9 +86,10 @@ static int scene_grenades_tick(scene_stream *s,uint32_t frame,const float positi
         status=scene_glass_flight(s,campaign_grenade_id,flown_from,scene_grenades[i].flight.position);if(status)return status;
         scene_projectile_flight_audio_step(SCENE_FLIGHT_AUDIO_PLAYER_GRENADE,i,
             scene_grenades[i].flight.lifecycle.active,scene_grenades[i].flight.position);
-        if(event.object_contact){uint32_t exploded;
+        if(event.object_contact){uint32_t exploded;float flown[3];
+            for(uint32_t k=0;k<3;k++)flown[k]=event.contact.hit.point[k]-flown_from[k];
             status=scene_grenade_contact_damage(s,frame,&event.contact,scene_grenades[i].flight.lifecycle.instance_flags,
-                campaign_player_object.handle,campaign_primary[5].damage,&exploded);if(status)return status;
+                campaign_player_object.handle,campaign_primary[5].damage,flown,&exploded);if(status)return status;
             rf_scene_grenades[3]+=exploded;continue;
         }
         if(event.contacts){scene_grenades[i].last_contact=event.contact;scene_grenades[i].has_contact=1;

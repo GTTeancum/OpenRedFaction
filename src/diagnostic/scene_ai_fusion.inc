@@ -96,10 +96,12 @@ static int scene_ai_fusion_impact(scene_stream *stream,uint32_t frame,
         if(epoch!=scene_robot_death_epoch)return RF_OK;
     }
     if((tag&0xffff0000u)==SCENE_HUMAN_ROCKET_OWNER){
+        scene_hurt_by_shot(shot->flight.velocity);
         status=scene_human_other_damage(frame,shot->damage,3,shot->source,&amount);if(status)return status;
         if(epoch!=scene_robot_death_epoch)return RF_OK;
     }else if(tag==SCENE_AI_PROJECTILE_PLAYER && scene_ai_melee_player_identity(target)){
         status=combat_enemy_player_difficulty(stream,target,&request,&difficulty);if(status)return status;
+        scene_hurt_by_shot(shot->flight.velocity);
         status=rf_scene_player_damage(target,&request,difficulty,bits,&effects,&amount);
         if(!status)status=feedback.status;if(status)return status;
         if(epoch!=scene_robot_death_epoch)return RF_OK;
@@ -123,6 +125,7 @@ static int scene_ai_fusion_impact(scene_stream *stream,uint32_t frame,
         }
     }
     {uint32_t handled;float applied;
+     scene_hurt_by_shot(shot->flight.velocity);
      status=scene_driller_projectile_damage(contact,shot->source,shot->damage,3,frame,&handled,&applied);if(status)return status;
      if(epoch!=scene_robot_death_epoch)return RF_OK;
      if(!handled){status=scene_clutter_projectile_damage(contact,shot->damage,3,&handled);if(status)return status;}

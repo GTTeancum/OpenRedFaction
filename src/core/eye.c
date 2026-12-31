@@ -727,6 +727,23 @@ int rf_screen_flash_step(rf_screen_flash *state,float frame_seconds,uint32_t fre
     return RF_OK;
 }
 
+void rf_damage_direction_step(float level[4],uint32_t *flags,float frame_seconds)
+{
+    uint32_t i;
+    for(i=0;i<4;i++) {
+        if(*flags>>(13+i)&1u){level[i]=1;continue;}
+        level[i]-=frame_seconds;if(level[i]<0)level[i]=0;
+    }
+    *flags&=0xfffe1fffu;
+}
+void rf_damage_direction_corner(const float centre[2],float width,float height,float radians,
+    uint32_t corner,float screen[2])
+{
+    float s=sinf(radians),c=cosf(radians);
+    float x=(corner==1 || corner==2?.5f:-.5f)*width,y=(corner>=2?.5f:-.5f)*height;
+    screen[0]=centre[0]+x*c-y*s;screen[1]=centre[1]+x*s+y*c;
+}
+
 int rf_screen_flash_set(rf_screen_flash *state,uint32_t red,uint32_t green,uint32_t blue,uint32_t alpha)
 {
     if(!state)return RF_RANGE;

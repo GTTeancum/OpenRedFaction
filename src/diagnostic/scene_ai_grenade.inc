@@ -64,10 +64,11 @@ static int scene_ai_grenade_tick(scene_stream *stream,uint32_t frame)
         if(status){scene_projectile_flight_audio_stop(SCENE_FLIGHT_AUDIO_NPC_GRENADE,i);return status;}
         scene_projectile_flight_audio_step(SCENE_FLIGHT_AUDIO_NPC_GRENADE,i,
             shot->projectile.flight.lifecycle.active,shot->projectile.flight.position);
-        if(event.object_contact){uint32_t exploded;
+        if(event.object_contact){uint32_t exploded;float flown[3];
+            for(uint32_t k=0;k<3;k++)flown[k]=event.contact.hit.point[k]-flown_from[k];
             rf_scene_ai_grenades[1]+=event.contacts;
             status=scene_grenade_contact_damage(stream,frame,&event.contact,shot->projectile.flight.lifecycle.instance_flags,
-                shot->source,shot->damage,&exploded);if(status)return status;
+                shot->source,shot->damage,flown,&exploded);if(status)return status;
             rf_scene_ai_grenades[2]+=exploded;continue;
         }
         if(event.contacts){rf_scene_ai_grenades[1]+=event.contacts;shot->projectile.last_contact=event.contact;shot->projectile.has_contact=1;combat_sound("Grenade Bounce",event.position);}

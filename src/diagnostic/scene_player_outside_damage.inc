@@ -70,6 +70,7 @@ static int scene_player_outside_damage_tick(scene_stream *stream,uint32_t frame,
     rf_scene_player_outside_damage[8]=handle;rf_scene_player_outside_damage[9]=room.room;
     memcpy(rf_scene_player_outside_damage+10,&request.amount,4);
     rf_scene_player_outside_damage[13]=frame;
+    scene_hurt_all_round(); /* 421224 */
     status=rf_scene_player_damage_audio(handle,&request,difficulty,clock_bits,now,
         &combat_pain_random,&effects,&amount);
     if(!status)status=feedback.status;

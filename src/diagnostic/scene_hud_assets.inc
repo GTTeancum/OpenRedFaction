@@ -92,6 +92,8 @@ static int scene_hud_original_draw(rf_scene_particle_sink sink,void *context,uin
     (void)vehicle_health;
     for(i=0;i<19;i++){status=rf_hud_assets_position(a,i,p[i]);if(status)return status;}
     memset(rf_hud_vehicle_diagnostic+1,0,7*sizeof(uint32_t));
+    rf_scene_hud_anchor=0;
+    status=scene_damage_arrows_draw(a,sink,context,vehicle);if(status)return status;
     rf_scene_hud_anchor=1; /* Health/armor (and vehicle health) panel: left edge. */
     if(vehicle){
         ++rf_hud_vehicle_diagnostic[0];rf_hud_vehicle_diagnostic[1]=profile;
@@ -210,6 +212,7 @@ static void scene_hud_open_optional(scene_stream *stream,const char *tables_path
     if(!status){memcpy(path,tables_path,prefix);memcpy(path+prefix,"ui.vpp",sizeof("ui.vpp"));status=rf_vpp_open(&ui,path);}
     if(!status)status=rf_vpp_open(&tables,tables_path);
     if(!status)status=rf_hud_assets_open(&stream->hud_assets,&ui,maps,map_count,&tables,RF_HUD_ASSETS_BUDGET);
+    if(!status)scene_damage_arrows_open(&ui,maps,map_count);
     rf_vpp_close(&tables);rf_vpp_close(&ui);
     rf_hud_assets_diagnostic[1]=(uint32_t)status;rf_hud_assets_diagnostic[2]=stream->hud_assets!=NULL;
     rf_hud_assets_diagnostic[3]=rf_hud_assets_resident_bytes(stream->hud_assets);

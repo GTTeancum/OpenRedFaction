@@ -87,13 +87,14 @@ static int scene_fusion_projectile_tick_owned(scene_stream *stream,uint32_t fram
             if(tag!=UINT32_MAX && (tag&SCENE_DETACHED_ROCKET_OWNER)){
                 status=scene_detached_sources_damage(stream,(tag>>16)&0x7fff,tag&0xffff,shot->damage);if(status)return status;}
             if((tag&0xffff0000u)==SCENE_HUMAN_ROCKET_OWNER){
+                scene_hurt_by_shot(shot->flight.velocity);
                 status=scene_human_other_damage(frame,shot->damage,3,shot->source,NULL);if(status)return status;}
             if(tag==SCENE_AI_PROJECTILE_PLAYER || (tag&0xffff0000u)==SCENE_ACTOR_ROCKET_OWNER){
                 uint32_t index=tag&0xffffu,target,entered,bits;float applied=0,seconds=(float)frame/60;
                 combat_feedback feedback={(int32_t)((uint64_t)frame*1000/60),0};
                 rf_damage_effect_backend effects={combat_predicate,combat_uid,combat_source,combat_burn,combat_random,combat_notify,combat_playing,combat_play,&feedback};
                 rf_damage_request request={shot->damage,shot->source,3,0,UINT32_MAX,0};memcpy(&bits,&seconds,4);
-                if(tag==SCENE_AI_PROJECTILE_PLAYER){target=campaign_player_object.handle;status=rf_scene_player_damage(target,&request,1,bits,&effects,&applied);}
+                if(tag==SCENE_AI_PROJECTILE_PLAYER){scene_hurt_by_shot(shot->flight.velocity);target=campaign_player_object.handle;status=rf_scene_player_damage(target,&request,1,bits,&effects,&applied);}
                 else{if(index>=campaign_npc_body_count)return RF_RANGE;target=campaign_npc_bodies[index].registration.handle;status=rf_scene_npc_damage(target,&request,1,bits,&effects,&applied);}
                 if(status)return status;if(feedback.status)return feedback.status;
                 if(tag!=SCENE_AI_PROJECTILE_PLAYER && campaign_npc_bodies[index].damage.effects.health<=0){
@@ -102,6 +103,7 @@ static int scene_fusion_projectile_tick_owned(scene_stream *stream,uint32_t fram
             /* Original4c6132 direct damage precedes the independent4c62f5
              * radial call. Shared tagged helpers retain owner generations. */
             {uint32_t handled;float applied;
+             scene_hurt_by_shot(shot->flight.velocity);
              status=scene_driller_projectile_damage(contact,shot->source,shot->damage,3,frame,&handled,&applied);if(status)return status;
              if(!handled){status=scene_clutter_projectile_damage(contact,shot->damage,3,&handled);if(status)return status;}}
             for(k=0;k<3;k++)blast[k]=contact->hit.point[k]+contact->hit.normal[k]*.01f;

@@ -1498,6 +1498,7 @@ static uint32_t campaign_blackout_fade;
 static int32_t campaign_blackout_now;
 uint32_t rf_scene_blackout[4]; /* requests, on, off, remaining milliseconds */
 static uint32_t campaign_player_contact_flags; /* Owned player10 bits13..16. */
+#include "scene_damage_arrows.inc"
 typedef struct campaign_player_damage_owner {
     rf_entity_damage_state state;
     float factors[11];uint32_t class_flags,object_flags;
@@ -2737,6 +2738,7 @@ int rf_scene_draw_player_flash(rf_scene_particle_sink sink,void *context)
     if(campaign_endgame.credits)return RF_OK;
     if(!particle_draw_stream || !campaign_spawn)return RF_OK;
     if(rf_entity_lookup(&campaign_entities,campaign_player_view.handle)!=&campaign_player_view)return RF_NOT_FOUND;
+    rf_damage_direction_step(scene_damage_arrow,&campaign_player_contact_flags,scene_step_seconds); /* 43a1c0 */
     next=campaign_player_flash;
     status=rf_screen_flash_step(&next,scene_step_seconds,0,&draw,&active);
     ++rf_scene_crash_flash[0];rf_scene_crash_flash[5]=(uint32_t)status;
@@ -7816,6 +7818,7 @@ __attribute__((noinline)) static int campaign_player_damage_apply(uint32_t handl
         campaign_player_damage.state.effects.handle!=handle){*result=0;return RF_OK;}
     ++rf_scene_player_damage_last[0];rf_scene_player_damage_last[1]=(uint32_t)request->kind;
     rf_scene_player_damage_last[2]=(uint32_t)request->source;memcpy(rf_scene_player_damage_last+3,&request->amount,4);
+    (void)scene_hurt_spend(scene_actor_body.state.orientation);
     rf_scene_player_damage_last[5]=(uint32_t)(uintptr_t)__builtin_return_address(0);rf_scene_player_damage_last[6]=rf_scene_profile_stage[0];
     c.effects=effects;c.clock_bits=clock_bits;c.now_ms=now_ms;c.pain_random=random;
     c.object=(rf_damage_object){0,campaign_player_view.flags_7c,campaign_player_damage.state.effects.health};
@@ -12312,6 +12315,7 @@ static int campaign_life_input(uint32_t frame,rf_scene_input *input)
     rf_scene_actor_stance_flags=life_start.stance;memcpy(rf_scene_actor_landing,life_start.landing,sizeof(life_start.landing));
     campaign_support_handle=life_start.support;memcpy(campaign_support_velocity,life_start.support_velocity,12);
     campaign_crouched=(life_start.stance&0x400)!=0;campaign_jump_held=0;
+    scene_damage_arrows_reset();
     memset(&campaign_player_flash,0,sizeof(campaign_player_flash));memset(&campaign_camera_effect,0,sizeof(campaign_camera_effect));
     campaign_blackout_deadline=-1;campaign_blackout_fade=0;campaign_blackout_now=0;memset(rf_scene_blackout,0,sizeof(rf_scene_blackout));
     for(i=0;i<64;i++)has_weapon|=campaign_player_inventory.owned[i];
@@ -13695,6 +13699,7 @@ static int scene_npc_round_step(scene_stream *stream,uint32_t frame,scene_npc_ro
                 if(!r->penetrates_world){status=combat_shot_obstructed(stream,impact_start,spread_ray,fraction,&blocked);if(status)return scene_enemy_failure(status,__LINE__,frame,i);}
                 if(!blocked){uint32_t impact_live=scene_npc_bullet_impact_ready(weapon) &&
                         scene_driller_projectile_contact_live(&vehicle_contact,r->source);
+                    scene_hurt_by_shot(spread_ray);
                     status=scene_driller_projectile_damage(&vehicle_contact,r->source,shot_damage,
                     definition?definition->damage_kind:0,frame,&handled,&applied);if(status)return scene_enemy_failure(status,__LINE__,frame,i);
                     if(pistol_shot.active && !scene_ai_pistol_contact_live(&pistol_shot,&pistol_contact))goto round_done;
@@ -13771,6 +13776,7 @@ static int scene_npc_round_step(scene_stream *stream,uint32_t frame,scene_npc_ro
              uint32_t target=campaign_player_object.handle;float difficulty;
              if(r->shotgun)difficulty=1; /* campaign_enemy_shotgun_fire applied pellets at 1 */
              else{status=combat_enemy_player_difficulty(stream,target,&request,&difficulty);if(status)return scene_enemy_failure(status,__LINE__,frame,i);}
+             scene_hurt_by_shot(spread_ray);
              status=rf_scene_player_damage(target,&request,difficulty,clock_bits,&effects,&amount);if(status)return scene_enemy_failure(status,__LINE__,frame,i);
              if(pistol_shot.active)player_amount=amount;
          }
@@ -14408,6 +14414,7 @@ static int campaign_enemy_tick_body(scene_stream *stream,uint32_t frame,const fl
                         }
                     }
                 } else {
+                    scene_hurt_by_shot(delta);
                     status=rf_scene_player_damage(melee_guard.pair.target,&request,1,
                         clock_bits,&effects,&amount);if(status)return scene_enemy_failure(status,__LINE__,frame,i);
                 }
@@ -16756,6 +16763,7 @@ static int scene_debris_player_contact(scene_stream *s,scene_debris_chunk *c,uin
     }
     c->impact_flags|=2;++rf_scene_debris_player[1];rf_scene_debris_player[5]=c->impact_flags;
     request.amount=amount;memcpy(&bits,&seconds,4);
+    scene_hurt_named=0; /* 48f76e marks the side below. */
     status=rf_scene_player_damage(campaign_player_object.handle,&request,1,bits,&effects,&applied);
     if(!status)status=feedback.status;
     rf_scene_debris_player[4]=(uint32_t)status;if(status)return status;
@@ -16768,7 +16776,7 @@ static int scene_debris_player_contact(scene_stream *s,scene_debris_chunk *c,uin
     length=sqrt((double)c->velocity[0]*c->velocity[0]+(double)c->velocity[1]*c->velocity[1]+(double)c->velocity[2]*c->velocity[2]);
     /* Zero speed still consumes impact eligibility; finite zero direction is
      * a port guard instead of passing the original normalization's NaNs. */
-    for(k=0;k<3;k++)normal[k]=length>0?-(float)((double)c->velocity[k]*(1.0/length)):0;
+    for(k=0;k<3;k++)normal[k]=length>0?(float)((double)c->velocity[k]*(1.0/length)):0; /* 48f74d: along its travel */
     status=rf_player_contact_direction(normal,scene_actor_body.state.orientation,&direction);
     if(!status){rf_player_contact_mark(&campaign_player_contact_flags,direction);rf_scene_debris_player[7]=direction;}
     rf_scene_debris_player[4]=(uint32_t)status;return status;
@@ -17785,6 +17793,7 @@ static int scene_explosion_blast_source_policy(scene_stream *s,uint32_t frame,co
         if(player && current_player_difficulty) {
             status=combat_enemy_player_difficulty(s,handle,&request,&difficulty);if(status)return status;
         }
+        if(player)scene_hurt_by_blast(origin,scene_actor_body.state.position); /* 489141 */
         status=player?rf_scene_player_damage(handle,&request,difficulty,bits,&effects,&applied):
             rf_scene_npc_damage(handle,&request,1,bits,&effects,&applied);
         if(!status)status=feedback.status;if(status)return status;
@@ -17811,7 +17820,7 @@ static int scene_explosion_blast_source_policy(scene_stream *s,uint32_t frame,co
      if(scene_human_other(&other)) {
         float amount=0,applied=0;
         status=scene_blast_amount(s,origin,scene_human_other_body(),damage,radius,&amount);if(status)return status;
-        if(amount>0){status=scene_human_other_damage(frame,amount,kind,source,&applied);if(status)return status;}
+        if(amount>0){scene_hurt_by_blast(origin,scene_human_other_body()->state.position);status=scene_human_other_damage(frame,amount,kind,source,&applied);if(status)return status;}
         if(applied>0){++rf_scene_human_hits[1];campaign_combat_event(frame,1,other.handle,applied,other.damage->state.effects.health);}
      }}
     return RF_OK;
@@ -25311,7 +25320,7 @@ static int scene_miner(const rf_level *level,int32_t uid,const char *meshes_path
             memset(&campaign_entities,0,sizeof(campaign_entities));memset(&campaign_player_view,0,sizeof(campaign_player_view));
             campaign_player_view.handle=-1;campaign_player_view.type=0;campaign_player_view.class_type=-1;
             campaign_player_view.flags_7c=8; /* Confirmed local-player object bit; full factory flags remain separate. */
-            campaign_player_contact_flags=0;
+            scene_damage_arrows_reset();
             campaign_player_view.linked_handle=-1;campaign_player_view.weapons[0]=campaign_player_view.weapons[1]=-1;
             campaign_player_view.action_520=-1;campaign_player_view.base_speed=rf_scene_actor_movement_values.speed;
             status=rf_entity_view_register(&campaign_registry,&campaign_entities,&campaign_player_view,&campaign_player_object);if(status)goto done;
@@ -26087,6 +26096,7 @@ done:
     rf_scene_late_load[5]=rf_xbox_available_memory_pages();
 #endif
     rf_hud_scope_assets_close(stream->hud_scope);stream->hud_scope=NULL;
+    scene_damage_arrows_close();
     rf_hud_assets_close(stream->hud_assets);stream->hud_assets=NULL;
     rf_vpp_close(&terrain_ui);
     if(!status&&!scene_live_load_active&&!scene_session_end_requested)status=scene_world_checkpoint_probe(stream,level,tables_path);

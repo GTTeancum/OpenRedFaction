@@ -171,6 +171,7 @@ static int scene_ai_actor_penetration_fire(scene_stream *stream,uint32_t frame,
             if(blocked){++rf_scene_enemy_spread[4];return RF_OK;}
             impact_live=scene_npc_bullet_impact_ready(shot->weapon) &&
                 scene_driller_projectile_contact_live(&vehicle_contact,shot->source);
+            scene_hurt_by_shot(delta);
             status=scene_driller_projectile_damage(&vehicle_contact,shot->source,damage,
                 shot->kind,frame,&handled,&applied);if(status)return status;
             if(handled && impact_live)scene_npc_bullet_impact_contact(shot->weapon,-1,vehicle_contact.hit.point);
@@ -250,6 +251,7 @@ static int scene_ai_actor_penetration_fire(scene_stream *stream,uint32_t frame,
                     status=combat_enemy_player_difficulty(stream,handle,&request,&difficulty);
                     if(status)return status;
                 }
+                scene_hurt_by_shot(delta);
                 status=rf_scene_player_damage(handle,&request,difficulty,clock_bits,effects,&applied);
                 if(!status)status=feedback->status;if(status)return status;
                 out->player_applied+=applied;

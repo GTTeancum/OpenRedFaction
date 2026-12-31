@@ -159,12 +159,14 @@ static int scene_ai_rocket_tick_inner(scene_stream *stream,uint32_t frame)
             }
             {
                 uint32_t handled=0;float applied=0;
+                scene_hurt_by_shot(shot->flight.velocity);
                 status=scene_driller_projectile_damage(contact,shot->source,shot->damage,3,frame,&handled,&applied);
                 if(status)return status;
             }
             {uint32_t handled;status=scene_clutter_projectile_damage(contact,shot->damage,3,&handled);if(status)return status;}
             if((tag&0xffff0000u)==SCENE_HUMAN_ROCKET_OWNER){
                 scene_mp_round_count(shot->source,1);
+                scene_hurt_by_shot(shot->flight.velocity);
                 status=scene_human_other_damage(frame,shot->damage,3,shot->source,NULL);if(status)return status;
             }
             if(tag==SCENE_AI_PROJECTILE_PLAYER || (tag&0xffff0000u)==SCENE_ACTOR_ROCKET_OWNER){
@@ -178,6 +180,7 @@ static int scene_ai_rocket_tick_inner(scene_stream *stream,uint32_t frame)
                     if(current_player_difficulty){
                         status=combat_enemy_player_difficulty(stream,target,&request,&difficulty);if(status)return status;
                     }
+                    scene_hurt_by_shot(shot->flight.velocity);
                     status=rf_scene_player_damage(target,&request,difficulty,bits,&effects,&amount);
                 }
                 else{if(index>=campaign_npc_body_count)return RF_RANGE;target=campaign_npc_bodies[index].registration.handle;

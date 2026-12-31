@@ -38,6 +38,12 @@ int rf_screen_flash_set(rf_screen_flash *state,uint32_t red,uint32_t green,uint3
  * finite frame_seconds required; errors preserve all outputs. */
 int rf_screen_flash_step(rf_screen_flash *state,float frame_seconds,uint32_t freeze,
     rf_screen_flash *draw,uint32_t *active);
+/* Damage direction arrows. 43a1c0: a side marked in flag bits 13..16 (front,
+ * left, back, right) goes to full, the rest fall at one a second, and the marks
+ * are spent. 50d570: corner k of a width x height picture turned clockwise. */
+void rf_damage_direction_step(float level[4],uint32_t *flags,float frame_seconds);
+void rf_damage_direction_corner(const float centre[2],float width,float height,float radians,
+    uint32_t corner,float screen[2]);
 /* Resolved actor portion of 40e0b0: stores strength/duration and sets deadline
  * from trunc(duration*1000). Signed duration supported within one timer period.
  * Caller resolves view/player/actor ownership. Errors preserve state. */

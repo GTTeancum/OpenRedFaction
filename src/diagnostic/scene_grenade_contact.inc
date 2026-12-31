@@ -13,7 +13,7 @@ static uint32_t scene_grenade_object_contact(void *context,const rf_weapon_fligh
 }
 static int scene_grenade_contact_damage(scene_stream *stream,uint32_t frame,
     const rf_weapon_flight_contact *contact,uint32_t flags,uint32_t source,
-    float damage,uint32_t *exploded)
+    float damage,const float travel[3],uint32_t *exploded)
 {
     uint32_t tag=contact->object,bits,entered,handled;float applied=0,seconds=(float)frame/60,origin[3];int status;
     combat_feedback feedback={(int32_t)((uint64_t)frame*1000/60),0};
@@ -39,10 +39,12 @@ static int scene_grenade_contact_damage(scene_stream *stream,uint32_t frame,
             if(entered){status=combat_death_start(index);if(status)return status;}
         }
     }else if((tag&0xffff0000u)==SCENE_HUMAN_ROCKET_OWNER){
-        ++rf_scene_human_hits[0];status=scene_human_other_damage(frame,damage,request.kind,source,&applied);if(status)return status;
+        ++rf_scene_human_hits[0];scene_hurt_by_shot(travel);status=scene_human_other_damage(frame,damage,request.kind,source,&applied);if(status)return status;
     }else if(tag==SCENE_AI_PROJECTILE_PLAYER){
+        scene_hurt_by_shot(travel);
         status=rf_scene_player_damage(campaign_player_object.handle,&request,1,bits,&effects,&applied);if(status)return status;
     }else{
+        scene_hurt_by_shot(travel);
         status=scene_driller_projectile_damage(contact,source,damage,request.kind,frame,&handled,&applied);if(status)return status;
         if(!handled){status=scene_clutter_projectile_damage(contact,damage,request.kind,&handled);if(status)return status;}
         if(!handled)return RF_NOT_FOUND;

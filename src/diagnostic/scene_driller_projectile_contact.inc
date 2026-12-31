@@ -159,6 +159,8 @@ static int scene_driller_projectile_damage(const rf_weapon_flight_contact *conta
     rf_damage_request request={damage,source,kind,0,UINT32_MAX,0};
     if(!contact||!handled||!amount)return RF_RANGE;
     *handled=0;*amount=0;
+    if(!scene_driller_damage_runtime_valid(owner)||contact->object!=SCENE_DRILLER_PROJECTILE_OWNER||
+       contact->face!=owner->entry->registration.handle)scene_hurt_named=0; /* not the player's vehicle */
     if(contact->object==SCENE_TURRET_PROJECTILE_OWNER){
         combat_feedback feedback={(int32_t)((uint64_t)frame*1000/60%RF_TIMER_PERIOD),0};
         rf_damage_effect_backend effects={combat_predicate,combat_uid,combat_source,combat_burn,

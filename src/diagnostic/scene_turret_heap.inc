@@ -69,6 +69,7 @@ static int scene_turret_heap_direct(scene_stream *stream,uint32_t frame,
     rf_damage_effect_backend effects={combat_predicate,combat_uid,combat_source,combat_burn,
         combat_random,combat_notify,combat_playing,combat_play,&feedback};
     *consumed=0;
+    scene_hurt_by_shot(shot->flight.velocity);
     status=scene_driller_projectile_damage(contact,shot->source,shot->damage,3,frame,&handled,&applied);
     if(status)return status;
     if(handled){scene_turret_heap_direct_probe(shot,contact,frame,contact->face,applied);return RF_OK;}
@@ -80,6 +81,7 @@ static int scene_turret_heap_direct(scene_stream *stream,uint32_t frame,
     if(tag==SCENE_AI_PROJECTILE_PLAYER){
         target=campaign_player_object.handle;
         if(target==shot->host||target==shot->operator_handle)return RF_OK;
+        scene_hurt_by_shot(shot->flight.velocity);
         status=rf_scene_player_damage(target,&request,1,bits,&effects,&applied);
     }else{
         index=tag&0xffffu;if(index>=campaign_npc_body_count)return RF_RANGE;

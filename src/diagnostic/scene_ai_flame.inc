@@ -167,6 +167,7 @@ static int scene_ai_flame_fire(scene_stream *stream,uint32_t slot,uint32_t frame
      scene_ai_flame_hold_start(slot,source,weapon,frame,aim);}
     if(!scene_ai_flame_source_live(slot,source,weapon,epoch))return RF_OK;
     {uint32_t host_contact;float host_amount;
+     scene_hurt_by_shot(direction);
      status=scene_driller_flame_pulse(stream,frame,origin,direction,&request,&host_contact,&host_amount);if(status)return status;}
     if(!scene_ai_flame_source_live(slot,source,weapon,epoch))return RF_OK;
     if(scene_ai_actor_penetration_player_live(player)&&!scene_ai_actor_ray_related(source,player)){
@@ -174,6 +175,7 @@ static int scene_ai_flame_fire(scene_stream *stream,uint32_t slot,uint32_t frame
         if(contact&&scene_ai_actor_penetration_player_live(player)){
             ++rf_scene_ai_flame[2];
             status=combat_enemy_player_difficulty(stream,player,&request,&difficulty);if(status)return status;
+            scene_hurt_by_shot(direction);
             amount=0;status=rf_scene_player_damage(player,&request,difficulty,clock,&effects,&amount);
             if(!status)status=feedback.status;if(status)return status;
             if(!scene_ai_flame_source_live(slot,source,weapon,epoch))return RF_OK;

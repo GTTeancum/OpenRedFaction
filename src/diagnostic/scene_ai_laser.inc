@@ -193,7 +193,8 @@ static int scene_ai_laser_contact_result(scene_stream *stream,uint32_t frame,con
     if(q->kind==SCENE_LASER_CLUTTER)
         return scene_clutter_projectile_damage(contact,shot->damage,shot->damage_kind,&accepted);
     if(q->kind==SCENE_LASER_VEHICLE)
-        return scene_driller_projectile_damage(contact,shot->source,shot->damage,shot->damage_kind,frame,&accepted,&amount);
+        {scene_hurt_by_shot(shot->flight.velocity);
+        return scene_driller_projectile_damage(contact,shot->source,shot->damage,shot->damage_kind,frame,&accepted,&amount);}
     if(q->kind==SCENE_LASER_WORLD)return RF_OK;
     stats[9]=q->target;
     if(q->target_slot==UINT32_MAX){
@@ -211,7 +212,7 @@ static int scene_ai_laser_contact_result(scene_stream *stream,uint32_t frame,con
             campaign_enemy_spit_weapon(shot->weapon) || campaign_enemy_cane_weapon(shot->weapon)){
              status=combat_enemy_player_difficulty(stream,q->target,&request,&difficulty);if(status)return status;
          }
-         ++stats[5];status=rf_scene_player_damage(q->target,&request,difficulty,clock,&effects,&amount);}
+         ++stats[5];scene_hurt_by_shot(shot->flight.velocity);status=rf_scene_player_damage(q->target,&request,difficulty,clock,&effects,&amount);}
         return status?status:feedback.status;
     }
     {campaign_npc_body *npc=scene_ai_melee_npc_live(q->target_slot,q->target);

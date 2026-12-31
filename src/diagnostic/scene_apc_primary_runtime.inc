@@ -36,6 +36,7 @@ static int scene_apc_primary_damage(scene_stream *stream,uint32_t frame,const sc
     rf_damage_request request={round->damage,round->source,round->kind,0,UINT32_MAX,0};
     combat_feedback feedback={(int32_t)((uint64_t)frame*1000/60),0};
     rf_damage_effect_backend effects={combat_predicate,combat_uid,combat_source,combat_burn,combat_random,combat_notify,combat_playing,combat_play,&feedback};
+    scene_hurt_by_shot(round->flight.velocity);
     status=scene_driller_projectile_damage(contact,round->source,round->damage,round->kind,frame,&handled,&amount);if(status)return status;
     if(handled){if(amount>0)++rf_scene_apc_primary[6];return RF_OK;}
     status=scene_clutter_projectile_damage(contact,round->damage,round->kind,&handled);if(status)return status;
@@ -45,6 +46,7 @@ static int scene_apc_primary_damage(scene_stream *stream,uint32_t frame,const sc
     memcpy(&bits,&seconds,4);
     if(tag==SCENE_AI_PROJECTILE_PLAYER){
         if(campaign_player_object.handle==round->driver||campaign_player_object.handle==round->source)return RF_OK;
+        scene_hurt_by_shot(round->flight.velocity);
         target=campaign_player_object.handle;status=rf_scene_player_damage(target,&request,1,bits,&effects,&amount);
     }else{
         index=tag&0xffffu;if(index>=campaign_npc_body_count)return RF_RANGE;

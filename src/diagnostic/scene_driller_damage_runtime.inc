@@ -70,6 +70,16 @@ static int scene_driller_damage_runtime_receive(scene_driller_damage_runtime *ow
     if(!request||!amount)return RF_RANGE;
     if(!scene_driller_damage_runtime_valid(owner)||target!=owner->damage.state.effects.handle)return RF_NOT_FOUND;
     memcpy(&clock,&seconds,4);*amount=0;
+    if(owner->entry->session.active) {
+        /* 4c61b5..4c6245: a hit on the vehicle marks its driver's arrows, and an
+         * explosive round also shakes the view. */
+        uint32_t named=scene_hurt_spend(scene_actor_body.state.orientation);
+        if(named==1 && request->kind==3) {
+            float kick=fminf(fmaxf(request->amount,0),100);
+            status=rf_scene_player_feedback(campaign_player_object.handle,kick*.0001f,kick*.02f,feedback.now);
+            if(status && status!=RF_NOT_FOUND)return status;
+        }
+    } else scene_hurt_named=0;
     status=scene_driller_damage_receive(&owner->damage,request,1,clock,owner->entry->session.active,
         &effects,scene_driller_damage_runtime_destroy,owner,amount);
     /* Core damage may commit before a feedback error; publish its flags and

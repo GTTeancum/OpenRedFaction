@@ -131,6 +131,7 @@ static int scene_turret_scene_penetration(scene_turret_scene_context *c,
         if(blocked){++rf_scene_turret_shots[4];return RF_OK;}
         if(vehicle) {
             uint32_t handled;
+            scene_hurt_by_shot(delta);
             status=scene_driller_projectile_damage(&vehicle_contact,shot->damage_source,damage,shot->kind,frame,&handled,&amount);if(status)return status;
             rf_scene_turret_shots[3]+=handled;rf_scene_turret_shots[1]+=amount>0;
             rf_scene_turret_shots[6]=vehicle_contact.face;return RF_OK;
@@ -179,6 +180,7 @@ static int scene_turret_scene_penetration(scene_turret_scene_context *c,
                     if(entered){victim->script_move.active=0;status=combat_death_start(slot);if(status)return status;}
                 }
             } else {
+                scene_hurt_by_shot(delta);
                 status=rf_scene_player_damage(handle,&request,1,clock,&effects,&amount);if(!status)status=feedback.status;if(status)return status;
                 rf_scene_turret_shots[6]=handle;
                 if(amount>0)campaign_combat_event(frame,1,shot->source,amount,campaign_player_damage.state.effects.health);
@@ -277,6 +279,7 @@ static int scene_turret_scene_shot(void *context,uint32_t source,uint32_t intend
     if(blocked){++rf_scene_turret_shots[4];return RF_OK;}
     if(vehicle) {
         uint32_t handled;
+        scene_hurt_by_shot(spread);
         status=scene_driller_projectile_damage(&vehicle_contact,damage_source,damage,definition->damage_kind,c->frame,&handled,&amount);if(status)goto fail;
         rf_scene_turret_shots[3]+=handled;rf_scene_turret_shots[1]+=amount>0;
         rf_scene_turret_shots[6]=vehicle_contact.face;return RF_OK;
@@ -306,6 +309,7 @@ static int scene_turret_scene_shot(void *context,uint32_t source,uint32_t intend
              if(entered){victim->script_move.active=0;status=combat_death_start(slot);if(status)goto fail;}
          }
      } else {
+         scene_hurt_by_shot(spread);
          status=rf_scene_player_damage(campaign_player_object.handle,&request,1,clock,&effects,&amount);if(!status)status=feedback.status;if(status)goto fail;
          rf_scene_turret_shots[6]=campaign_player_object.handle;
          if(amount>0)campaign_combat_event(c->frame,1,source,amount,campaign_player_damage.state.effects.health);

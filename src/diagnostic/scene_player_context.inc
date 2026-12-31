@@ -173,6 +173,7 @@
     X(rf_scene_weapon_muzzle) \
     X(rf_scene_weapon_selection) \
     X(scene_actor_body) \
+    X(scene_damage_arrow) \
     X(scene_continuous_charge) \
     X(scene_continuous_charge_runtime) \
     X(scene_fire_basis) \

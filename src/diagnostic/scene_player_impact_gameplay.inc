@@ -66,6 +66,7 @@ static int scene_player_impact_apply(void *opaque,rf_entity_impact_actor *actor,
     rf_damage_effect_backend effects={combat_predicate,combat_uid,combat_source,combat_burn,
         combat_random,combat_notify,combat_playing,combat_play,&context->feedback};
     ++rf_scene_player_impact[3];
+    scene_hurt_all_round(); /* 49cef0 */
     status=rf_scene_player_damage_audio(actor->handle,request,1,context->clock_bits,
         context->feedback.now,&combat_pain_random,&effects,&applied);
     actor->health=campaign_player_damage.state.effects.health;actor->object_flags=campaign_player_view.flags_7c;
@@ -83,8 +84,8 @@ static int scene_player_impact_camera(void *opaque,rf_entity_impact_actor *actor
     scene_player_impact_context *context=opaque;
     if(actor->health<=0)return RF_OK;
     ++rf_scene_player_impact[6];
-    /* Bounded first-pass camera kick; exact original scaling remains polish. */
-    return rf_scene_player_feedback(actor->handle,fminf(.2f,amount*.001f),.15f,context->feedback.now);
+    (void)amount; /* 49cefc..49cf0d: the same kick for every fall. */
+    return rf_scene_player_feedback(actor->handle,.005f,.6f,context->feedback.now);
 }
 static int scene_player_impact_frame_end(uint32_t frame,int32_t now)
 {
