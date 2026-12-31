@@ -35,10 +35,11 @@
 typedef struct scene_npc_round {
     scene_ai_pistol_shot pistol;const rf_weapon_primary_definition *definition;
     scene_ai_actor_penetration_shot actor;scene_sniper_penetration penetration;
-    float origin[3],path[3],basis[9],speed,flown_fraction,damage,age;
+    float origin[3],path[3],basis[9],speed,flown_fraction,damage,age,wall_power;
     uint32_t slot,source,intended,penetrates_world,tracer,shotgun,piercing,active;int32_t weapon;
 } scene_npc_round;
 typedef struct scene_npc_round_result {float amount,player_amount;uint32_t vehicle_applied,victim_slot,victim_handle,vehicle_handle;float vehicle_amount;} scene_npc_round_result;
+static uint32_t scene_round_wall_onward(const scene_wall_round *,float *,float *,scene_sniper_penetration *);
 static int scene_vfx_emit(scene_stream *s,scene_rocket_visual *v,const float position[3],const float *basis,float time);
 static int scene_npc_round_step(scene_stream *stream,uint32_t frame,scene_npc_round *r,const float start[3],
     const float ray[3],float limit,const float player_eye[3],scene_npc_round_result *out,uint32_t *done);
@@ -47,7 +48,7 @@ static float scene_npc_round_player_eye[3];static uint32_t scene_npc_round_playe
 /* Tracer01.VFX with its textures merged into the stream materials. */
 static scene_rocket_visual *scene_tracer_visual;static float scene_tracer_loop_frames;
 /* speed: tracer flight (0.275 x $Velocity); velocity/lifetime: the round itself. */
-static struct {uint8_t enabled,bullet;int32_t frequency;float speed,velocity,lifetime;} scene_tracer_weapons[64];
+static struct {uint8_t enabled,bullet,pierces,pierces_all;float power,ricochet;int32_t frequency;float speed,velocity,lifetime;} scene_tracer_weapons[64];
 /* Where the round being resolved in parts left its barrel; NULL: at the part's own start. */
 static const float *scene_shot_origin;
 static char scene_near_miss_sounds[64][2][64]; /* info+1f0, +1f4: scene_near_miss.inc */
@@ -83,6 +84,7 @@ static int scene_tracers_load(rf_vpp *tables)
         next=strpbrk(line,"\r\n");if(next){*next++=0;while(*next=='\r' || *next=='\n')++next;}
         while(*p==' ' || *p=='\t')++p;
         if(p[0]=='/' && p[1]=='/')continue;
+        if(weapon>=0 && strstr(p,"\"pierces_all\""))scene_tracer_weapons[weapon].pierces_all=1; /* the flags run over several lines */
         value=strchr(p,':');if(!value)continue;++value;while(*value==' ' || *value=='\t')++value;
         if(!strncmp(p,"$Name:",6)) {
             char name[64];size_t n=0;
@@ -96,6 +98,9 @@ static int scene_tracers_load(rf_vpp *tables)
         else if(!strncmp(p,"+Tracer Frequency:",18))scene_tracer_weapons[weapon].frequency=(int32_t)scene_tracer_number(value);
         else if(!strncmp(p,"$Velocity:",10)){scene_tracer_weapons[weapon].velocity=scene_tracer_number(value);scene_tracer_weapons[weapon].speed=scene_tracer_weapons[weapon].velocity*.275f;}
         else if(!strncmp(p,"$Damage:",8))scene_glass_weapon_damage[weapon]=scene_tracer_number(value);
+        else if(!strncmp(p,"$Piercing:",10)){scene_tracer_weapons[weapon].pierces=!strncmp(value,"true",4);scene_tracer_weapons[weapon].ricochet=-1;} /* cos 180 */
+        else if(!strncmp(p,"+Piercing Power:",16))scene_tracer_weapons[weapon].power=scene_tracer_number(value);
+        else if(!strncmp(p,"+Ricochet Angle:",16))scene_tracer_weapons[weapon].ricochet=cosf(scene_tracer_number(value)*.0174533f);
         else if(!strncmp(p,"$Damage Type:",13))scene_tracer_weapons[weapon].bullet=strstr(value,"bullet")!=NULL; /* info+52c 1 or 2 */
         else if(scene_decal_weapon_line(weapon,p,value) || scene_near_miss_line(weapon,p,value)){}
         else if(!strncmp(p,"$Lifetime:",10))scene_tracer_weapons[weapon].lifetime=scene_tracer_number(value);
@@ -158,6 +163,7 @@ static int scene_npc_round_launch(const scene_npc_round *source,const float dire
     range=r->speed*scene_tracer_weapons[source->weapon].lifetime;
     for(k=0;k<3;k++)r->path[k]=dir[k]*range;
     if(r->piercing && scene_sniper_penetration_begin(r->actor.enabled,r->actor.power,r->origin,r->path,&r->penetration)){r->active=0;return RF_RANGE;}
+    r->wall_power=scene_tracer_weapons[r->weapon].power;
     memcpy(r->basis,matrix,36);r->flown_fraction=0;r->age=0;r->active=1;
     ++rf_scene_tracers[0];if(tracer)++rf_scene_tracers[1];
     ++rf_scene_npc_round_kinds[r->pistol.active?0:r->shotgun?1:r->piercing?2:3];return RF_OK;
@@ -180,7 +186,9 @@ static int scene_npc_rounds_tick(scene_stream *stream,uint32_t frame)
         remaining=1-r->flown_fraction;if(!scene_follow_primary)++rf_scene_mp_human2[10];
         for(k=0;k<3;k++){position[k]=r->origin[k]+r->path[k]*r->flown_fraction;delta[k]=r->path[k]*remaining;left+=delta[k]*delta[k];}
         step=r->speed*scene_step_seconds;left=sqrtf(left);limit=left>step?step/left:1;
-        scene_shot_origin=r->origin;status=scene_npc_round_step(stream,frame,r,position,delta,limit,eye,&result,&done);scene_shot_origin=NULL;if(status)return status;
+        scene_wall_round wall;scene_round_wall_begin(&wall,r->piercing?r->actor.weapon:r->weapon,r->piercing?&r->penetration.power:&r->wall_power,r->path);
+        scene_shot_origin=r->origin;status=scene_npc_round_step(stream,frame,r,position,delta,limit,eye,&result,&done);scene_shot_origin=NULL;scene_wall_round_now=NULL;if(status)return status;
+        if(done && scene_round_wall_onward(&wall,r->origin,r->path,r->piercing?&r->penetration:NULL)){r->flown_fraction=0;r->age+=scene_step_seconds;++active;continue;}
         if(done || limit>=1) {
             r->active=0;++rf_scene_tracers[4];
             if(result.amount>0) {

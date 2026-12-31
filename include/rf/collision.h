@@ -437,6 +437,13 @@ int rf_collision_solid_preferred(const rf_collision_solid_view *solid,
 typedef struct rf_collision_solid_hit {
     rf_collision_ray_hit hit;uint32_t object_id,solid_index,room,face_index;
 } rf_collision_solid_hit;
+/* 498740: where start+delta*t leaves through the back of a plane, 0<=t<=1. */
+uint32_t rf_collision_exit_plane(const float plane[4],const float start[3],const float delta[3],float *t);
+/* 498bd0 (world rooms) and 498d70 (a solid's faces, start and delta local to it):
+ * the nearest back face crossed below *limit. Portals and liquid surfaces do not
+ * count. *found is set, and *limit and normal written, only for a nearer one. */
+int rf_collision_exit_faces(const rf_collision_face *faces,uint32_t count,const float start[3],const float delta[3],
+    float *limit,float normal[3],uint32_t *face,uint32_t *found);
 /* Geometric 498e80 composition: ordered movers followed by static world.
  * External flags are translated by original 499190. Radius is zero. Original
  * retained fraction after shortening is intentional; not a generic closest ray.

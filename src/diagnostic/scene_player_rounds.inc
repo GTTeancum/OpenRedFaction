@@ -68,7 +68,9 @@ static int scene_player_rounds_tick(scene_stream *stream,uint32_t frame)
         for(k=0;k<3;k++){position[k]=r->origin[k]+r->path[k]*r->flown_fraction;delta[k]=r->path[k]*remaining;}
         step=r->speed*scene_step_seconds;
         {float left=0;for(k=0;k<3;k++)left+=delta[k]*delta[k];left=sqrtf(left);limit=left>step?step/left:1;}
-        status=scene_player_round_step(stream,frame,r,position,delta,limit,&done);if(status)return status;
+        scene_wall_round wall;scene_round_wall_begin(&wall,r->handheld.enabled?r->handheld.weapon:-1,&r->penetration.power,r->path);
+        status=scene_player_round_step(stream,frame,r,position,delta,limit,&done);scene_wall_round_now=NULL;if(status)return status;
+        if(done && scene_round_wall_onward(&wall,r->origin,r->path,&r->penetration)){r->flown_fraction=0;++active;continue;}
         if(done || limit>=1){r->active=0;++rf_scene_player_rounds[2];continue;}
         r->flown_fraction+=remaining*limit;++active;
     }

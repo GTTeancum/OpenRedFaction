@@ -23,7 +23,7 @@ static struct {
 } scene_vclips;
 /* clips, bytes, skipped parts, plays, sprites, particles, vfx plays, explosions, sounds, last status */
 uint32_t rf_scene_vclips[10];
-static void scene_vclips_reset(void);
+static void scene_vclips_reset(scene_stream *);
 static void scene_clip_vfx_close(scene_rocket_visual **visual)
 {
     scene_rocket_visual *v=*visual;if(!v)return;
@@ -90,15 +90,23 @@ static int32_t scene_clip_open(const char *name,rf_vpp *tables,rf_vpp *meshes,rf
     c->index=index;++scene_vclips.count;++rf_scene_vclips[0];
     if(!(c->definition.flags&1u))scene_clip_image(&c->sprite,c->definition.vbm,maps,map_count);
     if(c->definition.has_particle && c->definition.particle_count>0)scene_clip_image(&c->particle,c->definition.particle.bitmap,maps,map_count);
-    if((c->definition.flags&8u) && c->definition.explosion[0]) {
-        status=scene_script_explode_effects_open(tables,maps,map_count,(uint32_t)index,name);
-        if(status){++rf_scene_vclips[2];rf_scene_vclips[9]=(uint32_t)status;}else c->explodes=1;
-    }
     if(c->definition.vfx[0]) {
         if(scene_piece_same(c->definition.vfx,"WaterRipple01.vfx"))c->ripple=1;
         else scene_clip_vfx_open(c,meshes,maps,map_count,materials);
     }
     rf_scene_vclips[1]=scene_vclips.bytes;return (int32_t)scene_vclips.count-1;
+}
+/* After the explosions the level's own events name, which have the first claim
+ * on their shared memory. */
+static void scene_vclips_explosions_open(rf_vpp *tables,rf_vpp *maps,uint32_t map_count)
+{
+    uint32_t i;int status;
+    for(i=0;i<scene_vclips.count;i++) {
+        scene_clip *c=scene_vclips.items+i;
+        if(!(c->definition.flags&8u) || !c->definition.explosion[0])continue;
+        status=scene_script_explode_effects_open(tables,maps,map_count,(uint32_t)c->index,campaign_clutter_catalogs.names.vclips[c->index]);
+        if(status){++rf_scene_vclips[2];rf_scene_vclips[9]=(uint32_t)status;}else c->explodes=1;
+    }
 }
 /* The splashes, and the explosions of this level's props but the two that
  * scene_clutter_break_resources.inc already has. */
@@ -122,9 +130,11 @@ static void scene_vclips_open(const char *tables_path,rf_vpp *meshes,rf_vpp *map
     }
     rf_vpp_close(&tables);
 }
+static const rf_particle_animation *scene_steam_image(void);
 static const rf_particle_animation *scene_vclips_image(uint32_t tag)
 {
     const rf_particle_animation *a;
+    if(tag==SCENE_CLIPS*2+1)return scene_steam_image();
     if(tag==SCENE_CLIPS*2)return scene_vclips.bubble.count?&scene_vclips.bubble:NULL;
     if((tag>>1)>=scene_vclips.count)return NULL;
     a=tag&1u?&scene_vclips.items[tag>>1].particle:&scene_vclips.items[tag>>1].sprite;return a->count?a:NULL;
@@ -287,8 +297,51 @@ static int scene_water_actors_tick(scene_stream *s,uint32_t frame)
     }
     return RF_OK;
 }
-static void scene_vclips_reset(void)
-{memset(scene_vclips.plays,0,sizeof(scene_vclips.plays));memset(scene_water_actors,0,sizeof(scene_water_actors));}
+/* 48db80, called at 4c50d3: a round that goes through a face marked as a pipe
+ * (flag 0x800) leaves the "pipesteam" emitter and the "steam" sound there. Four
+ * leaks at most, the oldest gives way (48dbb3). They stay until the level ends. */
+static struct {rf_particle_definition definition;rf_particle_animation image;struct {uint32_t slot,live;} leaks[4];uint32_t next,ready;} scene_steam;
+static void scene_steam_open(const rf_geometry *geometry,rf_vpp *tables,rf_vpp *maps,uint32_t map_count)
+{
+    rf_geometry_face face;uint32_t i;
+    for(i=0;geometry && i<geometry->faces;i++)if(!rf_geometry_get_face(geometry,i,&face) && (face.flags&0x800u))break;
+    if(!geometry || i==geometry->faces || rf_emitter_definition_load(tables,"pipesteam",65536,&scene_steam.definition))return;
+    if(rf_particle_animation_open(&scene_steam.image,&scene_steam.definition,maps,map_count,64*1024)){memset(&scene_steam.image,0,sizeof(scene_steam.image));return;}
+    scene_steam.ready=1;
+}
+static void scene_steam_leak(scene_stream *s,const float point[3],const float way[3],const float normal[3])
+{
+    const rf_particle_definition *p=&scene_steam.definition;rf_particle_emitter_template t={0};rf_collision_room_location room;uint32_t n=scene_steam.next,k,slot;
+    if(!scene_steam.ready || !s->particles.state || rf_geometry_collision_world_locate(s->collision,point,&room))return;
+    if(scene_steam.leaks[n].live){(void)rf_emitter_pool_release(&s->particles.state->emitters,scene_steam.leaks[n].slot);scene_steam.leaks[n].live=0;}
+    memcpy(t.position,point,12);for(k=0;k<3;k++)t.direction[k]=(normal[k]-way[k])*.5f;
+    t.direction_random=p->direction_random;t.min_velocity=p->min_velocity;t.max_velocity=p->max_velocity;
+    t.spawn_radius=p->spawn_radius;t.min_spawn_delay=p->min_spawn_delay;t.max_spawn_delay=p->max_spawn_delay;
+    t.flags=p->flags.emitter;t.min_life=p->min_life;t.max_life=p->max_life;t.min_radius=p->min_radius;t.max_radius=p->max_radius;
+    t.growth=p->growth;t.acceleration=p->acceleration;t.gravity_scale=p->gravity_scale;t.cycle=p->cycle;
+    t.bitmap=SCENE_CLIP_TAG+SCENE_CLIPS*2+1;t.frame_count=scene_steam.image.count;
+    memcpy(&t.color,p->color,4);memcpy(&t.color_destination,p->color_destination,4);
+    t.particle_flags=p->flags.particle;t.secondary=p->flags.secondary;t.age_to_finish_vbm=p->age_to_finish_vbm;
+    if(rf_emitter_pool_create(&s->particles.state->emitters,&t,-1,room.room==UINT32_MAX?0:room.room+1,1,
+        (int32_t)(((uint64_t)scene_vclips.frame*1000/60)%RF_TIMER_PERIOD),NULL,&s->particles.state->random,&slot))return;
+    scene_steam.leaks[n].slot=slot;scene_steam.leaks[n].live=1;scene_steam.next=(n+1)%4;combat_sound("steam",point);
+}
+static int scene_steam_tick(scene_stream *s,uint32_t frame)
+{
+    uint32_t i;int status;
+    for(i=0;i<4;i++)if(scene_steam.leaks[i].live) {
+        uint32_t slot=scene_steam.leaks[i].slot;rf_particle_emitter_update_result result;
+        status=rf_particle_emitter_update(&s->particles.state->particles,&s->particles.state->slots[slot].runtime,slot+1,1,scene_step_seconds,
+            (int32_t)(((uint64_t)frame*1000/60)%RF_TIMER_PERIOD),NULL,0,&s->particles.state->random,&result);
+        if(status)return status;
+    }
+    return RF_OK;
+}
+static void scene_vclips_reset(scene_stream *s)
+{
+    uint32_t i;for(i=0;s && s->particles.state && i<4;i++)if(scene_steam.leaks[i].live)(void)rf_emitter_pool_release(&s->particles.state->emitters,scene_steam.leaks[i].slot);
+    memset(scene_steam.leaks,0,sizeof(scene_steam.leaks));memset(scene_vclips.plays,0,sizeof(scene_vclips.plays));memset(scene_water_actors,0,sizeof(scene_water_actors));
+}
 static void scene_vclips_tick(uint32_t frame)
 {
     uint32_t i;scene_vclips.frame=frame;
@@ -306,4 +359,6 @@ static int scene_vclips_draw(scene_stream *s)
     }
     return RF_OK;
 }
+static const rf_particle_animation *scene_steam_image(void){return scene_steam.image.count?&scene_steam.image:NULL;}
+static void scene_steam_close(void){rf_particle_animation_close(&scene_steam.image);memset(&scene_steam,0,sizeof(scene_steam));}
 #endif

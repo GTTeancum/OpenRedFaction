@@ -1115,3 +1115,26 @@ int rf_shot_near_miss(rf_shot_aim *aim,const float shooter[3],const float target
     rf_random_next(random,&draw);if(!((double)draw*(1.0/32768)<likely[difficulty]))return RF_OK;
     rf_random_next(random,&draw);*missed=!((double)draw*(1.0/32768)<sure);return RF_OK;
 }
+int rf_round_ricochet(const float velocity[3],const float normal[3],float cosine,rf_random_state *random,
+    float out[3],uint32_t *bounced)
+{
+    float way[3],speed,met,spread;double length;uint32_t k;int status;
+    if(!velocity || !normal || !random || !out || !bounced)return RF_RANGE;
+    speed=(float)sqrt((double)velocity[0]*velocity[0]+(double)velocity[1]*velocity[1]+(double)velocity[2]*velocity[2]);
+    if(!isfinite(speed) || !(speed>0))return RF_RANGE;
+    for(k=0;k<3;k++)way[k]=(float)((double)velocity[k]*(1.0/speed));
+    met=(float)fabs((double)way[0]*normal[0]+(double)way[1]*normal[1]+(double)way[2]*normal[2]);
+    *bounced=0;if(!(met<=cosine))return RF_OK;
+    for(k=0;k<3;k++)way[k]=(float)((double)way[k]+(float)((double)normal[k]*(met+met)));
+    length=sqrt((double)way[0]*way[0]+(double)way[1]*way[1]+(double)way[2]*way[2]);if(!(length>0))return RF_RANGE;
+    for(k=0;k<3;k++)way[k]=(float)(way[k]*(1.0/length));
+    spread=(float)(1.0-(double)met*(double).02f);spread=spread<-1?-1:spread>1?1:spread;
+    status=rf_particle_cone_oriented(way,spread,random,way);if(status)return status;
+    for(k=0;k<3;k++)out[k]=(float)((double)way[k]*speed);
+    *bounced=1;return RF_OK;
+}
+uint32_t rf_round_pierce(float *power,float depth)
+{
+    if(!power || !(*power>0) || !(depth<*power)){if(power)*power=0;return 0;}
+    *power=(float)((double)*power-depth);return *power>0;
+}

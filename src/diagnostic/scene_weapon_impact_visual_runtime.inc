@@ -263,7 +263,7 @@ static void scene_weapon_impact_world(scene_stream *stream,int32_t weapon,
     rf_geometry_body_surfaces surfaces;float end[3];uint32_t matched=0,i,texture,material=0;
     uint32_t audio=scene_weapon_impact_audio_ready(weapon),visual=scene_weapon_impact_visual_ready(weapon);
     int status,material_status=RF_NOT_FOUND;uint32_t mark=scene_decal_ready(weapon);
-    if(!audio&&!visual&&!mark)return;
+    if(!audio&&!visual&&!mark&&!scene_wall_round_now)return;
     if(!stream||!stream->collision||!start||!delta||!isfinite(limit)||limit<0||limit>1){status=RF_RANGE;goto failed;}
     for(i=0;i<3;i++){
         if(!isfinite(start[i])||!isfinite(delta[i])){status=RF_FORMAT;goto failed;}
@@ -272,9 +272,8 @@ static void scene_weapon_impact_world(scene_stream *stream,int32_t weapon,
     if(audio)++rf_scene_weapon_impact_audio[4];if(visual)++rf_scene_weapon_impact_visual[14];
     status=rf_geometry_collision_ray(stream->collision,&campaign_movers,start,end,0x26,&hit,&matched);
     if(status)goto failed;if(!matched)return;
-    if(mark)scene_decal_weapon_mark(stream,weapon,delta,hit.hit.point,hit.hit.normal,hit.solid_index,0);
-    if(audio){
-        ++rf_scene_weapon_impact_audio[5];
+    if(audio)++rf_scene_weapon_impact_audio[5];
+    if(audio || scene_wall_round_now){
         if(actor_follow_world&&campaign_surface_palette&&campaign_surface_sources){
             mapping.offsets=actor_follow_world->offsets;mapping.slots=actor_follow_world->slots;
             mapping.count=actor_follow_world->geometry_count;mapping.textures.count=actor_follow_world->material_count;
@@ -282,9 +281,11 @@ static void scene_weapon_impact_world(scene_stream *stream,int32_t weapon,
             surfaces.mapping=&mapping;surfaces.palette=campaign_surface_palette;
             material_status=campaign_body_surface(&surfaces,hit.solid_index,hit.face_index,&texture,&material);
         }
-        scene_weapon_impact_audio_contact(weapon,material_status?-1:(int32_t)material,hit.hit.point);
-        if(material_status){++rf_scene_weapon_impact_audio[3];rf_scene_weapon_impact_audio[8]=(uint32_t)material_status;}
+        if(audio)scene_weapon_impact_audio_contact(weapon,material_status?-1:(int32_t)material,hit.hit.point);
+        if(audio && material_status){++rf_scene_weapon_impact_audio[3];rf_scene_weapon_impact_audio[8]=(uint32_t)material_status;}
     }
+    {uint32_t kind=scene_round_wall_meet(stream,weapon,&hit,material_status?0:material);
+     if(mark)scene_decal_weapon_mark(stream,weapon,delta,hit.hit.point,hit.hit.normal,hit.solid_index,kind);}
     if(visual){++rf_scene_weapon_impact_visual[15];scene_weapon_impact_visual_contact(stream,weapon,&hit);}
     return;
 failed:

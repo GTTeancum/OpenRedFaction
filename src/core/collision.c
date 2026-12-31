@@ -3194,3 +3194,33 @@ uint32_t rf_collision_actor_model_response(rf_collision_actor_general_response *
     }
     return changed;
 }
+
+uint32_t rf_collision_exit_plane(const float plane[4],const float start[3],const float delta[3],float *t)
+{
+    float behind=(float)-((double)plane[0]*start[0]+(double)plane[1]*start[1]+(double)plane[2]*start[2]+plane[3]),along;
+    if(!(behind>=0))return 0;
+    along=(float)((double)delta[0]*plane[0]+(double)delta[1]*plane[1]+(double)delta[2]*plane[2]);
+    if(!(along>=behind) || !(along>0))return 0;
+    *t=(float)((double)behind/along);return 1;
+}
+int rf_collision_exit_faces(const rf_collision_face *faces,uint32_t count,const float start[3],const float delta[3],
+    float *limit,float normal[3],uint32_t *face,uint32_t *found)
+{
+    float low[3],high[3];uint32_t i,k;
+    if((count && !faces) || !start || !delta || !limit || !normal || !found)return RF_RANGE;
+    for(k=0;k<3;k++) {
+        if(!isfinite(start[k]) || !isfinite(delta[k]))return RF_RANGE;
+        low[k]=fminf(start[k],start[k]+delta[k])-.01f;high[k]=fmaxf(start[k],start[k]+delta[k])+.01f;
+    }
+    for(i=0;i<count;i++) {
+        const rf_collision_face *f=faces+i;float t,point[3];uint32_t inside;int status;
+        if(f->filter.property_34>0 || (f->filter.face_flags&4u))continue;
+        for(k=0;k<3 && f->minimum[k]<=high[k] && f->maximum[k]>=low[k];k++){}
+        if(k<3 || !rf_collision_exit_plane(f->plane,start,delta,&t) || !(t<*limit))continue;
+        for(k=0;k<3;k++)point[k]=(float)((double)start[k]+(float)((double)delta[k]*t));
+        status=rf_collision_polygon_contains(f->plane,point,f->vertices,f->count,&inside);if(status)return status;
+        if(!inside)continue;
+        *limit=t;memcpy(normal,f->plane,12);if(face)*face=i;*found=1;
+    }
+    return RF_OK;
+}

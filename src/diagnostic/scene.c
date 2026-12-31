@@ -1189,7 +1189,7 @@ static void scene_piece_wreck_clutter(const rf_clutter_base_owner *);
 static void scene_piece_wreck_class(uint32_t,const float *,const float *,uint32_t);
 /* scene_vclips.inc: clips of vclip.tbl, splashes, bubbles */
 static const rf_particle_animation *scene_vclips_image(uint32_t);
-static void scene_vclips_reset(void);
+static void scene_vclips_reset(scene_stream *);
 static int32_t scene_clip_find(int32_t);
 static uint32_t scene_piece_same(const char *,const char *);
 static int scene_clip_play(scene_stream *,int32_t,const float *,const float *,float,uint32_t,uint32_t);
@@ -1197,6 +1197,12 @@ static uint32_t scene_glass_find(uint32_t);
 static int scene_water_splash(scene_stream *,uint32_t,const float *,float,uint32_t,uint32_t);
 static int scene_water_splash_round(scene_stream *,int32_t,const float *,float,uint32_t);
 static uint32_t scene_water_surface(const scene_stream *,const float *,double *);
+/* scene_round_walls.inc: piercing rounds at walls */
+typedef struct scene_wall_round {int32_t weapon;float *power,way[3],from[3],next[3];uint32_t onward;} scene_wall_round;
+static scene_wall_round *scene_wall_round_now;
+static uint32_t scene_round_wall_meet(scene_stream *,int32_t,const rf_collision_solid_hit *,uint32_t);
+static void scene_steam_leak(scene_stream *,const float *,const float *,const float *);
+static void scene_round_wall_begin(scene_wall_round *,int32_t,float *,const float *);
 /* scene_near_miss.inc: shots let off with a sound */
 static void scene_near_miss_reset(void);
 static void scene_near_miss_tick(uint32_t);
@@ -18373,6 +18379,7 @@ static void scene_remote_hud_counts(uint32_t *ready,uint32_t *pending);
 #include "scene_clutter_precision.inc"
 #include "scene_player_muzzle.inc"
 #include "scene_rail_trail.inc"
+#include "scene_round_walls.inc"
 #include "scene_precision_gameplay.inc"
 #include "scene_handheld_penetration.inc"
 #include "scene_player_rounds.inc"
@@ -20308,7 +20315,8 @@ static int actor_follow_view(void *context,uint32_t frame,const rf_motion_contro
     if(scene_follow_primary){status=scene_apc_primary_tick(stream,frame);if(status){printf("APC_TICK_ERROR %u %d\n",frame,status);return status;}}
     status=scene_player_rounds_tick(stream,frame);if(status)return status;
     scene_player_tracers_tick();if(scene_follow_primary)scene_rail_trail_tick();
-    if(scene_follow_primary){scene_muzzle_flash_tick();scene_vclips_tick(frame);scene_near_miss_tick(frame);}
+    if(scene_follow_primary){scene_muzzle_flash_tick();scene_vclips_tick(frame);scene_near_miss_tick(frame);
+        status=scene_steam_tick(stream,frame);if(status)return status;}
     status=scene_water_actors_tick(stream,frame);if(status)return status;
     if(scene_follow_primary){status=scene_glass_tick(stream,frame);if(status){printf("GLASS_TICK_ERROR %u %d\n",frame,status);return status;}
         status=scene_decals_tick(stream);if(status){printf("DECALS_TICK_ERROR %u %d\n",frame,status);return status;}}
@@ -25905,7 +25913,8 @@ static int scene_miner(const rf_level *level,int32_t uid,const char *meshes_path
     scene_late_load_mark(44,materials);
     status=scene_jeep_gunner_view_resources(stream,tables_path,&archive,&motions,maps,map_count,materials,material_budget);if(status)goto done;
     if(campaign_spawn){scene_pieces_open(tables_path,&archive,maps,map_count);scene_pieces_merge(materials);
-        scene_vclips_open(tables_path,&archive,maps,map_count,materials);}
+        scene_vclips_open(tables_path,&archive,maps,map_count,materials);
+        scene_steam_close();{rf_vpp tables={0};if(tables_path && !rf_vpp_open(&tables,tables_path)){scene_steam_open(geometry,&tables,maps,map_count);rf_vpp_close(&tables);}}}
     if(sink) {
         rf_preview_close(&actor);
         stream->mesh=mesh;stream->materials=materials;stream->bundle=&bundle;
@@ -25923,6 +25932,7 @@ static int scene_miner(const rf_level *level,int32_t uid,const char *meshes_path
                     rf_scene_late_load[7]=campaign_events.items[i].authored->record.uid;
                     if(clip>=0)status=scene_script_explode_effects_open(&effect_tables,maps,map_count,(uint32_t)clip,name);
                 }
+                if(!status)scene_vclips_explosions_open(&effect_tables,maps,map_count);
                 if(!status)scene_late_load_mark(48,materials);
                 if(!status)status=scene_turret_death_effects_open(&effect_tables,maps,map_count);
                 if(!status)scene_robot_death_visual_open(&effect_tables,maps,map_count);
@@ -26222,7 +26232,7 @@ done:
     rf_level_visibility_close(&stream->visibility);
     free(stream->light_scratch_memory);
     scene_glass_close(stream);scene_decals_close();
-    scene_muzzle_flash_close();scene_pieces_close();scene_vclips_close();
+    scene_muzzle_flash_close();scene_pieces_close();scene_vclips_close();scene_steam_close();
     scene_light_regeneration_close(stream);
     rf_lightmap_rgb_close(&stream->light_rgb);free(stream->light_overlay_work);
     rf_visibility_light_storage_close(&stream->light_storage);

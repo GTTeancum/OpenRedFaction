@@ -260,6 +260,7 @@ static int scene_precision_fire(scene_stream *stream,uint32_t frame,
     else {for(i=0;i<3;i++)round.path[i]=forward[i]*100.0f;++rf_scene_precision_rounds[2];}
     if(!rail){status=scene_sniper_penetration_begin(campaign_pistol.piercing_enabled,
         campaign_pistol.piercing_power,round.origin,round.path,&round.sniper);if(status)return status;}
+    if(rail && weapon>=0 && weapon<64)round.sniper.power=scene_tracer_weapons[weapon].power;
     if(rail)scene_rail_trail_fire(stream,weapon,position,round.path);
     if(!r)return scene_precision_step(stream,frame,&round,0,1,&done);
     round.active=1;*r=round;scene_precision_human[r-scene_precision_rounds]=(uint8_t)scene_pass_human();++rf_scene_precision_rounds[0];return RF_OK;
@@ -273,8 +274,12 @@ static int scene_precision_rounds_tick(scene_stream *stream,uint32_t frame)
         if(!r->active || scene_precision_human[i]!=scene_pass_human())continue;
         for(k=0;k<3;k++)length+=r->path[k]*r->path[k];length=sqrtf(length);
         limit=length>0?r->flown_fraction+r->speed*scene_step_seconds/length:1;if(!(limit<1))limit=1;
-        status=scene_precision_step(stream,frame,r,r->flown_fraction,limit,&done);if(status)return status;
-        if(done || limit>=1){r->active=0;++rf_scene_precision_rounds[1];continue;}
+        scene_wall_round wall;uint32_t stopped=0;
+        if(r->rail){status=scene_round_rail_walls(stream,r->weapon,&r->sniper.power,r->origin,r->path,r->flown_fraction,&limit,&stopped);if(status)return status;}
+        else scene_round_wall_begin(&wall,r->weapon,&r->sniper.power,r->path);
+        status=scene_precision_step(stream,frame,r,r->flown_fraction,limit,&done);scene_wall_round_now=NULL;if(status)return status;
+        if(!r->rail && done && scene_round_wall_onward(&wall,r->origin,r->path,&r->sniper)){r->flown_fraction=0;++active;continue;}
+        if(done || stopped || limit>=1){r->active=0;++rf_scene_precision_rounds[1];continue;}
         r->flown_fraction=limit;++active;
     }
     rf_scene_precision_rounds[3]=active;return RF_OK;

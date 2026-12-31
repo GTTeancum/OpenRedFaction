@@ -572,6 +572,15 @@ int rf_weapon_reset(rf_weapon_reset_state *state,int32_t weapon,
  * Caller performs CF5 cover query first. Malformed inputs preserve output.
  * Population, shields, attribution and damage application are separate. */
 int rf_weapon_blast_amount(const float origin[3],const float position[3],float damage,float radius,float *out);
+/* 4c9d30: off metal (material 2), when the angle to the surface is flat enough:
+ * |cos| to its normal at most the weapon's (+Ricochet Angle:, info+280). The new
+ * way strays a little more the steeper it struck. Two draws when it bounces. */
+int rf_round_ricochet(const float velocity[3],const float normal[3],float cosine,rf_random_state *random,
+    float out[3],uint32_t *bounced);
+/* 4c9bf0 after the ricochet: a wall whose far side lies `depth` along the way
+ * (4987b0's .02 included) takes that much of the piercing power; without enough,
+ * nothing is left and 0 returns. */
+uint32_t rf_round_pierce(float *power,float depth);
 /* 4c8840: a shot that reached the player, or the vehicle the player drives, may
  * still pass close by. Only for rounds faster than 100 m/s that are not melee,
  * from further than 3 m. The shooter remembers where the target stood when it was
