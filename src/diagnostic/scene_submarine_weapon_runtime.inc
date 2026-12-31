@@ -74,7 +74,7 @@ static int scene_submarine_homing_sight(void *context,const float start[3],const
     scene_stream *s=context;scene_apc_primary_query query={s,source,driver};
     rf_weapon_flight_contact contact={0};float delta[3];uint32_t i,found=0,liquid=0;int status;
     for(i=0;i<3;i++)delta[i]=end[i]-start[i];
-    status=scene_apc_primary_sweep_all(&query,start,delta,0,0x1004u,&contact,&liquid,&found);if(status)return status;
+    status=scene_apc_primary_sweep_query(&query,start,delta,0,0x1004u,&contact,&liquid,&found);if(status)return status;
     *clear=!found;
     if(found && !liquid && (contact.object&0xffff0000u)==SCENE_ACTOR_ROCKET_OWNER){
         i=contact.object&0xffffu;
@@ -109,6 +109,7 @@ static int scene_submarine_weapon_tick(scene_stream *s,uint32_t frame,uint32_t h
         query.world=s->collision;query.composed=scene_apc_primary_sweep_all;query.context=&composed;
         for(k=0;k<3;k++)end[k]=round->flight.position[k]+round->flight.velocity[k]*fminf(dt,(float)round->flight.remaining);
         status=scene_submarine_projectile_step(round,dt,&query,&round->liquid,0,-1,-1,&event);if(status)return status;
+        status=scene_glass_flight_damage(s,state->definition.damage,round->previous,round->flight.position);if(status)return status;
         status=scene_projectile_trail_update(s,SCENE_TRAIL_SUBMARINE,i,&round->flight,frame);if(status)return status;
         if(event.has_liquid)++rf_scene_submarine_weapon[5];
         if(event.terminal.kind==2)++rf_scene_submarine_weapon[3];

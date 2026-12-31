@@ -98,15 +98,28 @@ static void scene_rail_trail_tick(void)
 }
 /* beam calls, projected polygons submitted, last polygon vertex count, last status */
 uint32_t rf_scene_beam_draws[4];
+/* Four world corners as one textured, vertex-coloured polygon. */
+static int scene_world_quad_draw(scene_stream *stream,rf_scene_particle_sink sink,void *context,const rf_image *image,
+    const rf_particle_billboard_vertex q[4],uint32_t rgba,uint32_t mode)
+{
+    rf_particle_screen_polygon polygon={0};rf_particle_draw_vertex vertices[12];
+    rf_particle_vertex_environment e={0};rf_particle_render_environment re={1,1,0,2};rf_particle_render_states states={0};
+    uint32_t k;int status=rf_particle_world_quad(&stream->particle_camera,q,&polygon);
+    rf_scene_beam_draws[2]=polygon.count;rf_scene_beam_draws[3]=(uint32_t)status;
+    if(status || !polygon.count)return status;
+    ++rf_scene_beam_draws[1];
+    status=rf_particle_render_decode(mode,&re,&states);if(status)return status;
+    e.rgba=rgba;e.vertex_color=states.vertex_color;e.vertex_alpha=states.vertex_alpha;
+    e.depth_scale=e.reciprocal_scale=stream->particle_camera.view.scale[2];e.uv_scale[0]=e.uv_scale[1]=1;
+    for(k=0;k<polygon.count;k++){status=rf_particle_vertex_encode(&e,polygon.vertices+k,vertices+k);if(status)return status;}
+    return sink(context,vertices,polygon.count,image,mode);
+}
 /* One camera-facing textured streak from start to end. Port geometry: the
  * volume-light beam (555b80) and stretched particles (558e30) both collapse
  * when the axis runs along the view, as a shot leaving the player's gun does. */
 static int scene_beam_draw(scene_stream *stream,rf_scene_particle_sink sink,void *context,const rf_image *image,
     const float start[3],const float end[3],float width,uint32_t rgba,uint32_t mode)
 {
-    rf_particle_screen_polygon polygon={0};rf_particle_draw_vertex vertices[12];
-    rf_particle_vertex_environment e={0};rf_particle_render_environment re={1,1,0,2};rf_particle_render_states states={0};
-    uint32_t k;int status;
     ++rf_scene_beam_draws[0];
     {   /* Corners offset by half the width along cross(axis, view ray): the quad
          * faces the camera whatever the axis. u runs across, v along the streak. */
@@ -119,16 +132,8 @@ static int scene_beam_draw(scene_stream *stream,rf_scene_particle_sink sink,void
         for(j=0;j<3;j++)side[j]*=width*.5f/length;
         for(j=0;j<3;j++){q[0].position[j]=start[j]-side[j];q[1].position[j]=start[j]+side[j];q[2].position[j]=end[j]+side[j];q[3].position[j]=end[j]-side[j];}
         q[0].uv[0]=0;q[0].uv[1]=1;q[1].uv[0]=1;q[1].uv[1]=1;q[2].uv[0]=1;q[2].uv[1]=0;q[3].uv[0]=0;q[3].uv[1]=0;
-        status=rf_particle_world_quad(&stream->particle_camera,q,&polygon);
+        return scene_world_quad_draw(stream,sink,context,image,q,rgba,mode);
     }
-    rf_scene_beam_draws[2]=polygon.count;rf_scene_beam_draws[3]=(uint32_t)status;
-    if(status || !polygon.count)return status;
-    ++rf_scene_beam_draws[1];
-    status=rf_particle_render_decode(mode,&re,&states);if(status)return status;
-    e.rgba=rgba;e.vertex_color=states.vertex_color;e.vertex_alpha=states.vertex_alpha;
-    e.depth_scale=e.reciprocal_scale=stream->particle_camera.view.scale[2];e.uv_scale[0]=e.uv_scale[1]=1;
-    for(k=0;k<polygon.count;k++){status=rf_particle_vertex_encode(&e,polygon.vertices+k,vertices+k);if(status)return status;}
-    return sink(context,vertices,polygon.count,image,mode);
 }
 static int scene_rail_trail_draw(scene_stream *stream,rf_scene_particle_sink sink,void *context)
 {

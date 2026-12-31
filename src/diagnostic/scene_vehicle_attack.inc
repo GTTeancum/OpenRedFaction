@@ -286,6 +286,7 @@ static int scene_vehicle_attack_tick(scene_stream *s,uint32_t frame)
             memcpy(round->previous,round->flight.position,12);
             for(uint32_t j=0;j<3;j++)end[j]=round->flight.position[j]+round->flight.velocity[j]*fminf(scene_step_seconds,(float)round->flight.remaining);
             status=rf_weapon_flight_step(&round->flight,scene_step_seconds,scene_apc_primary_sweep,&query,&event);if(status)return status;
+            status=scene_glass_flight_damage(s,scene_vehicle_attack_primary.damage,round->previous,round->flight.position);if(status)return status;
             if(event.kind==1){scene_apc_primary_round direct={0};direct.source=a->handle;direct.driver=UINT32_MAX;
                 direct.damage=scene_vehicle_attack_primary.damage;direct.kind=scene_vehicle_attack_primary.damage_kind;
                 status=scene_apc_primary_damage(s,frame,&direct,&event.contact,round->previous,end);if(status)return status;++rf_scene_vehicle_attack[5];}

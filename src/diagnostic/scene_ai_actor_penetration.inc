@@ -125,6 +125,7 @@ static int scene_ai_actor_penetration_fire(scene_stream *stream,uint32_t frame,
         state->cursor=flown;
         for(i=0;i<3;i++){state->start[i]=start[i]+delta[i]*flown;state->delta[i]=end[i]-state->start[i];}
     }
+    float glassed=flown; /* panes are met once, whatever the number of actor passes */
     for(;;) {
         scene_ai_actor_ray_selection actor;rf_weapon_flight_contact vehicle_contact;
         uint32_t handle,vehicle_hit=0,blocked=0,more=0,pending=0;
@@ -152,11 +153,15 @@ static int scene_ai_actor_penetration_fire(scene_stream *stream,uint32_t frame,
             status=campaign_clutter_enemy_fire_contact(stream,start,delta,fraction,
                 damage,shot->kind,0,&consumed,&contact_fraction);if(status)return status;
             if(contact_fraction>=0)scene_npc_bullet_impact_ray(shot->weapon,-1,start,delta,contact_fraction);
+            {float reach=consumed && contact_fraction>=0?contact_fraction:glassed;
+             if(reach>glassed){status=scene_glass_shot(stream,shot->weapon,start,delta,glassed,reach,0);if(status)return status;glassed=reach;}}
             if(consumed)return RF_OK;
         }
-        {scene_npc_bullet_contact contact;
+        {scene_npc_bullet_contact contact;float reach;
             status=combat_enemy_fragment_shot_contact(stream,start,delta,fraction,damage,&blocked,&contact);if(status)return status;
             scene_npc_bullet_impact_stop(stream,shot->weapon,start,delta,&contact);
+            reach=blocked && contact.kind?fminf(fraction,contact.limit):fraction;
+            if(reach>glassed){status=scene_glass_shot(stream,shot->weapon,start,delta,glassed,reach,0);if(status)return status;glassed=reach;}
         }
         if(blocked){++rf_scene_enemy_spread[4];return RF_OK;}
         if(pending){*done=0;return RF_OK;}

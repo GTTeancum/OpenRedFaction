@@ -153,6 +153,14 @@ typedef struct rf_geometry_movers {
 int rf_geometry_movers_open(const rf_level *level,uint32_t budget,rf_geometry_movers *result);
 void rf_geometry_movers_close(rf_geometry_movers *movers);
 int rf_geometry_vertex(const rf_geometry *geometry, uint32_t index, float position[3]);
+/* Serialized life of a detail room (+34 set, +36 positive): a breakable pane.
+ * Zero for every other room. */
+float rf_geometry_room_life(const rf_geometry *geometry,uint32_t room);
+/* Panes that have broken (4921f0 takes their faces out of the solid). Borrowed
+ * byte per room for one level geometry; the face walkers that draw or collect
+ * that geometry skip marked rooms. NULL clears. */
+void rf_geometry_broken_rooms_set(const rf_geometry *geometry,const uint8_t *rooms);
+int rf_geometry_room_broken(const rf_geometry *geometry,uint32_t room);
 int rf_geometry_texture_name(const rf_geometry *geometry, uint32_t index, char *name, uint32_t capacity);
 /* Decode an existing retained v180 mapping on demand with original image0
  * fallback. No allocation or persistent decoded table. Entire record must lie

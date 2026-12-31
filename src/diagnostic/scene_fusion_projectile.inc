@@ -61,7 +61,9 @@ static int scene_fusion_projectile_tick_owned(scene_stream *stream,uint32_t fram
         if(!shot->flight.active)continue;
         /* Two-player: the second human's shots fly in its own pass. */
         if(scene_player2_live && (shot->source==scene_human_handle[1])==!!scene_follow_primary)continue;
+        float flown_from[3];memcpy(flown_from,shot->flight.position,12);
         status=rf_weapon_flight_step_liquid(&shot->flight,1.f/60,&shot->liquid,&policy,scene_ai_projectile_sweep,&query,&movement);if(status)return status;
+        status=scene_glass_flight(stream,campaign_fusion_id,flown_from,shot->flight.position);if(status)return status;
         if(movement.has_liquid){combat_sound("Medium Water Splash",movement.liquid_contact.hit.point);scene_ripple_start(stream,movement.liquid_contact.hit.point,frame,0);}
         if(movement.terminal.kind==2)++rf_scene_fusion_projectiles[2];
         if(movement.terminal.kind==1){

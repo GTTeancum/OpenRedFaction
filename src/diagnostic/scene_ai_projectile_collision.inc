@@ -10,7 +10,7 @@ static int scene_ai_projectile_sweep(void *context,const float *start,const floa
 {
     scene_ai_projectile_query *q=context;scene_stream *s=q->stream;rf_geometry_world_sweep_hit hit;
     rf_geomod_registry_hit piece;uint32_t i,found;int status;
-    status=rf_geometry_collision_world_sweep_liquid(s->collision,flags,start,delta,radius,1,&hit,matched,liquid);if(status)return status;
+    status=rf_geometry_collision_world_sweep_liquid(s->collision,flags|0x400u,start,delta,radius,1,&hit,matched,liquid);if(status)return status;
     if(*matched){out->hit=hit.hit;out->room=hit.room;out->face=hit.face;out->object=UINT32_MAX;}
     for(i=0;i<campaign_movers.count;i++){
         const rf_collision_solid_view *solid=campaign_movers.views+i;rf_collision_sweep_room_hit local;rf_collision_ray_hit world;

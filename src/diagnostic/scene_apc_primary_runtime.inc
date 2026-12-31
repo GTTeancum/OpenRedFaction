@@ -69,7 +69,7 @@ static int scene_apc_primary_damage(scene_stream *stream,uint32_t frame,const sc
  * handle. The original service has only one exclusion; retaining BOTH host
  * and launch-time driver prevents self hits even after the driver exits. */
 typedef struct scene_apc_primary_query {scene_stream *stream;uint32_t source,driver;} scene_apc_primary_query;
-static int scene_apc_primary_sweep_all(void *context,const float *start,const float *delta,float radius,uint32_t flags,
+static int scene_apc_primary_sweep_query(void *context,const float *start,const float *delta,float radius,uint32_t flags,
     rf_weapon_flight_contact *out,uint32_t *liquid,uint32_t *matched)
 {
     scene_apc_primary_query *q=context;scene_stream *s=q->stream;rf_geometry_world_sweep_hit hit;
@@ -106,6 +106,10 @@ static int scene_apc_primary_sweep_all(void *context,const float *start,const fl
     status=scene_driller_projectile_compose(q->source,start,delta,radius,out,liquid,matched);if(status)return status;
     return scene_clutter_projectile_compose(q->source,start,delta,radius,out,liquid,matched);
 }
+/* 0x400: intact panes let weapons through (4c4c64); scene_glass.inc takes the damage. */
+static int scene_apc_primary_sweep_all(void *context,const float *start,const float *delta,float radius,uint32_t flags,
+    rf_weapon_flight_contact *out,uint32_t *liquid,uint32_t *matched)
+{return scene_apc_primary_sweep_query(context,start,delta,radius,flags|0x400u,out,liquid,matched);}
 static int scene_apc_primary_sweep(void *context,const float *start,const float *delta,float radius,
     rf_weapon_flight_contact *contact,uint32_t *matched)
 {
@@ -135,6 +139,7 @@ static int scene_apc_primary_tick(scene_stream *stream,uint32_t frame)
         for(k=0;k<3;k++)end[k]=round->flight.position[k]+round->flight.velocity[k]*fminf(dt,(float)round->flight.remaining);
         query.stream=stream;query.source=round->source;query.driver=round->driver;
         status=rf_weapon_flight_step(&round->flight,dt,scene_apc_primary_sweep,&query,&event);if(status)return status;
+        status=scene_glass_flight_damage(stream,round->damage,round->previous,round->flight.position);if(status)return status;
         if(event.kind==1){++rf_scene_apc_primary[2];status=scene_apc_primary_damage(stream,frame,round,&event.contact,round->previous,end);if(status)return status;}
         else if(event.kind==2)++rf_scene_apc_primary[3];
         if(round->flight.active)++rf_scene_apc_primary[4];

@@ -17,6 +17,7 @@ SRCS += $(PROJECT_ROOT)/src/core/geomod_campaign_room.c
 SRCS += $(PROJECT_ROOT)/src/core/geomod_piece_bank.c
 SRCS += $(PROJECT_ROOT)/src/core/geomod_subdivide.c
 SRCS += $(PROJECT_ROOT)/src/core/debris_audio.c
+SRCS += $(PROJECT_ROOT)/src/core/glass.c
 SRCS += $(PROJECT_ROOT)/src/core/collision_composition.c
 SRCS += $(PROJECT_ROOT)/src/core/geomod_publication.c
 SRCS += $(PROJECT_ROOT)/src/core/geomod_authored_post.c

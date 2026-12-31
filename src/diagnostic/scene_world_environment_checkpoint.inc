@@ -9,7 +9,9 @@
  * support-point velocity only when needed. RFEN8 adds applied monitor camera lists, selection,
  * remaining cycle ticks and sticky continuous state, with an explicit support-point presence word.
  * RFEN9 appends a32-byte section-bound sky owner after the monitor extension.
- * Current output always uses explicit support/monitor records; RFEN1-8 remain readable.
+ * RFEN10 appends, only while panes are broken, their room indices and the count
+ * (494950 saves the same list); a level without broken glass still writes RFEN9.
+ * Current output always uses explicit support/monitor records; RFEN1-9 remain readable.
  * No handles, absolute clocks or images are serialized.
  * Queued level handoffs are not admitted; other presentation state is separate. */
 enum {SCENE_ENV_HEADER=80,SCENE_ENV_ROW=16,SCENE_ENV_NAV_ROW=8,
@@ -176,7 +178,7 @@ static int scene_environment_monitor_cycles_decode(const unsigned char *p,uint32
 static inline int scene_world_environment_encode(const unsigned char identity[32],int32_t now,void *out,uint32_t capacity,uint32_t *written)
 {
     unsigned char *p=out;uint32_t i,j,bytes,nav_count=0,support_uid=0,support_point_present=0,tail_bytes,tail_offset;
-    uint32_t monitor_bytes=SCENE_ENV_MONITOR_CYCLE_HEADER,version=9;
+    uint32_t monitor_bytes=SCENE_ENV_MONITOR_CYCLE_HEADER,version=9,glass=scene_glass_checkpoint_count(),glass_bytes=glass?glass*4+4:0;
     rf_scene_skybox_state skybox;
     float support_point_velocity[3]={0};uint64_t required;int32_t blackout_remaining=0;int status;
     if(!identity||!out||!written||campaign_forces.count>SCENE_ENV_FORCE_MAX||
@@ -217,9 +219,10 @@ static inline int scene_world_environment_encode(const unsigned char identity[32
     required=SCENE_ENV_HEADER+(uint64_t)campaign_forces.count*SCENE_ENV_ROW+
         (uint64_t)nav_count*SCENE_ENV_NAV_ROW+RF_CUTSCENE_CHECKPOINT_BYTES+SCENE_ENV_FORM_BYTES+
         SCENE_ENV_MONITOR_HEADER+(uint64_t)campaign_monitor_count*SCENE_ENV_MONITOR_ROW+tail_bytes;
-    if(required>capacity||required>UINT32_MAX)return RF_RANGE;bytes=(uint32_t)required;
+    if(required+glass_bytes>capacity||required+glass_bytes>UINT32_MAX)return RF_RANGE;bytes=(uint32_t)required;
+    if(glass)version=10;
     tail_offset=bytes-tail_bytes;
-    memset(p,0,bytes);memcpy(p,"RFEN",4);scene_history_put(p+4,version);scene_history_put(p+8,bytes);
+    memset(p,0,bytes+glass_bytes);memcpy(p,"RFEN",4);scene_history_put(p+4,version);scene_history_put(p+8,bytes+glass_bytes);
     scene_history_put(p+16,campaign_forces.count);scene_history_put(p+20,nav_count);memcpy(p+24,identity,32);
     if(campaign_blackout_deadline>=0){
         if(!(campaign_blackout_fade&SCENE_BLACKOUT_HOLD)){status=rf_timer_remaining(campaign_blackout_deadline,now,&blackout_remaining);if(status)return status;}
@@ -276,23 +279,29 @@ static inline int scene_world_environment_encode(const unsigned char identity[32
             combat_frame==UINT32_MAX?0:combat_frame);
     }
     scene_environment_skybox_encode(p+bytes-SCENE_ENV_SKYBOX_BYTES,&skybox);
-    scene_history_put(p+12,scene_history_hash(p,bytes));*written=bytes;return RF_OK;
+    for(i=0;i<glass;i++)scene_history_put(p+bytes+i*4,scene_glass_checkpoint_room(i));
+    if(glass)scene_history_put(p+bytes+glass*4,glass);
+    bytes+=glass_bytes;scene_history_put(p+12,scene_history_hash(p,bytes));*written=bytes;return RF_OK;
 }
 static inline void scene_world_environment_close_storage(scene_world_environment_stage **s,const rf_prepare_storage *provider)
-{if(s){(void)rf_prepare_storage_release(provider,NULL,NULL,*s,RF_OK);*s=NULL;}}
+{if(s){if(*s)scene_glass_checkpoint_close();(void)rf_prepare_storage_release(provider,NULL,NULL,*s,RF_OK);*s=NULL;}}
 static inline void scene_world_environment_close(scene_world_environment_stage **s)
 {scene_world_environment_close_storage(s,NULL);}
 static inline int scene_world_environment_prepare_storage_accounted(const unsigned char identity[32],int32_t now,const void *data,uint32_t bytes,
     uint32_t budget,scene_world_environment_stage **out,const rf_prepare_memory *memory,const rf_prepare_storage *provider)
 {
     const unsigned char *p=data;scene_world_environment_stage *s;uint32_t count,nav_count,version,i,j,k,tail_bytes,tail_offset;
-    uint32_t saved_monitor_count=0;
+    uint32_t saved_monitor_count=0,glass=0;const unsigned char *glass_rows=NULL;
     uint64_t cost;int status=RF_OK;
     if(!identity||!data||!out||*out)return RF_RANGE;
     if(rf_scene_level_transition.pending)return RF_NOT_FOUND;
     if(bytes<80||memcmp(p,"RFEN",4)||scene_history_word(p+8)!=bytes||
        scene_history_word(p+12)!=scene_history_hash(p,bytes)||memcmp(p+24,identity,32))return RF_FORMAT;
-    version=scene_history_word(p+4);if(version<1||version>9)return RF_FORMAT;
+    version=scene_history_word(p+4);if(version<1||version>10)return RF_FORMAT;
+    if(version==10){ /* strip the pane list; everything before it is RFEN9 */
+        glass=scene_history_word(p+bytes-4);if(!glass||glass>(bytes-80)/4-1)return RF_FORMAT;
+        bytes-=glass*4+4;glass_rows=p+bytes;version=9;
+    }
     if((version<3&&(scene_history_word(p+72)||scene_history_word(p+76)))||(scene_history_word(p+72)&65535u)>30001||(scene_history_word(p+72)>>20)>300||
        (scene_history_word(p+72)&&!(scene_history_word(p+72)&65535u))||
        scene_history_word(p+76)==UINT32_MAX)return RF_FORMAT;
@@ -427,6 +436,10 @@ static inline int scene_world_environment_prepare_storage_accounted(const unsign
         memcpy(&e->before,&campaign_navigation.nodes[e->slot].candidate.radius,4);
         if(e->after!=0&&e->after!=e->baseline){status=RF_FORMAT;goto fail;}
     }
+    {uint32_t *rooms=glass?malloc((size_t)glass*4):NULL;
+     if(glass&&!rooms){status=RF_IO;goto fail;}
+     for(i=0;i<glass;i++)rooms[i]=scene_history_word(glass_rows+i*4);
+     status=scene_glass_checkpoint_prepare(rooms,glass);free(rooms);if(status)goto fail;}
     *out=s;return RF_OK;
 fail:(void)rf_prepare_storage_release(provider,NULL,NULL,s,RF_OK);return status;
 }
@@ -474,7 +487,7 @@ static inline void scene_world_environment_finish(const scene_world_environment_
 {rf_scene_skybox_restore(&s->skybox_next,campaign_blackout_now);}
 static inline void scene_world_environment_assign(const scene_world_environment_stage *s)
 {
-    uint32_t i;scene_gravity=s->next;
+    uint32_t i;scene_gravity=s->next;scene_glass_checkpoint_assign();
     for(i=0;i<s->count;i++){s->owner[s->rows[i].slot].active=s->rows[i].active;s->owner[s->rows[i].slot].strength=s->rows[i].strength;}
     for(i=0;i<s->nav_count;i++){
         const scene_environment_nav_entry *e=scene_environment_nav_rows((scene_world_environment_stage *)s)+i;

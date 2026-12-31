@@ -169,6 +169,7 @@ static int generate_source(rf_preview_mesh *mesh, const rf_geometry *g, const rf
         /* Authored sky uses its own centered pre-world camera; collision and
          * mover geometry retain their original ownership and transforms. */
         if(!generated && !origin && face.room<g->rooms && g->data[g->room_offsets[face.room]+28])continue;
+        if(!generated && !origin && rf_geometry_room_broken(g,face.room))continue; /* 4921f0 */
         /* Primary room IDs are file-order visibility indices. Detail rooms are
          * not independently traversed: retain them until parent eligibility is
          * explicitly bound. Unknown-room faces and movers also remain visible. */

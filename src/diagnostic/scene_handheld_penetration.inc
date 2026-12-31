@@ -36,6 +36,7 @@ static int scene_handheld_penetration_fire(scene_stream *stream,uint32_t frame,
         state->cursor=flown;
         for(i=0;i<3;i++){state->start[i]=position[i]+delta[i]*flown;state->delta[i]=end[i]-state->start[i];}
     }
+    float glassed=flown; /* panes are met once, whatever the number of actor passes */
     for(;;) {
         scene_npc_shield_candidate shield_candidate={0};scene_npc_body_contact body_contact={0};
         scene_clutter_precision_contact prop={UINT32_MAX,UINT32_MAX,1};
@@ -109,6 +110,8 @@ static int scene_handheld_penetration_fire(scene_stream *stream,uint32_t frame,
             ++rf_scene_detached_hitscan[0];
             status=scene_detached_sources_sweep(stream,0x460,position,delta,0,nearest,&hit,&matched);
             rf_scene_detached_hitscan[6]=(uint32_t)status;if(status)return status;
+            {float reach=fminf(limit,matched?fminf(nearest,hit.piece.hit.fraction):nearest);
+             if(reach>glassed){status=scene_glass_shot(stream,shot->weapon,position,delta,glassed,reach,0);if(status)return status;glassed=reach;}}
             /* Flying round: only a contact this step reaches is taken now. */
             if(limit<1) {
                 float contact=(target!=UINT32_MAX || vehicle_selected || prop.slot!=UINT32_MAX)?nearest:1,from[3],to[3];

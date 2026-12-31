@@ -1152,6 +1152,17 @@ static void scene_player_rocket_lock_cancel(scene_stream *,uint32_t);
 static void scene_player_rocket_lock_reset(scene_stream *,uint32_t);
 static uint32_t scene_player_rocket_lock_save_pending(const scene_stream *);
 static int scene_player_room_locate(scene_stream *,uint32_t,const float *,rf_collision_room_location *);
+/* scene_glass.inc: breakable panes met by shots, projectiles and blasts. */
+static int scene_glass_shot(scene_stream *,int32_t,const float *,const float *,float,float,uint32_t);
+static int scene_glass_flight(scene_stream *,int32_t,const float *,const float *);
+static int scene_glass_flight_damage(scene_stream *,float,const float *,const float *);
+static int scene_glass_blast(scene_stream *,const float *,float,float);
+static int scene_glass_tick(scene_stream *,uint32_t);
+static uint32_t scene_glass_checkpoint_count(void);
+static uint32_t scene_glass_checkpoint_room(uint32_t);
+static int scene_glass_checkpoint_prepare(const uint32_t *,uint32_t);
+static void scene_glass_checkpoint_assign(void);
+static void scene_glass_checkpoint_close(void);
 static int scene_driller_damage_source(uint32_t,uint32_t *);
 #define SCENE_DRILLER_PROJECTILE_OWNER 0x08000000u
 #define SCENE_TURRET_PROJECTILE_OWNER 0x04000000u
@@ -13643,6 +13654,7 @@ static int scene_npc_round_step(scene_stream *stream,uint32_t frame,scene_npc_ro
                     shot_damage,definition?definition->damage_kind:0,r->penetrates_world,&consumed,&contact_fraction);if(status)return scene_enemy_failure(status,__LINE__,frame,i);
                 if(pistol_shot.active && !scene_ai_pistol_contact_live(&pistol_shot,&pistol_contact))goto round_done;
                 if(contact_fraction>=0)scene_npc_bullet_impact_ray(weapon,-1,impact_start,spread_ray,contact_fraction);
+                if(consumed && contact_fraction>=0){status=scene_glass_shot(stream,weapon,impact_start,spread_ray,0,contact_fraction,r->penetrates_world);if(status)return scene_enemy_failure(status,__LINE__,frame,i);}
                 if(pistol_shot.active && !scene_ai_pistol_contact_live(&pistol_shot,&pistol_contact))goto round_done;
                 if(consumed)goto round_done;
             }
@@ -13651,7 +13663,9 @@ static int scene_npc_round_step(scene_stream *stream,uint32_t frame,scene_npc_ro
                 status=combat_enemy_fragment_shot_contact(stream,impact_start,spread_ray,fraction,shot_damage,&blocked,&contact);if(status)return scene_enemy_failure(status,__LINE__,frame,i);
                 if(pistol_shot.active && !scene_ai_pistol_contact_live(&pistol_shot,&pistol_contact))goto round_done;
                 scene_npc_bullet_impact_stop(stream,weapon,impact_start,spread_ray,&contact);
+                status=scene_glass_shot(stream,weapon,impact_start,spread_ray,0,blocked && contact.kind?fminf(fraction,contact.limit):fraction,0);if(status)return scene_enemy_failure(status,__LINE__,frame,i);
                 if(pistol_shot.active && !scene_ai_pistol_contact_live(&pistol_shot,&pistol_contact))goto round_done;}
+            else {status=scene_glass_shot(stream,weapon,impact_start,spread_ray,0,fraction,1);if(status)return scene_enemy_failure(status,__LINE__,frame,i);}
             if(blocked){++rf_scene_enemy_spread[4];goto round_done;}
             if(pending){*done=0;return RF_OK;}
             if(vehicle_hit){uint32_t handled=0;float applied=0;
@@ -16451,6 +16465,10 @@ static int scene_rocket_sweep(void *context,const float start[3],const float del
     if(*matched && (out->object&0xffff0000u)==SCENE_MOVER_ROCKET_OWNER)++rf_scene_rocket_contacts[2];
     return RF_OK;
 }
+/* 0x400: intact panes let weapons through (4c4c64); scene_glass.inc takes the damage. */
+static int scene_rocket_flight_sweep(void *context,const float start[3],const float delta[3],float radius,uint32_t query_flags,
+    rf_weapon_flight_contact *out,uint32_t *is_liquid,uint32_t *matched)
+{return scene_rocket_sweep(context,start,delta,radius,query_flags|0x400u,out,is_liquid,matched);}
 /* DEV integration: recovered chunk/count/launch helpers with provisional
  * point-sweep bounce, spin and recovered age/fade; sound/material parity remains open. */
 static int scene_debris_room_query(void *context,const float point[3],uint32_t *room)
@@ -17695,6 +17713,7 @@ static int scene_explosion_blast_source_policy(scene_stream *s,uint32_t frame,co
     float seconds=(float)frame/60;uint32_t i,bits,rocket=source!=UINT32_MAX;int status;
     uint64_t epoch=pool_epoch?*pool_epoch:0,death_hint_epoch=scene_robot_death_epoch;
     if(rocket)++rf_scene_rocket_blast[0];if(damage<=0 || radius<=.1f)return RF_OK;
+    status=scene_glass_blast(s,origin,radius,damage);if(status)return status;
     status=scene_driller_blast(s,frame,origin,damage,radius,source,kind);if(status)return status;
     if(pool_epoch && epoch!=*pool_epoch)return RF_OK;
     status=scene_passive_vehicle_blast(s,frame,origin,damage,radius,source,kind,pool_epoch,epoch);if(status)return status;
@@ -18032,9 +18051,10 @@ flights:
         rf_weapon_flight_liquid_policy policy={0,0,-1,-1};
         status=scene_player_rocket_lock_guide(s,i);rf_scene_rocket_lock[11]=(uint32_t)status;if(status)return status;
         float flown_from[3];memcpy(flown_from,s->rockets[i].position,12);
-        status=rf_weapon_flight_step_liquid(s->rockets+i,1.f/60,s->rocket_liquid+i,&policy,scene_rocket_sweep,s,&movement);
+        status=rf_weapon_flight_step_liquid(s->rockets+i,1.f/60,s->rocket_liquid+i,&policy,scene_rocket_flight_sweep,s,&movement);
         if(status){scene_projectile_flight_audio_stop(SCENE_FLIGHT_AUDIO_PLAYER_ROCKET,i);return status;}
         status=scene_trigger_shot(s,frame,flown_from,s->rockets[i].position);if(status)return status;
+        status=scene_glass_flight(s,campaign_rocket_id,flown_from,s->rockets[i].position);if(status)return status;
         scene_projectile_flight_audio_step(SCENE_FLIGHT_AUDIO_PLAYER_ROCKET,i,s->rockets[i].active,s->rockets[i].position);
         status=scene_projectile_trail_update(s,SCENE_TRAIL_PLAYER_ROCKET,i,s->rockets+i,frame);if(status)return status;
         event=movement.terminal;
@@ -18404,6 +18424,8 @@ static int scene_player_round_step(scene_stream *stream,uint32_t frame,scene_pla
         ++rf_scene_detached_hitscan[0];
         status=scene_detached_sources_sweep(stream,0x460,position,delta,0,nearest,&hit,&matched);
         rf_scene_detached_hitscan[6]=(uint32_t)status;if(status)return scene_player_failure_return(status,__LINE__,frame);
+        {float reach=fminf(limit,matched?fminf(nearest,hit.piece.hit.fraction):nearest); /* panes up to the first contact */
+         status=scene_glass_shot(stream,body_shot.weapon,position,delta,0,reach,0);if(status)return scene_player_failure_return(status,__LINE__,frame);}
         /* Flying round: act only on a contact this step reaches (selection has
          * no side effects); otherwise the round keeps flying. */
         if(limit<1) {
@@ -20211,6 +20233,7 @@ static int actor_follow_view(void *context,uint32_t frame,const rf_motion_contro
     if(scene_follow_primary){status=scene_apc_primary_tick(stream,frame);if(status){printf("APC_TICK_ERROR %u %d\n",frame,status);return status;}}
     status=scene_player_rounds_tick(stream,frame);if(status)return status;
     scene_player_tracers_tick();if(scene_follow_primary)scene_rail_trail_tick();
+    if(scene_follow_primary){status=scene_glass_tick(stream,frame);if(status){printf("GLASS_TICK_ERROR %u %d\n",frame,status);return status;}}
     scene_lighting_stage_cache_tick(0);
     if(scene_follow_primary || scene_player2_live){status=scene_npc_rounds_tick(stream,frame);if(status)return status;}
     if(scene_follow_primary){status=scene_snake_fall_tick(frame);if(status)return status;}
@@ -22787,6 +22810,7 @@ static int scene_weapon_submit(void *context,uint32_t model,const rf_weapon_hand
 }
 #include "scene_human_draw.inc"
 #include "scene_remote_gameplay.inc"
+#include "scene_glass.inc"
 #include "scene_npc_fear.inc"
 #include "scene_security_camera.inc"
 #include "scene_remote_checkpoint.inc"
@@ -23741,6 +23765,7 @@ int rf_scene_draw_particles(rf_scene_particle_sink sink,void *context)
     if(campaign_spawn){status=scene_play_vclip_draw(stream,sink,context);if(status)goto done;}
     for(room=0;room<stream->visibility.state.visible_count;room++) {
         uint32_t count=0;
+        status=scene_glass_draw(stream,stream->visibility.state.order[room],sink,context);if(status)goto done;
         status=rf_level_particles_queue_room(&stream->particles,stream->visibility.state.order[room]+1,
             &stream->particle_camera.frustum,scene_rocket_trail_lookup,stream,workspace->records,2048,&count);if(status)goto done;
         row[1]+=count;
@@ -25910,6 +25935,8 @@ static int scene_miner(const rf_level *level,int32_t uid,const char *meshes_path
             if(scene_two_players()){placement.secondary_select=scene_player2_select;placement.secondary_context=stream;placement.secondary_model=&scene_human_second_view;}
         }
         stream->capacity=(uint32_t)capacity;stream->sink=sink;stream->context=context;stream->collision=collision;
+        /* The level's own collision is only borrowed const by its readers. */
+        if(campaign_spawn){status=scene_glass_open(stream,geometry,(rf_geometry_collision_world *)collision,maps,map_count);if(status)goto done;}
         scene_late_load_mark(60,materials);
         if(terrain_ui.stream) {
             rf_vpp identity_sources[9];
@@ -26097,6 +26124,7 @@ done:
     scene_hearing_view_set(NULL); /* the stream and its room flags go away; the next rendered frame sets it again */
     rf_level_visibility_close(&stream->visibility);
     free(stream->light_scratch_memory);
+    scene_glass_close(stream);
     scene_light_regeneration_close(stream);
     rf_lightmap_rgb_close(&stream->light_rgb);free(stream->light_overlay_work);
     rf_visibility_light_storage_close(&stream->light_storage);

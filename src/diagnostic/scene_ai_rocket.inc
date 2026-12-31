@@ -133,7 +133,9 @@ static int scene_ai_rocket_tick_inner(scene_stream *stream,uint32_t frame)
         rf_weapon_flight_liquid_policy policy={0,0,-1,-1};scene_ai_projectile_query query={stream,shot->source};
         if(!shot->flight.active)continue;
         if(!definition)return RF_RANGE;
+        float flown_from[3];memcpy(flown_from,shot->flight.position,12);
         status=rf_weapon_flight_step_liquid(&shot->flight,1.f/60,&shot->liquid,&policy,scene_ai_projectile_sweep,&query,&move);
+        if(!status)status=scene_glass_flight(stream,shot->weapon,flown_from,shot->flight.position);
         if(status){scene_projectile_flight_audio_stop(SCENE_FLIGHT_AUDIO_NPC_ROCKET,i);return status;}
         scene_projectile_flight_audio_step(SCENE_FLIGHT_AUDIO_NPC_ROCKET,i,
             shot->flight.active && (definition==&campaign_rocket || definition==&campaign_drone_missile),shot->flight.position);

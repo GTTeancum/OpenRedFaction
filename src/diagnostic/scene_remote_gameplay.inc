@@ -105,7 +105,7 @@ static int scene_remote_tick(scene_stream *s,uint32_t frame)
             status=scene_remote_host(s,scene_remote_host_tags[i],charge->host,&host);if(status)return status;
             status=rf_remote_charge_update_host(charge,&host,&action);if(status)return status;
             if(action==3){++rf_scene_remote[6];continue;}}
-        status=rf_remote_charge_step(charge,1.f/60,scene_gravity.vector,scene_grenade_sweep,s,&event);if(status)return status;
+        status=rf_remote_charge_step(charge,1.f/60,scene_gravity.vector,scene_remote_charge_sweep,s,&event);if(status)return status;
         if(event.attached && (event.contact.object&0xffff0000u)==SCENE_ACTOR_ROCKET_OWNER){
             uint32_t index=event.contact.object&0xffffu,consumed;
             if(index>=campaign_npc_body_count)return RF_RANGE;

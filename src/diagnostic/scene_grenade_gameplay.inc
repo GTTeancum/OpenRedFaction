@@ -21,12 +21,12 @@ uint32_t rf_scene_grenades[8];
  * then settled ticks, new settlements, detonations while resting, last settle frame.
  * Floats are stored as raw words; diagnosis only, no flight-policy changes. */
 uint32_t rf_scene_grenade_contact_trace[20];
-static int scene_grenade_sweep(void *context,const float start[3],const float delta[3],
-    float radius,rf_weapon_flight_contact *contact,uint32_t *matched)
+static int scene_thrown_sweep(void *context,const float start[3],const float delta[3],
+    float radius,uint32_t glass,rf_weapon_flight_contact *contact,uint32_t *matched)
 {
     uint32_t liquid=0;
     /* No liquid entry query bit: grenades retain gravity and cross water for now. */
-    int status=scene_rocket_sweep(context,start,delta,radius,4u|(radius<.05f?0x100u:0),contact,&liquid,matched);
+    int status=scene_rocket_sweep(context,start,delta,radius,4u|(radius<.05f?0x100u:0)|glass,contact,&liquid,matched);
     ++rf_scene_grenade_contact_trace[0];
     if(!status && *matched){
         float dot=delta[0]*contact->hit.normal[0]+delta[1]*contact->hit.normal[1]+delta[2]*contact->hit.normal[2];
@@ -36,6 +36,14 @@ static int scene_grenade_sweep(void *context,const float start[3],const float de
     }
     return status;
 }
+/* 0x400: a grenade goes on through an intact pane (4c4c64). Sticky remote
+ * charges (info+264 bit 1000000, 4c4f39) stay on the glass instead. */
+static int scene_grenade_sweep(void *context,const float start[3],const float delta[3],
+    float radius,rf_weapon_flight_contact *contact,uint32_t *matched)
+{return scene_thrown_sweep(context,start,delta,radius,0x400u,contact,matched);}
+static int scene_remote_charge_sweep(void *context,const float start[3],const float delta[3],
+    float radius,rf_weapon_flight_contact *contact,uint32_t *matched)
+{return scene_thrown_sweep(context,start,delta,radius,0,contact,matched);}
 static int scene_grenade_detonate(scene_stream *s,uint32_t frame,
     const scene_grenade_projectile *grenade,const rf_grenade_flight_event *event)
 {
@@ -75,6 +83,7 @@ static int scene_grenades_tick(scene_stream *s,uint32_t frame,const float positi
             .45f,scene_grenade_sweep,scene_grenade_object_contact,s,&event);
         if(status){scene_projectile_flight_audio_stop(SCENE_FLIGHT_AUDIO_PLAYER_GRENADE,i);rf_scene_grenades[7]=(uint32_t)status;return status;}
         status=scene_trigger_shot(s,frame,flown_from,scene_grenades[i].flight.position);if(status)return status;
+        status=scene_glass_flight(s,campaign_grenade_id,flown_from,scene_grenades[i].flight.position);if(status)return status;
         scene_projectile_flight_audio_step(SCENE_FLIGHT_AUDIO_PLAYER_GRENADE,i,
             scene_grenades[i].flight.lifecycle.active,scene_grenades[i].flight.position);
         if(event.object_contact){uint32_t exploded;

@@ -53,11 +53,13 @@ static int campaign_enemy_shotgun_fire(scene_stream *stream,campaign_npc_body *o
             status=campaign_clutter_enemy_fire_contact(stream,owner->eye_position,spread,fraction,
                 damage,definition->damage_kind,0,&consumed,&contact_fraction);if(status)return status;
             if(contact_fraction>=0)scene_npc_bullet_impact_ray(impact_weapon,-1,impact_start,spread,contact_fraction);
+            if(consumed && contact_fraction>=0){status=scene_glass_shot(stream,impact_weapon,impact_start,spread,0,contact_fraction,0);if(status)return status;}
             if(consumed)continue;
         }
         {scene_npc_bullet_contact contact;
             status=combat_enemy_fragment_shot_contact(stream,owner->eye_position,spread,fraction,damage,&blocked,&contact);if(status)return status;
-            scene_npc_bullet_impact_stop(stream,impact_weapon,impact_start,spread,&contact);}
+            scene_npc_bullet_impact_stop(stream,impact_weapon,impact_start,spread,&contact);
+            status=scene_glass_shot(stream,impact_weapon,impact_start,spread,0,blocked && contact.kind?fminf(fraction,contact.limit):fraction,0);if(status)return status;}
         if(blocked){++rf_scene_enemy_spread[4];continue;}
         if(vehicle_hit){uint32_t handled,impact_live;float vehicle_amount;
             /* Existing world/fragment cover and an earlier shield/body retain priority. */

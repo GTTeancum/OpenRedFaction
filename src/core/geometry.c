@@ -276,6 +276,19 @@ int rf_geometry_movers_open(const rf_level *level,uint32_t budget,rf_geometry_mo
 fail:
     rf_geometry_movers_close(&m);return status;
 }
+static const rf_geometry *broken_geometry;static const uint8_t *broken_rooms;
+float rf_geometry_room_life(const rf_geometry *g,uint32_t room)
+{
+    float life;const unsigned char *p;
+    if(!g || !g->data || room>=g->rooms || g->room_offsets[room]>g->bytes || g->bytes-g->room_offsets[room]<40)return 0;
+    p=g->data+g->room_offsets[room];if(p[34]!=1)return 0;
+    life=f32(p+36);return isfinite(life) && life>0?life:0;
+}
+void rf_geometry_broken_rooms_set(const rf_geometry *geometry,const uint8_t *rooms)
+{broken_geometry=rooms?geometry:NULL;broken_rooms=geometry?rooms:NULL;}
+/* Terrain views share the level's bytes, so ownership is judged by those. */
+int rf_geometry_room_broken(const rf_geometry *g,uint32_t room)
+{return broken_rooms && g && broken_geometry && g->data==broken_geometry->data && room<broken_geometry->rooms && broken_rooms[room];}
 int rf_geometry_vertex(const rf_geometry *g, uint32_t index, float position[3])
 {
     uint32_t i;

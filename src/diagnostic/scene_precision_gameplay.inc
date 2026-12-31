@@ -64,6 +64,7 @@ static int scene_precision_step(scene_stream *stream,uint32_t frame,scene_precis
             if(hit)return RF_OK;
         }
      }}
+    float glassed=flown; /* panes are met once, whatever the number of actor passes */
     for(;;){
     scene_precision_contact hits[RF_WEAPON_PRECISION_HITS];uint32_t count=0,continue_sniper=0;
     scene_clutter_precision_contact prop={UINT32_MAX,UINT32_MAX,1};
@@ -127,6 +128,10 @@ static int scene_precision_step(scene_stream *stream,uint32_t frame,scene_precis
         ++rf_scene_detached_hitscan[0];
         status=scene_detached_sources_sweep(stream,0x460,position,delta,0,rail?1:nearest,&hit,&matched);
         rf_scene_detached_hitscan[6]=(uint32_t)status;if(status)return status;
+        /* The rail ray already spans only this step and passes through walls. */
+        if(rail){status=scene_glass_shot(stream,weapon,position,delta,0,1,1);if(status)return status;}
+        else {float reach=fminf(limit,matched?fminf(nearest,hit.piece.hit.fraction):nearest);
+         if(reach>glassed){status=scene_glass_shot(stream,weapon,position,delta,glassed,reach,0);if(status)return status;glassed=reach;}}
         /* Flying sniper round: only a contact this step reaches is taken now. */
         if(!rail && limit<1) {
             float contact=(count || vehicle_selected || prop.slot!=UINT32_MAX)?nearest:1,from[3],to[3];

@@ -75,6 +75,7 @@ static int scene_turret_scene_penetration(scene_turret_scene_context *c,
     memcpy(start,eye,12);memcpy(delta,ray,12);memcpy(&clock,&seconds,4);
     for(i=0;i<3;i++)end[i]=start[i]+delta[i];
     status=scene_sniper_penetration_begin(shot->enabled,shot->power,start,delta,&penetration);if(status)return status;
+    float glassed=0; /* panes are met once, whatever the number of actor passes */
     for(;;) {
         scene_ai_shield_ray_selection npc_shield={0};scene_player_shield_candidate player_shield={0};
         rf_weapon_flight_contact vehicle_contact={0};uint32_t blocked,vehicle=0,kind=0,slot=UINT32_MAX;
@@ -121,8 +122,10 @@ static int scene_turret_scene_penetration(scene_turret_scene_context *c,
          * These terminal objects receive fresh pre-contact power scaling. */
         status=scene_driller_firearm_select(shot->source,start,delta,fraction,&vehicle_contact,&vehicle);if(status)return status;
         if(vehicle)fraction=vehicle_contact.hit.fraction;
-        {uint32_t consumed;
-         status=campaign_clutter_enemy_fire(c->stream,start,delta,fraction,damage,shot->kind,0,&consumed);if(status)return status;
+        {uint32_t consumed;float reach=0;
+         status=campaign_clutter_enemy_fire_contact(c->stream,start,delta,fraction,damage,shot->kind,0,&consumed,&reach);if(status)return status;
+         if(!consumed)reach=fraction;
+         if(reach>glassed){status=scene_glass_shot(c->stream,shot->weapon,start,delta,glassed,reach,0);if(status)return status;glassed=reach;}
          if(consumed){++rf_scene_turret_shots[4];return RF_OK;}}
         status=combat_enemy_fragment_shot(c->stream,start,delta,fraction,damage,&blocked);if(status)return status;
         if(blocked){++rf_scene_turret_shots[4];return RF_OK;}
@@ -264,8 +267,9 @@ static int scene_turret_scene_shot(void *context,uint32_t source,uint32_t intend
     }
     status=scene_driller_firearm_select(source,eye,spread,fraction,&vehicle_contact,&vehicle);if(status)goto fail;
     if(vehicle)fraction=vehicle_contact.hit.fraction;
-    {uint32_t consumed;
-     status=campaign_clutter_enemy_fire(c->stream,eye,spread,fraction,damage,definition->damage_kind,0,&consumed);if(status)goto fail;
+    {uint32_t consumed;float reach=0;
+     status=campaign_clutter_enemy_fire_contact(c->stream,eye,spread,fraction,damage,definition->damage_kind,0,&consumed,&reach);if(status)goto fail;
+     status=scene_glass_shot(c->stream,weapon,eye,spread,0,consumed?reach:fraction,0);if(status)goto fail;
      if(consumed){++rf_scene_turret_shots[4];return RF_OK;}}
     status=combat_enemy_fragment_shot(c->stream,eye,spread,fraction,damage,&blocked);if(status)goto fail;
     if(blocked){++rf_scene_turret_shots[4];return RF_OK;}

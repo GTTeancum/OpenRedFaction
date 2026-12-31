@@ -30,7 +30,7 @@ static int scene_apc_aim_query(void *context,const float eye[3],const float end[
 {
     scene_apc_primary_query *q=context;rf_weapon_flight_contact contact={0};float delta[3];uint32_t i,liquid=0;int status;
     for(i=0;i<3;i++)delta[i]=end[i]-eye[i];
-    status=scene_apc_primary_sweep_all(q,eye,delta,0,4,&contact,&liquid,matched);if(status)return status;
+    status=scene_apc_primary_sweep_query(q,eye,delta,0,4,&contact,&liquid,matched);if(status)return status;
     *fraction=*matched?contact.hit.fraction:1;return RF_OK;
 }
 static int scene_apc_aim_direction(scene_stream *s,const float muzzle[3],float direction[3])

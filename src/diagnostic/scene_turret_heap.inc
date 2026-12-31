@@ -108,7 +108,9 @@ static int scene_turret_heap_tick_service(scene_stream *stream,uint32_t frame)
         scene_turret_heap_round *shot=scene_turret_heap_rounds+i;
         rf_weapon_flight_event event;scene_apc_primary_query query={stream,shot->host,shot->operator_handle};
         if(!shot->flight.active)continue;
+        float flown_from[3];memcpy(flown_from,shot->flight.position,12);
         status=rf_weapon_flight_step(&shot->flight,dt,scene_apc_primary_sweep,&query,&event);
+        if(!status)status=scene_glass_flight(stream,scene_turret_heap_id,flown_from,shot->flight.position);
         if(status)return scene_turret_heap_error(status);
         if(event.kind==2)++rf_scene_turret_heap[2];
         if(event.kind==1){

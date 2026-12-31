@@ -139,6 +139,9 @@ static int scene_player_riot_melee_contact(scene_stream *stream,
         status=scene_detached_sources_sweep(stream,0x460,position,delta,0,nearest,&hit,&matched);
         rf_scene_detached_hitscan[6]=(uint32_t)status;if(status)return status;
         if(!scene_player_riot_contact_current(contact))return RF_OK;
+        if(!contact->mode) { /* 4c4efe..4c4f11: the taser is stopped by glass and leaves it alone */
+            status=scene_glass_shot(stream,contact->weapon,position,delta,0,matched?fminf(nearest,hit.piece.hit.fraction):nearest,0);if(status)return status;
+        }
         if(matched && (target==UINT32_MAX || hit.piece.hit.fraction<nearest)) {
             float contact_end[3];uint32_t wall;
             for(i=0;i<3;i++)contact_end[i]=position[i]+delta[i]*hit.piece.hit.fraction;

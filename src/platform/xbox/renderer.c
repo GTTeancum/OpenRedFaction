@@ -1119,6 +1119,7 @@ static int retained_face_visible(const retained_face *face)
     if(!face->count)return 0;
     if(face->room<retained_world.source->rooms &&
        retained_world.source->data[retained_world.source->room_offsets[face->room]+28])return 0;
+    if(rf_geometry_room_broken(retained_world.source,face->room))return 0;
     if(v && !face->detail && face->room<v->count && !v->rooms[face->room].visible)return 0;
     return rf_preview_plane_visible(face->plane,retained_world.position)!=0;
 }

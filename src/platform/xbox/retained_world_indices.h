@@ -50,7 +50,9 @@ static void retained_world_indices_open(void)
 static uint8_t retained_index_room_visible(uint32_t room)
 {
     const rf_visibility *v=retained_world.visibility;
-    return !v || room>=v->count || v->rooms[room].visible!=0;
+    /* Bit 2 makes a breaking pane rebuild the cached list like a visibility change. */
+    return (uint8_t)((!v || room>=v->count || v->rooms[room].visible!=0)|
+        (rf_geometry_room_broken(retained_world.source,room)?2:0));
 }
 /* The cached index list keeps every face whose plane is within this many
  * units of facing the camera, and is rebuilt once the camera moves farther
@@ -65,6 +67,7 @@ static int retained_face_index_visible(const retained_face *face)
     if(!face->count)return 0;
     if(face->room<retained_world.source->rooms &&
        retained_world.source->data[retained_world.source->room_offsets[face->room]+28])return 0;
+    if(rf_geometry_room_broken(retained_world.source,face->room))return 0;
     if(v && !face->detail && face->room<v->count && !v->rooms[face->room].visible)return 0;
     distance=n[0]*e[0]+n[1]*e[1]+n[2]*e[2]+n[3];
     length=sqrtf(n[0]*n[0]+n[1]*n[1]+n[2]*n[2]);

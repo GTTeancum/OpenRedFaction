@@ -105,7 +105,7 @@ static int scene_ai_laser_sweep(void *context,const float *start,const float *de
      * eligible kind3 detached solids below. All prior callers remain zero. */
     *matched=0;*liquid=0;
     if(!q->no_world_collide){
-        status=rf_geometry_collision_world_sweep_liquid(s->collision,flags,start,delta,radius,1,&world,matched,liquid);if(status)return status;
+        status=rf_geometry_collision_world_sweep_liquid(s->collision,flags|0x400u,start,delta,radius,1,&world,matched,liquid);if(status)return status;
         if(*matched){out->hit=world.hit;out->room=world.room;out->face=world.face;out->object=UINT32_MAX;}
         for(i=0;i<campaign_movers.count;i++){
             const rf_collision_solid_view *solid=campaign_movers.views+i;rf_collision_sweep_room_hit local;rf_collision_ray_hit hit;
@@ -255,7 +255,9 @@ static int scene_ai_energy_tick_contact(scene_stream *stream,uint32_t frame,cons
         scene_ai_laser_projectile shot=shots[i];rf_weapon_flight_liquid_event move;
         rf_weapon_flight_liquid_policy policy={shot.liquid_weapon_flags,0,-1,-1};scene_ai_laser_query q={0};
         if(!shot.flight.active)continue;q.stream=stream;q.source=shot.source;q.player_eye=player_eye;
+        float flown_from[3];memcpy(flown_from,shot.flight.position,12);
         status=rf_weapon_flight_step_liquid(&shot.flight,1.f/60,&shot.liquid,&policy,scene_ai_laser_sweep,&q,&move);
+        if(!status)status=scene_glass_flight(stream,shot.weapon,flown_from,shot.flight.position);
         if(status)break;if(epoch!=*pool_epoch)break;
         shots[i]=shot; /* Terminal publication precedes every callback. */
         if(move.has_liquid){combat_sound("Medium Water Splash",move.liquid_contact.hit.point);
