@@ -18,15 +18,15 @@ from xemu_session_guard import require_no_project_xemu
 ROOT = Path(__file__).resolve().parents[1]
 DISC = ROOT / 'build/xbox/disc'
 UID = 18307
-FRAMES = 140
+FRAMES = 600  # the ending waits for its last sound
 
 
 def solution():
-    state = UID ^ 0x5a17c0de
+    state = 0x5a17c0de  # rf_scene_defuse_fixed_seed
     result = []
     for _ in range(11):
         state = (state * 214013 + 2531011) & 0xffffffff
-        result.append(((state >> 16) & 0x7fff) % 4 + 1)
+        result.append((((state >> 16) & 0x7fff) * 100 >> 15) % 4)
     return result
 
 
@@ -34,10 +34,11 @@ def replay(frames, timeout):
     rows = []
     pattern = solution()
     for frame in range(frames):
-        symbol = pattern[(frame - 20) // 3] if not timeout and frame >= 20 and \
-            (frame - 20) % 3 == 0 and (frame - 20) // 3 < len(pattern) else 0
-        vertical = 1.0 if symbol == 1 else -1.0 if symbol == 3 else 0.0
-        cycle = 2 if symbol == 2 else 1 if symbol == 4 else 0
+        # The door takes a second to open after the fourth symbol.
+        due = {20 + 3 * i + (66 if i >= 4 else 0): value for i, value in enumerate(pattern)}
+        symbol = None if timeout else due.get(frame)
+        vertical = 1.0 if symbol == 0 else -1.0 if symbol == 3 else 0.0
+        cycle = 2 if symbol == 2 else 1 if symbol == 1 else 0
         rows.append(struct.pack('<5f7I', 0, vertical, 0, 0, 0,
                                 0, 0, 0, 0, 0, cycle, 0))
     return b'RFI6' + struct.pack('<I', 48) + b''.join(rows)

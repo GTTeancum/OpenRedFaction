@@ -212,7 +212,7 @@ static void scene_hud_open_optional(scene_stream *stream,const char *tables_path
     if(!status){memcpy(path,tables_path,prefix);memcpy(path+prefix,"ui.vpp",sizeof("ui.vpp"));status=rf_vpp_open(&ui,path);}
     if(!status)status=rf_vpp_open(&tables,tables_path);
     if(!status)status=rf_hud_assets_open(&stream->hud_assets,&ui,maps,map_count,&tables,RF_HUD_ASSETS_BUDGET);
-    if(!status)scene_damage_arrows_open(&ui,maps,map_count);
+    if(!status){scene_damage_arrows_open(&ui,maps,map_count);scene_defuse_art_open(&ui,maps,map_count,&tables);}
     rf_vpp_close(&tables);rf_vpp_close(&ui);
     rf_hud_assets_diagnostic[1]=(uint32_t)status;rf_hud_assets_diagnostic[2]=stream->hud_assets!=NULL;
     rf_hud_assets_diagnostic[3]=rf_hud_assets_resident_bytes(stream->hud_assets);

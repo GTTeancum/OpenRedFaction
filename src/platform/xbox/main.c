@@ -2952,7 +2952,7 @@ static int player_campaign_run(const char *saved_level)
             if(result==RF_OK) {
                 FILE *trigger_start=fopen("D:\\campaign-trigger-start.bin","rb");
                 if(trigger_start){uint32_t uid;int invalid=fread(&uid,4,1,trigger_start)!=1 || fgetc(trigger_start)!=EOF;fclose(trigger_start);
-                    result=invalid || !uid?RF_FORMAT:rf_scene_stage_trigger(&level,uid);}
+                    rf_scene_defuse_fixed_seed=UINT32_C(0x5a17c0de);result=invalid || !uid?RF_FORMAT:rf_scene_stage_trigger(&level,uid);}
             }
 campaign_load_section:
             rf_xbox_reload_ms[2]=GetTickCount();rf_xbox_load_stage=1;startup_trace(6,result);

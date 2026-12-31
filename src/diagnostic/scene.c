@@ -10,6 +10,7 @@
 #include "rf/eye.h"
 #include "rf/hud_assets.h"
 #include "rf/hud_scope.h"
+#include "rf/defuse.h"
 #include "rf/scene_preview.h"
 #include "rf/animation_check.h"
 #include "rf/entity_assets.h"
@@ -253,8 +254,8 @@ uint32_t rf_scene_cutscene[12]; /* loaded descriptors/points, starts, active UID
  * snapshot. The pending fade is intentionally excluded from ordinary saves. */
 static struct {char reason[64],description[512];int32_t deadline;uint32_t phase,credits,uid,use_held,restart_requested;} campaign_endgame;
 static struct {
-    uint32_t active,completed,failed,uid,progress,errors,last_direction;
-    float seconds;uint8_t solution[11];
+    uint32_t active,completed,failed,uid,errors,last_direction,held,prompt_ms;
+    rf_defuse_state panel;
 } campaign_defuse;
 uint32_t rf_scene_defuse[17]; /* opens,active,progress,phase,errors,ms,complete,failed,UID,first4,last7,last input,paused world frames,timeout damage count/amount/health/frame */
 static int scene_endgame_request(const char *,const char *,uint32_t,int32_t);
@@ -1498,6 +1499,7 @@ static uint32_t campaign_blackout_fade;
 static int32_t campaign_blackout_now;
 uint32_t rf_scene_blackout[4]; /* requests, on, off, remaining milliseconds */
 static uint32_t campaign_player_contact_flags; /* Owned player10 bits13..16. */
+#include "scene_picture.inc"
 #include "scene_damage_arrows.inc"
 typedef struct campaign_player_damage_owner {
     rf_entity_damage_state state;
@@ -11722,69 +11724,70 @@ static int scene_script_endgame(void *context,const rf_level_event *event,int32_
 }
 /* First playable final-puzzle owner. The installed event supplies the entry
  * point; the original modal art/audio and RNG seed lifecycle remain open. */
+#include "scene_defuse.inc"
+uint32_t rf_scene_defuse_fixed_seed; /* a staged check can repeat one code */
 static int scene_script_defuse(void *context,const rf_level_event *event,int32_t now)
 {
-    static const float seconds[4]={62.34f,46.77f,41.03f,30.26f};
-    uint32_t seed,i,packed=0,tail=0,difficulty=rf_scene_campaign_countdown.difficulty;
-    (void)context;(void)now;
+    uint32_t i,packed=0,tail=0,difficulty=rf_scene_campaign_countdown.difficulty;
+    (void)context;
     if(!event)return RF_RANGE;
     if(campaign_defuse.active || campaign_defuse.completed || campaign_defuse.failed || campaign_endgame.phase)return RF_OK;
     if(campaign_player_damage.state.effects.health<=0)return RF_OK;
     memset(&campaign_defuse,0,sizeof(campaign_defuse));
-    campaign_defuse.active=1;campaign_defuse.uid=event->uid;
-    campaign_defuse.seconds=seconds[difficulty<4?difficulty:1];
+    campaign_defuse.active=1;campaign_defuse.uid=event->uid;campaign_defuse.held=RF_DEFUSE_NONE;
+    campaign_defuse.prompt_ms=10000; /* 43b7a7 */
+    /* 43b4b9 seeds the codes from the clock: a new pair every time. */
+    rf_defuse_open(&campaign_defuse.panel,difficulty,rf_scene_defuse_fixed_seed?rf_scene_defuse_fixed_seed:(uint32_t)now);
 #ifdef RF_IMAGE_XBOX_NATIVE
     /* Bounded guest fixture; retail discs omit this file. */
     {FILE *fixture=fopen("D:\\campaign-defuse-seconds.bin","rb");
      if(fixture){float value;int valid=fread(&value,1,sizeof(value),fixture)==sizeof(value) && fgetc(fixture)==EOF;
-         fclose(fixture);if(!valid || !isfinite(value) || value<=0 || value>seconds[0])return RF_FORMAT;
-         campaign_defuse.seconds=value;}}
+         fclose(fixture);if(!valid || !isfinite(value) || value<=0 || value>62.34f)return RF_FORMAT;
+         campaign_defuse.panel.seconds=value;}}
 #endif
-    seed=event->uid^UINT32_C(0x5a17c0de);
-    for(i=0;i<11;i++){
-        seed=seed*UINT32_C(214013)+UINT32_C(2531011);
-        campaign_defuse.solution[i]=(uint8_t)(((seed>>16)&0x7fffu)%4u+1u);
-        if(i<4)packed|=(uint32_t)(campaign_defuse.solution[i]-1)<<(i*2);
-        else tail|=(uint32_t)(campaign_defuse.solution[i]-1)<<((i-4)*2);
+    for(i=0;i<RF_DEFUSE_SYMBOLS;i++) {
+        if(i<4)packed|=(uint32_t)campaign_defuse.panel.solution[i]<<(i*2);
+        else tail|=(uint32_t)campaign_defuse.panel.solution[i]<<((i-4)*2);
     }
+    scene_defuse_art.hum=scene_defuse_play(3); /* row 55 */
     ++rf_scene_defuse[0];rf_scene_defuse[1]=1;rf_scene_defuse[2]=0;
     rf_scene_defuse[3]=1;rf_scene_defuse[4]=0;
-    rf_scene_defuse[5]=(uint32_t)(campaign_defuse.seconds*1000.0f);
+    rf_scene_defuse[5]=(uint32_t)(campaign_defuse.panel.seconds*1000.0f);
     rf_scene_defuse[8]=event->uid;rf_scene_defuse[9]=packed;rf_scene_defuse[10]=tail;
     return RF_OK;
 }
 static int campaign_defuse_input(uint32_t frame,rf_scene_input *input)
 {
-    uint32_t direction=0,count=0,base;int status=RF_OK;
+    uint32_t held=RF_DEFUSE_NONE,count=0,events=0,i;rf_defuse_state *panel=&campaign_defuse.panel;int status=RF_OK;
     if(!input || !campaign_defuse.active)return RF_RANGE;
-    if(input->move[1]>.5f){direction=1;++count;}
-    if(input->cycle_weapon==2){direction=2;++count;}
-    if(input->move[1]<-.5f){direction=3;++count;}
-    if(input->cycle_weapon==1){direction=4;++count;}
-    if(campaign_defuse.active){
-        if(count==1 && direction!=campaign_defuse.last_direction){
-            base=campaign_defuse.progress<4?0:4;
-            if(direction==campaign_defuse.solution[campaign_defuse.progress]){
-                ++campaign_defuse.progress;
-                if(campaign_defuse.progress==11){campaign_defuse.active=0;campaign_defuse.completed=1;}
-            } else {campaign_defuse.progress=base;++campaign_defuse.errors;}
-            rf_scene_defuse[11]=direction;
-        }
-        campaign_defuse.last_direction=count==1?direction:0;
-    }
-    if(frame){campaign_defuse.seconds-=scene_step_seconds;
-        if(campaign_defuse.seconds<0){campaign_defuse.seconds=0;
-            campaign_defuse.active=0;campaign_defuse.failed=1;}}
-    /* The final symbol wins a same-frame timeout, matching the original's
-     * completion-first next-update outcome gate. */
-    if(campaign_defuse.completed)
+    if(input->move[1]>.5f){held=RF_DEFUSE_UP;++count;}
+    if(input->cycle_weapon==2){held=RF_DEFUSE_LEFT;++count;}
+    if(input->move[1]<-.5f){held=RF_DEFUSE_DOWN;++count;}
+    if(input->cycle_weapon==1){held=RF_DEFUSE_RIGHT;++count;}
+    if(count!=1)held=RF_DEFUSE_NONE;
+    if(panel->solved && !scene_defuse_playing(scene_defuse_art.ending))campaign_defuse.completed=1; /* 43b817 */
+    else events=rf_defuse_step(panel,held!=campaign_defuse.held?held:RF_DEFUSE_NONE,frame?scene_step_seconds:0);
+    if(held!=campaign_defuse.held && held!=RF_DEFUSE_NONE)rf_scene_defuse[11]=held+1;
+    campaign_defuse.held=held;
+    i=(uint32_t)(scene_step_seconds*1000);campaign_defuse.prompt_ms=campaign_defuse.prompt_ms>i?campaign_defuse.prompt_ms-i:0;
+    if(events&RF_DEFUSE_EVENT_RIGHT)(void)scene_defuse_play(0);
+    if(events&RF_DEFUSE_EVENT_WRONG){(void)scene_defuse_play(1);++campaign_defuse.errors;}
+    if(events&RF_DEFUSE_EVENT_DOOR){(void)scene_defuse_play(4);(void)scene_defuse_play(2);}
+    if(events&RF_DEFUSE_EVENT_SOLVED)scene_defuse_art.ending=scene_defuse_play(5);
+    if(events&(RF_DEFUSE_EVENT_SOLVED|RF_DEFUSE_EVENT_EXPIRED))scene_defuse_stop(&scene_defuse_art.hum);
+    for(i=0;i<RF_DEFUSE_CUES;i++)if(events&(RF_DEFUSE_EVENT_CUE<<i))(void)scene_defuse_play(6+i);
+    if(events&RF_DEFUSE_EVENT_KILL){campaign_defuse.failed=1;status=campaign_defuse_failure_damage(frame);}
+    if(events&RF_DEFUSE_EVENT_FADED)campaign_defuse.active=0;
+    /* 431610 ends the game once the last sound is over. */
+    if(campaign_defuse.completed) {
+        campaign_defuse.active=0;
         status=scene_endgame_request("D:\\tables.vpp","call_credits",campaign_defuse.uid,
             (int32_t)((uint64_t)frame*1000/60));
-    else if(campaign_defuse.failed)status=campaign_defuse_failure_damage(frame);
-    rf_scene_defuse[1]=campaign_defuse.active;rf_scene_defuse[2]=campaign_defuse.progress;
-    rf_scene_defuse[3]=campaign_defuse.progress>=4?2:1;
+    }
+    rf_scene_defuse[1]=campaign_defuse.active;rf_scene_defuse[2]=panel->progress+(panel->inner?4:0);
+    rf_scene_defuse[3]=panel->inner?2:1;
     rf_scene_defuse[4]=campaign_defuse.errors;
-    rf_scene_defuse[5]=(uint32_t)(campaign_defuse.seconds*1000.0f);
+    rf_scene_defuse[5]=(uint32_t)(panel->seconds*1000.0f);
     rf_scene_defuse[6]=campaign_defuse.completed;rf_scene_defuse[7]=campaign_defuse.failed;
     memset(input,0,sizeof(*input));return status;
 }
@@ -19736,23 +19739,24 @@ int rf_scene_draw_endgame(rf_scene_particle_sink sink,void *context)
 {
     int32_t remaining=0;uint32_t alpha=255;int status;
     if(!sink || !particle_draw_stream || !campaign_spawn)return RF_OK;
-    if(campaign_defuse.active){
-        static const char symbols[]=" ULDR";
-        char timer[32],sequence[32],progress[32];uint32_t i,start=campaign_defuse.progress<4?0:4;
-        uint32_t end=start?11:4,at=0;
-        for(i=start;i<end;i++){
-            sequence[at++]=symbols[campaign_defuse.solution[i]];
-            if(i+1<end)sequence[at++]=' ';
+    if(campaign_defuse.active) {
+        const rf_defuse_state *panel=&campaign_defuse.panel;uint32_t white=(uint32_t)panel->white;
+        status=combat_hud_rect(sink,context,0,0,640,480,0xff000000u);if(status)return status;
+        if(scene_defuse_art.ready) {
+            status=scene_defuse_draw(sink,context,panel,campaign_defuse.held);if(status)return status;
+        } else if(!panel->whited) {
+            /* No pictures: the same information in words. */
+            static const char symbols[]="URLD";char timer[32],row[32];uint32_t i,at=0;
+            for(i=0;i<(panel->inner?4u:0u)+panel->progress;i++){if(i==4)row[at++]=' ';row[at++]=symbols[panel->solution[i]];row[at++]=' ';}
+            row[at]=0;snprintf(timer,sizeof(timer),"TIME %02u",(uint32_t)ceilf(panel->seconds));
+            status=combat_hud_centered(sink,context,84,"DISARM WARHEAD",0xffffc060);if(status)return status;
+            status=combat_hud_centered(sink,context,126,timer,0xffeeeeee);if(status)return status;
+            status=combat_hud_centered(sink,context,188,row,0xff80ff80);if(status)return status;
         }
-        sequence[at]=0;
-        snprintf(timer,sizeof(timer),"TIME %02u",(uint32_t)ceilf(campaign_defuse.seconds));
-        snprintf(progress,sizeof(progress),"%u / %u",campaign_defuse.progress-start,end-start);
-        status=combat_hud_rect(sink,context,0,0,640,480,0xe0101010);if(status)return status;
-        status=combat_hud_centered(sink,context,84,"DISARM WARHEAD",0xffffc060);if(status)return status;
-        status=combat_hud_centered(sink,context,126,timer,0xffeeeeee);if(status)return status;
-        status=combat_hud_centered(sink,context,188,sequence,0xff80ff80);if(status)return status;
-        status=combat_hud_centered(sink,context,236,progress,0xffeeeeee);if(status)return status;
-        return combat_hud_centered(sink,context,360,"ENTER THE SEQUENCE WITH D-PAD",0xffeeeeee);
+        if(campaign_defuse.prompt_ms && !panel->whited) {
+            status=combat_hud_centered(sink,context,13,"ENTER THE SEQUENCE WITH D-PAD",0xffffffffu);if(status)return status;
+        }
+        return panel->expired?combat_hud_rect(sink,context,0,0,640,480,white<<24|0xffffffu):RF_OK;
     }
     if(!campaign_endgame.phase)return RF_OK;
     if(campaign_endgame.phase==1){
@@ -26096,7 +26100,7 @@ done:
     rf_scene_late_load[5]=rf_xbox_available_memory_pages();
 #endif
     rf_hud_scope_assets_close(stream->hud_scope);stream->hud_scope=NULL;
-    scene_damage_arrows_close();
+    scene_damage_arrows_close();scene_defuse_art_close();
     rf_hud_assets_close(stream->hud_assets);stream->hud_assets=NULL;
     rf_vpp_close(&terrain_ui);
     if(!status&&!scene_live_load_active&&!scene_session_end_requested)status=scene_world_checkpoint_probe(stream,level,tables_path);
