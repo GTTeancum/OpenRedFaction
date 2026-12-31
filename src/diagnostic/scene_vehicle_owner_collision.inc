@@ -51,6 +51,7 @@ static int scene_vehicle_owner_collision_query_ex(scene_stream *s,uint32_t actor
     }
     if(campaign_player_object.view&&scene_actor_body.allocated_bytes&&
        !(campaign_player_view.flags_7c&(2u|0x4000u))&&
+       !scene_vehicle_crush_pending(campaign_player_object.handle)&&
        !scene_secondary_vehicle_rider(actor,campaign_player_object.handle)&&
        !scene_secondary_vehicle_rider(carry_host,campaign_player_object.handle)&&
        !(s->driller_runtime&&s->driller_runtime->entry.host.handle==actor&&

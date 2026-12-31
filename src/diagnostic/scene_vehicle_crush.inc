@@ -5,8 +5,7 @@
  * over one half, 429790 deals 1,000,000 of damage type 9 with the victim's
  * squash sound, and the contact is dropped, so the hull drives straight on.
  * The step only collects victims; damage waits for the step to finish, since
- * a death changes the very bodies being swept.
- * Open: a player on foot still only stops the hull. */
+ * a death changes the very bodies being swept. */
 #define SCENE_VEHICLE_CRUSH_MAX 8u
 static uint32_t scene_vehicle_crush_handles[SCENE_VEHICLE_CRUSH_MAX],scene_vehicle_crush_count;
 uint32_t rf_scene_vehicle_crush[6]; /* collected, killed, last victim UID, last hull handle, last frame, status */
@@ -22,6 +21,16 @@ static int scene_vehicle_crush_collect(const scene_vehicle_collision *c,const rf
     for(k=0;k<3;k++)speed+=state->velocity[k]*state->velocity[k];
     if(!(speed>.5f))return RF_OK;
     scene_vehicle_collision_body(c,state->position,next,state->orientation,&query);
+    {   /* the player on foot */
+        rf_geometry_body_hit hit={0};uint32_t found=0,handle=campaign_player_object.handle;float gap=0,d,reach=c->radius+scene_actor_body.state.bounds.radius+1.f;
+        for(k=0;k<3;k++){d=scene_actor_body.state.position[k]-state->position[k];gap+=d*d;}
+        if(campaign_player_object.view&&scene_actor_body.allocated_bytes&&gap<reach*reach&&campaign_player_damage.state.effects.health>0&&
+           campaign_player_view.linked_handle==-1&&!(campaign_player_view.flags_7c&(2u|0x4000u))&&handle!=c->crusher&&
+           !scene_vehicle_crush_pending(handle)&&!scene_secondary_vehicle_rider(c->crusher,handle)&&scene_vehicle_crush_count<SCENE_VEHICLE_CRUSH_MAX){
+            status=scene_vehicle_wreck_actor_sweep(&scene_actor_body,handle,c->crusher,&query,&hit,&found);if(status)return status;
+            if(found){scene_vehicle_crush_handles[scene_vehicle_crush_count++]=handle;++rf_scene_vehicle_crush[0];rf_scene_vehicle_crush[3]=c->crusher;}
+        }
+    }
     for(i=0;i<campaign_npc_body_count&&scene_vehicle_crush_count<SCENE_VEHICLE_CRUSH_MAX;i++){
         const campaign_npc_body *o=campaign_npc_bodies+i;rf_geometry_body_hit hit={0};uint32_t found=0,handle;
         float reach,d,gap=0;
@@ -48,7 +57,11 @@ static int scene_vehicle_crush_flush(uint32_t frame)
     static rf_random_state random={1};rf_scene_npc_contact_destroy_services services;
     scene_vehicle_crush_count=0;memcpy(&clock_bits,&seconds,4);
     services=(rf_scene_npc_contact_destroy_services){&effects,&random,1,clock_bits};
-    for(i=0;i<count&&!status;i++)for(j=0;j<campaign_npc_body_count;j++){
+    for(i=0;i<count&&!status;i++)if(scene_vehicle_crush_handles[i]==campaign_player_object.handle) {
+        if(!(campaign_player_damage.state.effects.health>0))continue;
+        status=rf_scene_npc_contact_destroy(scene_vehicle_crush_handles[i],&services);if(!status)status=feedback.status;
+        if(!status&&!(campaign_player_damage.state.effects.health>0)){++rf_scene_vehicle_crush[1];rf_scene_vehicle_crush[4]=frame;}
+    } else for(j=0;j<campaign_npc_body_count;j++){
         campaign_npc_body *o=campaign_npc_bodies+j;
         if(o->registration.handle!=scene_vehicle_crush_handles[i]||!scene_vehicle_entry_npc_live(o))continue;
         if(o->damage.effects.health<=0)break;
