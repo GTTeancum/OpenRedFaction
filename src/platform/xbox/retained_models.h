@@ -301,6 +301,7 @@ static int retained_model_render(uint32_t request,uint32_t previous,const rf_mat
     if(install_program)p=pb_push1(p,NV097_SET_CULL_FACE,NV097_SET_CULL_FACE_V_BACK);
     /* Glow batches (RF_MODEL_RENDER_GLOW): additive, depth read only. */
     p=pb_push1(p,NV097_SET_BLEND_FUNC_DFACTOR,draw->glow?NV097_SET_BLEND_FUNC_DFACTOR_V_ONE:NV097_SET_BLEND_FUNC_DFACTOR_V_ONE_MINUS_SRC_ALPHA);
+    p=fog_push(p,!draw->glow);
     p=pb_push1(p,NV097_SET_BLEND_ENABLE,texture->transparent||draw->glow);p=pb_push1(p,NV097_SET_DEPTH_MASK,!texture->transparent&&!draw->glow);
     if(!previous_texture ||
        (((uint32_t)previous_texture->pixels^(uint32_t)texture->pixels)&0x03ffffffu) ||

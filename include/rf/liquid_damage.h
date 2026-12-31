@@ -7,6 +7,16 @@ typedef struct rf_liquid_room { float minimum_y,depth; int32_t type; } rf_liquid
 typedef struct rf_liquid_rooms { rf_liquid_room *items; uint32_t count,bytes; } rf_liquid_rooms;
 int rf_liquid_rooms_open(const rf_geometry *,uint32_t budget,rf_liquid_rooms *);
 void rf_liquid_rooms_close(rf_liquid_rooms *);
+/* Colour and visibility of a room's liquid (room+18c, +190). RF_NOT_FOUND for
+ * a dry room. */
+typedef struct rf_liquid_view {unsigned char color[4];float visibility;} rf_liquid_view;
+int rf_liquid_view_read(const rf_geometry *,uint32_t room,rf_liquid_view *);
+/* Fog for a view (431d1c..431f5b): 2 when the eye is under the surface of its
+ * room's liquid (4ce080), 1 for the level's own fog, 0 for none. room and view
+ * may be NULL for a dry room. color/distance are written unless 0. */
+struct rf_level_fog;
+uint32_t rf_view_fog_select(const struct rf_level_fog *,const rf_liquid_room *room,const rf_liquid_view *view,
+    float eye_y,unsigned char color[3],float *distance);
 typedef struct rf_liquid_damage_input {
     uint32_t target,actor_flags_810,actor_kind_1fc,room_present;
     int32_t liquid_type; /* Original room+180:2 lava,3 acid;1 water. */

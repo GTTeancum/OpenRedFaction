@@ -49,6 +49,14 @@ int rf_level_message_read(const rf_level *level,uint32_t id,rf_level_message *re
  * source instead; other switch values select ambient. No allocation;
  * unrelated properties remain serialized. Failure preserves output. */
 int rf_level_lighting_read(const rf_level *,rf_level_lighting *);
+/* Distance fog that follows the lighting fields (4618b0): colour, near, far.
+ * far_distance<=0 means no fog. kept holds the distance while Fog_State has
+ * the fog off (646018). */
+typedef struct rf_level_fog {
+    unsigned char color[4];float near_distance,far_distance,kept;} rf_level_fog;
+int rf_level_fog_read(const rf_level *,rf_level_fog *);
+/* Fog_State: 4bcc10 on, 4bcc20 off. */
+void rf_level_fog_state(rf_level_fog *,uint32_t on);
 
 /* Reads directory and player start only; other section payloads remain on disc.
  * Supports the installed campaign's v180 format. Clears result on failure. */

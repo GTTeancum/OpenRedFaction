@@ -64,27 +64,27 @@ static const uint32_t code_skinned[]={
 static const char shader_head[]=
 "float4 viewport:register(c95);float4 target:register(c100);\n"
 "struct I{float4 p:POSITION;float4 w:BLENDWEIGHT;float4 c:COLOR0;float4 f:COLOR1;float4 t:TEXCOORD0;float4 l:TEXCOORD1;};\n"
-"struct O{float4 p:POSITION;float4 c:COLOR0;float4 f:COLOR1;float4 t:TEXCOORD0;float4 l:TEXCOORD1;};\n"
+"struct O{float4 p:POSITION;float4 c:COLOR0;float4 f:COLOR1;float4 t:TEXCOORD0;float4 l:TEXCOORD1;float fog:TEXCOORD2;};\n"
 /* Console output is a screen position with camera depth in w. Direct3D 9
  * samples a pixel at its corner, the NV2A at its centre: hence the half. */
 "O finish(O o){o.p.xy=o.p.xy*viewport.xy+viewport.zw;\n"
 " float w=o.p.w;o.p=float4(((o.p.x-.5)*target.x-1)*w,(1-(o.p.y-.5)*target.y)*w,o.p.z*target.z*w,w);return o;}\n";
 static const char shader_preview[]=
 "float4 opacity:register(c1);\n"
-"O main(I i){O o;o.p=float4(i.p.xy,min(i.p.z,16777215.),1);o.c=float4(i.c.rgb,opacity.x);o.f=0;\n"
+"O main(I i){O o;o.p=float4(i.p.xy,min(i.p.z,16777215.),1);o.c=float4(i.c.rgb,opacity.x);o.f=0;o.fog=1/i.t.z;\n"
 " o.t=float4(i.t.xy,0,i.t.z);o.l=float4(i.l.xy,0,i.l.z);return finish(o);}";
 static const char shader_particle[]=
-"O main(I i){O o;o.p=float4(i.p.xy,clamp(i.p.z,0,16777215.),1);o.c=i.c;o.f=i.f;o.t=i.t;o.l=0;return finish(o);}";
+"O main(I i){O o;o.p=float4(i.p.xy,clamp(i.p.z,0,16777215.),1);o.c=i.c;o.f=i.f;o.fog=0;o.t=i.t;o.l=0;return finish(o);}";
 static const char shader_world[]=
 "float4 vx:register(c0);float4 vy:register(c1);float4 vz:register(c2);float4 shade:register(c3);float4 proj:register(c4);float4 pan:register(c6);\n"
 "O main(I i){O o;float4 p=float4(i.p.xyz,proj.w);float x=dot(p,vx),y=dot(p,vy),z=dot(p,vz),q=proj.w/z;\n"
 " o.p=float4(proj.x+x*q*proj.x,proj.y-y*q*proj.x,proj.z*(proj.w-shade.w*q),z);\n"
-" o.c=float4((i.c.rgb*shade.x+shade.y)*shade.z,proj.w);o.f=0;\n"
+" o.c=float4((i.c.rgb*shade.x+shade.y)*shade.z,proj.w);o.f=0;o.fog=z;\n"
 " o.t=float4(i.t.xy+pan.xy,0,proj.w);o.l=float4(i.l.xy,0,proj.w);return finish(o);}";
 #define SHADER_MODEL_TAIL \
 " float x=dot(p,vx),y=dot(p,vy),z=dot(p,vz),q=dp.z/z;\n" \
 " o.p=float4(proj.z+x*q*proj.x,proj.w+y*q*proj.y,dp.x*(dp.z-dp.y*q)/(dp.z+div.x*q),z);\n" \
-" o.c=tint;o.f=0;o.t=float4(i.t.xy,dp.w,dp.z);o.l=float4(dp.www,dp.z);return finish(o);}"
+" o.c=tint;o.f=0;o.fog=z;o.t=float4(i.t.xy,dp.w,dp.z);o.l=float4(dp.www,dp.z);return finish(o);}"
 #define SHADER_MODEL_HEAD \
 "float4 vx:register(c0);float4 vy:register(c1);float4 vz:register(c2);float4 proj:register(c3);float4 dp:register(c4);float4 tint:register(c5);float4 div:register(c7);\n"
 static const char shader_rigid[]=SHADER_MODEL_HEAD "O main(I i){O o;float4 p=float4(i.p.xyz,dp.z);\n" SHADER_MODEL_TAIL;
@@ -166,14 +166,18 @@ static void combiner_bind(void)
      for(i=0;i<8;i++) {uint32_t k,v0=reg[NV097_SET_COMBINER_FACTOR0/4+i],v1=reg[NV097_SET_COMBINER_FACTOR0/4+8+i];
          for(k=0;k<4;k++){static const int s[4]={16,8,0,24};f[i][k]=(float)(v0>>s[k]&255)/255.f;f[8+i][k]=(float)(v1>>s[k]&255)/255.f;}}
      CHECK(IDirect3DDevice9_SetPixelShaderConstantF(dev,8,f[0],16));}
+    /* Linear fog, the only mode renderer.c uses: factor = x + depth*y - 1. */
+    {float f[2][4]={{0},{2,0,0,0}};uint32_t color=R(NV097_SET_FOG_COLOR);
+     if(R(NV097_SET_FOG_ENABLE)){for(i=0;i<3;i++)f[0][i]=(float)(color>>8*i&255)/255.f;memcpy(f[1],&R(NV097_SET_FOG_PARAMS),12);}
+     CHECK(IDirect3DDevice9_SetPixelShaderConstantF(dev,6,f[0],2));}
     for(i=0;i<combiner_count;i++)if(!memcmp(combiners[i].key,key,sizeof(key)))break;
     if(i<combiner_count) {
         if(combiner_bound!=combiners[i].shader)CHECK(IDirect3DDevice9_SetPixelShader(dev,combiner_bound=combiners[i].shader));
         return;
     }
-    strcpy(text,"float4 F[16]:register(c8);float4 scale[2]:register(c4);sampler2D s0:register(s0);sampler2D s1:register(s1);\n"
-        "float4 main(float4 c:COLOR0,float4 g:COLOR1,float4 x0:TEXCOORD0,float4 x1:TEXCOORD1):COLOR{\n"
-        " float4 zero=0,fog=0,u6=0,u7=0,v0=saturate(c),v1=saturate(g),t2=0,t3=0,r1=0,sum=0,ef=0,c0_,c1_;\n");
+    strcpy(text,"float4 F[16]:register(c8);float4 scale[2]:register(c4);float4 fog_color:register(c6);float4 fog_line:register(c7);sampler2D s0:register(s0);sampler2D s1:register(s1);\n"
+        "float4 main(float4 c:COLOR0,float4 g:COLOR1,float4 x0:TEXCOORD0,float4 x1:TEXCOORD1,float depth:TEXCOORD2):COLOR{\n"
+        " float4 zero=0,fog=float4(fog_color.rgb,saturate(fog_line.x+depth*fog_line.y-1)),u6=0,u7=0,v0=saturate(c),v1=saturate(g),t2=0,t3=0,r1=0,sum=0,ef=0,c0_,c1_;\n");
     strcat(text,(stage_programs&31)==1?" float4 t0=tex2Dproj(s0,float4(x0.xy*scale[0].xy,x0.zw));\n":" float4 t0=0;\n");
     strcat(text,(stage_programs>>5&31)==1?" float4 t1=tex2Dproj(s1,float4(x1.xy*scale[1].xy,x1.zw));\n":" float4 t1=0;\n");
     strcat(text," float4 r0=float4(0,0,0,t0.a);\n");

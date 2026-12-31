@@ -448,6 +448,9 @@ typedef struct rf_runtime_triggers {
     /* Skybox_State59: ON updates authored axis/rate, OFF has no inverse. */
     int (*skybox_state)(void *,const rf_level_event *,int32_t);
     void *skybox_context;
+    /* Fog_State57: ON brings the level's fog back, OFF takes it away. */
+    void (*fog_state)(void *,uint32_t on);
+    void *fog_context;
     /* Shake_Player18: local camera, authored percent strength and duration. */
     int (*shake_player)(void *,const rf_level_event *,int32_t);
     void *shake_context;

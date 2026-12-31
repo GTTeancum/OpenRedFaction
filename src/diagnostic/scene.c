@@ -1073,6 +1073,7 @@ typedef struct scene_stream {
     uint32_t terrain_publication_serial;
     scene_authored_clutter_baseline *checkpoint_clutter;
     rf_liquid_room *liquid_rooms;uint32_t swim_room_count,swim_bytes;
+    rf_liquid_view *liquid_views; /* colour and visibility, same order; NULL in a dry level */
     rf_motion_controller initial_swim_controller;uint32_t initial_swim_controller_ready;
     scene_player_room_lookup player_room_lookup[2];
     unsigned char terrain_checkpoint_identity[128];uint32_t terrain_checkpoint_loaded;
@@ -15381,6 +15382,7 @@ static int scene_campaign_wall_cut(scene_stream *s,const float center[3],float r
 #include "scene_campaign_geomod.inc"
 #include "scene_campaign_wall.inc"
 #include "scene_player_room_cache.inc"
+#include "scene_fog.inc"
 #include "scene_player_water_audio.inc"
 static int scene_terrain_open(scene_stream *s,const rf_level *level,rf_vpp *maps,uint32_t map_count)
 {
@@ -20138,6 +20140,7 @@ static int scene_follow_build_view_body(scene_stream *stream,uint32_t frame,floa
         status=rf_visibility_camera_setup(&parameters,&camera);if(status){rf_scene_profile_stage[1]=104;return status;}
         stream->particle_camera=camera;stream->particle_frame=frame;
         status=scene_player_room_locate(stream,1,position,&room);if(status){rf_scene_profile_stage[1]=105;return status;}
+        scene_fog_view(stream,room.room,position);
         world_profile_mark(3,&world_clock);
         status=rf_level_visibility_begin_render(&stream->visibility);if(status){rf_scene_profile_stage[1]=106;return status;}
         status=rf_level_visibility_view(&stream->visibility,&camera,640,480,room.room,UINT32_MAX,0,1);if(status){rf_scene_profile_stage[1]=107;return status;}
@@ -25145,6 +25148,7 @@ static int scene_miner(const rf_level *level,int32_t uid,const char *meshes_path
     memset(&campaign_piece_support,0,sizeof(campaign_piece_support));memset(scene_ground_piece_support,0,sizeof(scene_ground_piece_support));
     stream->world=mesh->count;stream->base=materials->count;stream->geometry=geometry;
     status=campaign_swim_open(stream,geometry);if(status)goto done;
+    status=scene_fog_open(stream,level);if(status)goto done;
     if(campaign_spawn) {
         const char *player_class=campaign_player_form_carry.active?
             (campaign_player_form_carry.variant?"parker_sci":"parker_suit"):"miner1";
@@ -25340,6 +25344,7 @@ static int scene_miner(const rf_level *level,int32_t uid,const char *meshes_path
             campaign_triggers.monitor_state=campaign_monitor_state;
             campaign_triggers.monitor_force=campaign_monitor_force;
             campaign_triggers.skybox_state=scene_skybox_command;campaign_triggers.skybox_context=stream;
+            campaign_triggers.fog_state=scene_fog_command;campaign_triggers.fog_context=NULL;
             campaign_triggers.shake_player=campaign_shake_player;campaign_triggers.shake_context=NULL;
             campaign_triggers.black_out_player=scene_script_blackout;campaign_triggers.blackout_context=NULL;
             campaign_triggers.endgame=scene_script_endgame;campaign_triggers.endgame_context=(void *)tables_path;
@@ -26385,7 +26390,7 @@ done:
     scene_campaign_wall_close(&stream->campaign_wall);rf_geometry_collision_overlay_close(&stream->terrain_collision);scene_campaign_geomod_close(&stream->campaign_geomod);scene_terrain_publication_close(&stream->terrain_publication);
     scene_terrain_sources_close(stream);rf_geomod_piece_registry_close(&stream->detached_pieces);
     free(stream->terrain_face_offsets);rf_geomod_terrain_close(&stream->terrain);scene_terrain_authored_close(&stream->terrain_authored);free(stream->terrain_template);free(stream->terrain_colors);free(stream->terrain_regions);free(stream->terrain_light_cache);free(stream->terrain_ids);free(stream->terrain_draw);free(stream->debris);
-    free(stream->liquid_rooms);free(stream->surface_indices);
+    scene_fog_close(stream);free(stream->liquid_rooms);free(stream->surface_indices);
     for(i=0;i<3;++i)if(form_states[i]!=states)free(form_states[i]);
     free(form_configs);free(states);if(motions_opened)rf_vpp_close(&motions);
     free(vertices);free(items);rf_preview_close(&actor);scene_human_models_close();rf_model_materials_close(&bundle);

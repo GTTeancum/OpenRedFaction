@@ -849,6 +849,9 @@ extern uint32_t rf_scene_particle_draw_summary[7],rf_scene_particle_draw_frames[
 /* Authored sky borrows current level geometry/materials through the ordinary
  * fenced pre-world pass. No image owner or second GPU mesh is created. */
 uint32_t rf_scene_skybox_ready(void);
+/* Fog of the view last prepared: inactive 0, level 1, under a liquid 2. */
+typedef struct rf_scene_fog_state {uint32_t active;unsigned char color[4];float far_distance;} rf_scene_fog_state;
+extern rf_scene_fog_state rf_scene_fog;
 int rf_scene_draw_skybox(rf_scene_particle_sink sink,void *context);
 extern uint32_t rf_scene_skybox[16];
 /* Native values, not a disk codec. Exact version1 and matching level/sky-source

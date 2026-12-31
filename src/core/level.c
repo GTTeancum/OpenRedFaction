@@ -879,6 +879,23 @@ int rf_level_lighting_read(const rf_level *level,rf_level_lighting *out)
     status=rf_level_read(level,section,at,data,5);if(status)return status;
     memcpy(value.color,data,4);value.directional=data[4];*out=value;return RF_OK;
 }
+int rf_level_fog_read(const rf_level *level,rf_level_fog *out)
+{
+    const rf_level_section *section;unsigned char length[2],data[12];uint32_t at;int status;rf_level_fog value;
+    if(!level || !out || level->version!=180)return RF_RANGE;
+    section=rf_level_find(level,0x900);if(!section)return RF_NOT_FOUND;
+    status=rf_level_read(level,section,0,length,2);if(status)return status;
+    at=11u+length[0]+((uint32_t)length[1]<<8); /* name, hardness, light colour, directional */
+    status=rf_level_read(level,section,at,data,12);if(status)return status;
+    memcpy(value.color,data,4);memcpy(&value.near_distance,data+4,4);memcpy(&value.far_distance,data+8,4);
+    if(!isfinite(value.near_distance) || !isfinite(value.far_distance))return RF_FORMAT;
+    value.kept=value.far_distance;*out=value;return RF_OK;
+}
+void rf_level_fog_state(rf_level_fog *fog,uint32_t on)
+{
+    if(on)fog->far_distance=fog->kept;
+    else if(fog->far_distance!=-1.0f){fog->kept=fog->far_distance;fog->far_distance=-1.0f;}
+}
 
 int rf_level_override_section(rf_level *level,uint32_t type,const void *data,uint32_t size)
 {

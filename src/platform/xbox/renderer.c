@@ -451,6 +451,7 @@ void rf_scene_load_mark(uint32_t stage);
 uint32_t rf_xbox_frame_image_ms[5];static uint32_t frame_entry_ms;
 /* Frame start split (ms totals): VBlank gate, reset/target/clear, skybox; frames. */
 uint32_t rf_renderer_frame_split[4];
+static uint32_t particle_sky_pass;
 static int scene_particle_present(void *context,const rf_particle_draw_vertex *vertices,uint32_t count,const rf_image *image,uint32_t mode)
 {
     (void)context;
@@ -459,6 +460,23 @@ static int scene_particle_present(void *context,const rf_particle_draw_vertex *v
     if(mode==0x18000u)return rf_xbox_particle_draw(vertices,count,image,mode,1,0,0,0);
     if(mode==RF_SKYBOX_MODE)return rf_xbox_particle_draw(vertices,count,image,mode,0,16777214.0f,0,0);
     return rf_xbox_particle_draw(vertices,count,image,mode,RF_SCENE_PARTICLE_DEPTH_SCALE,RF_SCENE_PARTICLE_DEPTH_BIAS,0,0);
+}
+/* The same with the view's fog (52fc70 per vertex); modes whose fog field is
+ * 3 or more, such as glows, keep their colour (5506a1). Nothing is drawn past
+ * the far distance, where the original's far clip ends. */
+static int scene_particle_fogged(const rf_particle_draw_vertex *vertices,uint32_t count,const rf_image *image,uint32_t mode)
+{
+    rf_particle_draw_vertex v[12];uint32_t i,beyond=0;const rf_scene_fog_state *f=&rf_scene_fog;
+    if(particle_sky_pass || !f->active || mode==0x18000u || mode==RF_SKYBOX_MODE || !vertices || count>12)
+        return scene_particle_present(NULL,vertices,count,image,mode);
+    for(i=0;i<count;i++) {
+        float z=vertices[i].reciprocal_w>0?1.0f/vertices[i].reciprocal_w:0,fog=255.0f-255.0f/f->far_distance*z;
+        beyond+=z>=f->far_distance;v[i]=vertices[i];
+        v[i].fog=(uint32_t)(fmaxf(0,fminf(255,fog))+.5f)<<24;
+    }
+    if(beyond==count)return RF_OK;
+    return rf_xbox_particle_draw(v,count,image,mode,RF_SCENE_PARTICLE_DEPTH_SCALE,RF_SCENE_PARTICLE_DEPTH_BIAS,
+        (mode>>25&31u)<3u,(uint32_t)f->color[2]<<16|(uint32_t)f->color[1]<<8|f->color[0]);
 }
 /* HUD coordinates and UVs are supplied by the scene/asset owners. Texture
  * dimensions may include padding; never infer sprite size or apply world Z,
@@ -657,12 +675,12 @@ static int cover_submit(const rf_particle_draw_vertex *vertices,uint32_t count,c
         y0=fminf(y0,vertices[i].screen[1]);y1=fmaxf(y1,vertices[i].screen[1]);}
     x0=fmaxf(x0,0);y0=fmaxf(y0,0);x1=fminf(x1,640);y1=fminf(y1,480);
     covering=x1>x0 && y1>y0 && (uint32_t)((x1-x0)*(y1-y0))>=640u*480u;
-    covering=covering && !particle_corona_pass && image && image->rgba && count>=3 && count<=12 &&
+    covering=covering && !particle_corona_pass && !(rf_scene_fog.active && !particle_sky_pass) && image && image->rgba && count>=3 && count<=12 &&
         (mode&~(31u<<20))==(RF_PARTICLE_NORMAL_MODE&~(31u<<20)) && ((mode>>20)&31u)<=1;
     /* Smaller effects sort between the covering puffs; they draw at once and
      * keep the group open, so the merged far layers land after them (a small
      * reordering: effects inside thick mist read slightly more fogged). */
-    if(!covering)return scene_particle_present(NULL,vertices,count,image,mode);
+    if(!covering)return scene_particle_fogged(vertices,count,image,mode);
     {uint32_t g;cover_layer *e;
     for(g=0;g<COVER_GROUPS;g++)if(cover_groups[g].count && cover_groups[g].mode==mode)break;
     if(g==COVER_GROUPS)for(g=0;g<COVER_GROUPS;g++)if(!cover_groups[g].count)break;
@@ -1113,6 +1131,7 @@ static void vertex_program(const uint32_t *program,uint32_t words)
         pb_end(p);++rf_xbox_command_blocks[2];
     }
 }
+#include "world_fog.h"
 static int retained_face_visible(const retained_face *face)
 {
     const rf_visibility *v=retained_world.visibility;
@@ -1225,6 +1244,7 @@ static int retained_world_draw_liquid(const rf_materials *materials,const rf_lig
     retained_world_setup();
     p=pb_begin();
 #include "preview_fragment.inl"
+    fog_installed=0;p=fog_push(p,1);
     /* Alpha 0 adds nothing under SRC_ALPHA blending; rejecting it also keeps
      * cut-out texels out of the depth buffer. */
     p=pb_push1(p,NV097_SET_CULL_FACE_ENABLE,0);p=pb_push1(p,NV097_SET_ALPHA_TEST_ENABLE,1);
@@ -1993,7 +2013,9 @@ static int preview(const rf_preview_mesh *mesh, const rf_materials *materials, c
         memcpy(p, program + i, 16); p += 4; pb_end(p);
     }
     p = pb_begin();
+    const uint32_t *fragment_commands=p;
 #include "preview_fragment.inl"
+    fog_learn(fragment_commands,p);
     /* Cg emits c[0].x = 1 for position.w; c[1].x supplies draw opacity. */
     p = pb_push1(p, NV097_SET_TRANSFORM_CONSTANT_LOAD, 96);
     p = pb_push4f(p, NV097_SET_TRANSFORM_CONSTANT, 1.0f, 0.0f, 0.0f, 0.0f);
@@ -2046,8 +2068,8 @@ static int preview(const rf_preview_mesh *mesh, const rf_materials *materials, c
          ++rf_xbox_scanout_hazard[0];rf_xbox_scanout_hazard[2]=shown;
          if(shown==((uint32_t)pb_back_buffer()&0x03ffffffu))++rf_xbox_scanout_hazard[1];}
         if(split_view==2){}
-        else if(lowres){pb_erase_depth_stencil_buffer(0,0,(int)lowres_width,(int)lowres_height);pb_fill(0,0,(int)lowres_width,(int)lowres_height,0xff101018);}
-        else {screen_erase_depth();screen_fill(split_view?0xff000000:0xff101018);}
+        else if(lowres){pb_erase_depth_stencil_buffer(0,0,(int)lowres_width,(int)lowres_height);pb_fill(0,0,(int)lowres_width,(int)lowres_height,fog_clear_color(0xff101018));}
+        else {screen_erase_depth();screen_fill(split_view?0xff000000:streaming && model==4?fog_clear_color(0xff101018):0xff101018);}
         if(split_view)split_constants(split_view,0);
         /* The clear and draws share one ordered pushbuffer. Preserve GPU idle
          * before drawing without spinning the CPU: it can submit following
@@ -2057,8 +2079,8 @@ static int preview(const rf_preview_mesh *mesh, const rf_materials *materials, c
         {uint32_t now=GetTickCount();rf_renderer_frame_split[1]+=now-split_t0;lowres_backlog=now-split_t0;rf_xbox_lowres[3]=lowres_backlog;split_t0=now;}
         uint32_t frame_gpu_wait=lowres_backlog;
         if(streaming && rf_scene_skybox_ready()) {
-            int status;particle_batch_begin();
-            status=rf_scene_draw_skybox(scene_world_particle_present,NULL);particle_batch_end();
+            int status;particle_batch_begin();particle_sky_pass=1;
+            status=rf_scene_draw_skybox(scene_world_particle_present,NULL);particle_sky_pass=0;particle_batch_end();
             /* Far backdrop precedes transparent world/models. Drain even on
              * error before the borrowed scene/material owner can retire. */
             if(!overlap_frame || status)GPU_WAIT(5,while(pb_busy()) {});
@@ -2079,6 +2101,8 @@ static int preview(const rf_preview_mesh *mesh, const rf_materials *materials, c
         {uint32_t now=GetTickCount();rf_renderer_frame_split[2]+=now-split_t0;++rf_renderer_frame_split[3];}
         renderer_mark(4,&profile_previous,profiling);
         uint32_t draw_profile_previous=profile_previous;
+        fog_begin_view(streaming && model==4);
+        if(fog_view_active){p=pb_begin();p=fog_push(p,1);pb_end(p);}
         if(model==4 && retained_world.ready==1) {
             int status=retained_world_draw(materials,lightmaps,textures);if(status)return status;
             status=retained_movers_draw(materials,lightmaps,textures);if(status)return status;
@@ -2176,6 +2200,7 @@ static int preview(const rf_preview_mesh *mesh, const rf_materials *materials, c
                 bound_alpha=alpha;methods+=5;++state_changes;
              }
              if(blend!=bound_blend) {
+                p=fog_push(p,blend!=2);
                 p=pb_push1(p,NV097_SET_BLEND_FUNC_SFACTOR,NV097_SET_BLEND_FUNC_SFACTOR_V_SRC_ALPHA);
                 p=pb_push1(p,NV097_SET_BLEND_FUNC_DFACTOR,blend==2?NV097_SET_BLEND_FUNC_DFACTOR_V_ONE:NV097_SET_BLEND_FUNC_DFACTOR_V_ONE_MINUS_SRC_ALPHA);
                 p=pb_push1(p,NV097_SET_BLEND_ENABLE,blend!=0);
@@ -2231,6 +2256,7 @@ static int preview(const rf_preview_mesh *mesh, const rf_materials *materials, c
             /* On success, the HUD's final fence owns all remaining commands.
              * Errors must still finish this pass before any owner can retire. */
             if(status){GPU_WAIT(7,while(pb_busy()) {});return status;}}
+        fog_view_active=fog_installed=0;
         if(lowres)lowres_composite(program,sizeof(program)/4,textures+materials->count);
         {uint32_t hud_t0=GetTickCount();
         {extern uint32_t rf_scene_cockpit_view;
