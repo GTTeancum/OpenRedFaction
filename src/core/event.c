@@ -2143,8 +2143,8 @@ int rf_event_gravity_action(rf_physics_gravity *gravity,float value,uint32_t act
 }
 static int propagates(uint32_t type)
 {
-    return type!=2 && type!=3 && type!=32 && type!=36 && type!=66 && type!=69 &&
-           type!=77 && type!=78 && type!=80 && type!=89;
+    /* Every type but those the byte table at 4b8c6c names. */
+    return type!=2 && type!=3 && type!=32 && type!=36 && type!=66 && type!=69 && type!=89;
 }
 int rf_event_activate(rf_event_state *s,int32_t now,uint32_t source,uint32_t actor,
     uint32_t mode,rf_event_callback callback,void *context)
