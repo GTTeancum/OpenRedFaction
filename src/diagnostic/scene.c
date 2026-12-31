@@ -1178,6 +1178,10 @@ static uint32_t scene_decal_crater(scene_stream *,const float *,const float *,fl
 static void scene_decal_crater_end(uint32_t,float);
 static void scene_decals_clear(void);
 static int scene_decals_tick(scene_stream *);
+static void scene_blood_hit(uint32_t,int32_t,uint32_t); /* 4c624d */
+static void scene_blood_corpse(uint32_t,const float *,const float *,uint32_t); /* 42dc00 */
+static void scene_blood_carve(const float *,float); /* 42e560 */
+static void scene_blood_tick(void);
 static void scene_decals_lightmaps(const rf_lightmaps *);
 static uint32_t scene_explosion_carved; /* the last explosion opened a crater, which has its own burn */
 /* scene_muzzle_flash.inc: flashes at the barrels of accepted shots. */
@@ -5996,6 +6000,7 @@ static void campaign_live_corpse_create(uint32_t slot)
         corpse->update.fade.fade_298=1;corpse->update.fade.flags_29c|=1u;
     }
     actor->object_flags=source.object_flags;actor->view.flags_7c=actor->object_flags;
+    scene_blood_corpse(source.model,request.position,request.basis,source.flags_810);
     ++rf_scene_live_corpses[0];rf_scene_live_corpses[1]=campaign_live_corpse_count;
 }
 static uint32_t scene_authored_corpses_pending;
@@ -18622,6 +18627,7 @@ static int scene_player_round_step(scene_stream *stream,uint32_t frame,scene_pla
         memcpy(&clock_bits,&seconds,4);
         if(!scene_npc_body_contact_reaction_publish(&body_ray,&body_contact))return RF_OK;
         status=rf_scene_npc_damage(handle,&request,1,clock_bits,&effects,&amount);if(!status)status=feedback.status;if(status)return scene_player_failure_return(status,__LINE__,frame);
+        scene_blood_hit(target,request.kind,body_contact.index);
         if(!scene_player_body_source_live(&body_ray) || target>=campaign_npc_body_count ||
            !campaign_npc_bodies || campaign_npc_bodies[target].registration.handle!=handle ||
            rf_object_registry_lookup(&campaign_registry,handle)!=&campaign_npc_bodies[target].registration ||
@@ -20355,6 +20361,7 @@ static int actor_follow_view(void *context,uint32_t frame,const rf_motion_contro
         status=scene_steam_tick(stream,frame);if(status)return status;}
     status=scene_water_actors_tick(stream,frame);if(status)return status;
     if(scene_follow_primary){status=scene_glass_tick(stream,frame);if(status){printf("GLASS_TICK_ERROR %u %d\n",frame,status);return status;}
+        scene_blood_tick();
         status=scene_decals_tick(stream);if(status){printf("DECALS_TICK_ERROR %u %d\n",frame,status);return status;}}
     scene_lighting_stage_cache_tick(0);
     if(scene_follow_primary || scene_player2_live){status=scene_npc_rounds_tick(stream,frame);if(status)return status;}
@@ -22934,6 +22941,7 @@ static int scene_weapon_submit(void *context,uint32_t model,const rf_weapon_hand
 #include "scene_human_draw.inc"
 #include "scene_remote_gameplay.inc"
 #include "scene_decals.inc"
+#include "scene_blood_pools.inc"
 #include "scene_glass.inc"
 #include "scene_npc_fear.inc"
 #include "scene_security_camera.inc"
@@ -23897,6 +23905,7 @@ int rf_scene_draw_particles(rf_scene_particle_sink sink,void *context)
     for(room=0;room<stream->visibility.state.visible_count;room++) {
         uint32_t count=0;
         status=scene_decals_draw(stream,stream->visibility.state.order[room],decal_stamp,sink,context);if(status)goto done;
+        status=scene_blood_draw(stream,stream->visibility.state.order[room],sink,context);if(status)goto done;
         status=scene_glass_draw(stream,stream->visibility.state.order[room],sink,context);if(status)goto done;
         status=rf_level_particles_queue_room(&stream->particles,stream->visibility.state.order[room]+1,
             &stream->particle_camera.frustum,scene_rocket_trail_lookup,stream,workspace->records,2048,&count);if(status)goto done;
@@ -26091,7 +26100,7 @@ static int scene_miner(const rf_level *level,int32_t uid,const char *meshes_path
         /* The level's own collision is only borrowed const by its readers. */
         if(campaign_spawn){status=scene_muzzle_flash_open(tables_path,maps,map_count);if(status)goto done;}
         if(campaign_spawn){status=scene_glass_open(stream,geometry,(rf_geometry_collision_world *)collision,maps,map_count);if(status)goto done;}
-        if(campaign_spawn){status=scene_decals_open(stream,geometry,level,maps,map_count);if(status)goto done;}
+        if(campaign_spawn){status=scene_decals_open(stream,geometry,level,maps,map_count);if(status)goto done;scene_blood_open(maps,map_count);}
         scene_late_load_mark(60,materials);
         if(terrain_ui.stream) {
             rf_vpp identity_sources[9];

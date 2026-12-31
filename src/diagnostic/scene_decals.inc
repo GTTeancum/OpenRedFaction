@@ -406,6 +406,7 @@ static void scene_decal_crater_end(uint32_t slot,float radius)
     scene_decal *d;if(!scene_decals || slot>=SCENE_DECALS)return;
     d=scene_decals->slots+slot;if(!d->used || !(d->shape.flags&RF_DECAL_CRATER))return;
     if(!(radius>0)){scene_decal_remove(slot);--rf_scene_decals[3];return;}
+    scene_blood_carve(d->shape.position,radius);
     d->shape.extent[0]=d->shape.extent[1]=d->shape.extent[2]=2*radius+.5f;d->signature^=1u;
 }
 /* 463420: the record's own room, else the first corner of its box in one. */

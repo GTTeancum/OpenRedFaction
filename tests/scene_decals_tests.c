@@ -1,6 +1,7 @@
 /* Marks in a small synthetic room: bullet marks on a wall and in a corner,
  * their limits and removal, a pane that breaks, an authored mark with its
- * light, tiling and drawing, and a crater burn on a wall that is cut away. */
+ * light, tiling and drawing, a crater burn on a wall that is cut away, and
+ * the blood that spreads under a body. */
 #include "../src/diagnostic/scene.c"
 #define CHECK(x) do{if(!(x)){fprintf(stderr,"decals line%d: %s\n",__LINE__,#x);return 1;}}while(0)
 static unsigned char level_bytes[4096];static uint32_t at;
@@ -120,6 +121,33 @@ int main(void)
      world.rooms[0].tree.faces[0].filter.face_flags|=0x2000u;for(i=0;i<world.rooms[0].tree.face_count;i++)if(world.rooms[0].tree.source_indices[i]==0)world.rooms[0].tree.faces[i].filter.face_flags|=0x2000u;
      scene_decals->slots[burn].signature^=1u;CHECK(!scene_decals_tick(&stream) && !scene_decals->slots[burn].used);
      burn=scene_decal_crater(&stream,(const float[3]){0,2,4},(const float[3]){1,0,0},1);CHECK(burn<SCENE_DECALS);scene_decal_crater_end(burn,0);CHECK(!scene_decals->slots[burn].used && rf_scene_decals[3]==1);}
+    /* Blood under a body killed by the chest: grows from the spine onto the floor, and a crater takes it. */
+    {static campaign_model_owner owner[1];static rf_entity_pose pose;static rf_entity_skeleton skeleton;static rf_entity_render_model model;
+     static campaign_npc_body body[1];float bone[1][12]={{1,0,0,0,1,0,0,0,1,0,.5f,0}};const float at[3]={3.5f,.2f,3},upright[9]={1,0,0,0,1,0,0,0,1};
+     rf_visibility_camera_parameters camera={{640,480,0,0,1,1,1000,1},{3,3,3},{1,0,0,0,0,1,0,-1,0},.1f,1,1,1,0};
+     skeleton.count=1;skeleton.bones=calloc(1,sizeof(*skeleton.bones));strcpy(skeleton.bones[0].name,"spine");
+     campaign_skeletons.items=&skeleton;campaign_skeletons.count=1;campaign_render_models.items=&model;campaign_render_models.count=1;
+     pose.matrices=bone;pose.bone_count=1;owner[0].pose=&pose;owner[0].registration.loaded=1;owner[0].registration.active=&pose.playback.completion.active;
+     owner[0].registration.next=owner[0].registration.previous=&owner[0].registration;campaign_model_owners=owner;campaign_model_owner_count=1;
+     scene_actor_collision_owner=&stream;scene_blood_open(NULL,0);CHECK(!scene_blood_image);scene_blood_image=1;
+     campaign_npc_bodies=body;campaign_npc_body_count=1;body[0].collision_material=3;body[0].damage.effects.health=5;
+     scene_blood_hit(0,1,1);CHECK(!body[0].view.flags_810);body[0].damage.effects.health=0;
+     scene_blood_hit(0,3,1);scene_blood_hit(0,1,0);CHECK(!body[0].view.flags_810);
+     scene_blood_hit(0,2,1);CHECK(body[0].view.flags_810==0x10000000u);
+     scene_blood_corpse(1,at,upright,0);CHECK(!scene_blood_pools.active);
+     scene_blood_corpse(1,at,upright,body[0].view.flags_810);
+     CHECK(scene_blood_pools.active && !rf_scene_blood_pools[4] && rf_scene_blood_pools[1]==1 && scene_blood_pools.active->descriptor==1);
+     CHECK(fabsf(scene_blood_pools.active->position[0]-3.5f)<1e-4f && fabsf(scene_blood_pools.active->position[1]-.01f)<1e-4f);
+     CHECK(!rf_visibility_camera_setup(&camera,&stream.particle_camera));drawn=0;
+     for(i=0;i<240;i++)scene_blood_tick();
+     CHECK(!scene_blood_draw(&stream,0,sink,NULL) && drawn==1 && fabsf(scene_blood_pools.active->extent-.5f*sinf(3.14159265f*.25f))<1e-3f);
+     for(i=0;i<300;i++)scene_blood_tick();
+     CHECK(!scene_blood_draw(&stream,0,sink,NULL) && drawn==2 && scene_blood_pools.active->extent==.5f && !scene_blood_draw(&stream,1,sink,NULL) && drawn==2);
+     for(i=0;i<11;i++)scene_blood_corpse(1,at,upright,0x10000000u);
+     for(k=1,i=0;i<8 && scene_blood_pools.active->next;i++){const rf_corpse_surface_effect *e=scene_blood_pools.active;for(k=1;e->next!=scene_blood_pools.active;k++)e=e->next;}
+     CHECK(k==8);scene_blood_carve((const float[3]){3,0,6},1);CHECK(scene_blood_pools.active);
+     scene_blood_carve((const float[3]){3,0,4},1);CHECK(!scene_blood_pools.active && scene_blood_pools.free && rf_scene_blood_pools[3]==8);
+     campaign_model_owners=NULL;campaign_model_owner_count=0;campaign_npc_bodies=NULL;campaign_npc_body_count=0;}
     CHECK(!rf_scene_decals[7]);scene_decals_close();CHECK(!scene_decals);rf_geometry_collision_world_close(&world);
-    puts("PASS decals: records, placement, wrapping, limits, glass, authored light and tiling, crater burns");return 0;
+    puts("PASS decals: records, placement, wrapping, limits, glass, authored light and tiling, crater burns, blood");return 0;
 }

@@ -198,6 +198,7 @@ static int scene_handheld_penetration_fire(scene_stream *stream,uint32_t frame,
             scene_mp_round_count(campaign_player_object.handle,1); /* 1ca3c0: each body struck */
             status=rf_scene_npc_damage(handle,&request,1,clock_bits,&effects,&amount);
             if(!status)status=feedback.status;if(status)return status;
+            scene_blood_hit(target,request.kind,body_contact.index);
             if(!scene_player_body_source_live(body_ray) || !campaign_npc_bodies ||
                target>=campaign_npc_body_count || campaign_npc_bodies[target].registration.handle!=handle ||
                rf_object_registry_lookup(&campaign_registry,handle)!=&campaign_npc_bodies[target].registration ||
