@@ -312,6 +312,7 @@ static int scene_vehicle_attack_tick(scene_stream *s,uint32_t frame)
         status=scene_vehicle_primary_tick(&a->fire,&scene_vehicle_attack_primary,&owner.resource->tags,tag,
             owner.position,owner.basis,NULL,a->handle,held,owner.allowed,scene_step_seconds,&a->reserve,scene_vehicle_attack_launch,a,&fired);
         if(status){rf_scene_vehicle_attack[11]=(uint32_t)status;return status;}
+        if(fired)scene_muzzle_flash_vehicle(a->handle,5,muzzle);
         if(owner.selected)s->fighter_weapon.primary_reserve=a->reserve;
         scene_vehicle_loop_audio_tick(a->handle,SCENE_VEHICLE_LOOP_ATTACK,5,
             a->fire.held&&(a->reserve>0||fired),fired,muzzle+9);

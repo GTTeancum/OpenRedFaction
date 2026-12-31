@@ -107,6 +107,14 @@ int rf_glare_volume_opacity(double angle_radians,float cone_degrees,float *opaci
  * with outputs preserved. No parent gates, actor modulation or publication. */
 int rf_glare_volume_camera_opacity(const float position[3],const float forward[3],
     const float camera[3],float cone_degrees,float *opacity,uint32_t *draw);
+/*414520 third-person muzzle flash: beam opacity, beam far end and the corona's
+ * opacity and radius for one flash. direction is the muzzle basis forward row;
+ * view_forward is the camera's. The caller draws the beam (glow mode, width
+ * definition height) from end to position and the corona billboard, each with
+ * white and the given alpha byte, and picks the rotation. */
+typedef struct rf_glare_muzzle {float end[3],radius;uint32_t beam_alpha,corona_alpha;} rf_glare_muzzle;
+int rf_glare_muzzle_prepare(const rf_glare_definition *definition,const float position[3],const float direction[3],
+    const float camera[3],const float view_forward[3],float field_of_view,rf_glare_muzzle *out);
 /*414406..41441e /4144bd: resolved actor aim dot modulates beam dimensions.
  * Negative dot suppresses draw without consuming RNG or changing dimensions.
  * Otherwise one CRT draw follows the0.3 minimum length; the unrounded jitter

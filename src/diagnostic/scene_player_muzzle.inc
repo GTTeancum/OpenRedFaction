@@ -9,7 +9,8 @@
  * without that FOV correction; corrected, tracers and rockets visibly leave the
  * drawn barrel. Updated after each view-model pose; consumed by the next shot
  * in the current eye basis, so the point follows the player's movement. */
-static float scene_player_muzzle_eye[3];static uint32_t scene_player_muzzle_slot=UINT32_MAX;
+static float scene_player_muzzle_eye[3],scene_player_muzzle_scale; /* world units that look like one view-model unit there */
+static uint32_t scene_player_muzzle_slot=UINT32_MAX;
 /* Eye basis of the shot being fired (rows right, up, forward). */
 static float scene_fire_basis[3][3];
 uint32_t rf_scene_player_muzzle[4]; /* updates, shots from the barrel, eye fallbacks, slot */
@@ -27,7 +28,7 @@ static void scene_player_muzzle_update(const scene_stream *s,const rf_player_wea
     /* Inverse of the world projection (as debris_visibility.c): same pixel offset. */
     scene_player_muzzle_eye[0]=v[0]/v[2]*(world->scale[2]/world->scale[0])*e[2];
     scene_player_muzzle_eye[1]=v[1]/v[2]*(world->scale[2]/world->scale[1])*e[2];
-    scene_player_muzzle_eye[2]=e[2];
+    scene_player_muzzle_eye[2]=e[2];scene_player_muzzle_scale=view->rotation[4]/v[2]*(world->scale[2]/world->scale[1])*e[2];
     if(!isfinite(scene_player_muzzle_eye[0]) || !isfinite(scene_player_muzzle_eye[1]) || !isfinite(e[2]))return;
     scene_player_muzzle_slot=slot;++rf_scene_player_muzzle[0];rf_scene_player_muzzle[3]=slot;
     memcpy(rf_scene_player_muzzle_point,scene_player_muzzle_eye,12);

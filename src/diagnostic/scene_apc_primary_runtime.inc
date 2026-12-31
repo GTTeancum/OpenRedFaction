@@ -157,6 +157,9 @@ static int scene_apc_primary_tick(scene_stream *stream,uint32_t frame)
             player_input.fire,allowed,dt,&state->reserve,scene_apc_primary_launch,&launch,&fired);
         if(status)return status;
         rf_scene_apc_primary[4]+=fired;
+        if(fired && !jeep){float pose[12]; /* the jeep's gunner sees no glare on the own gun (488967) */
+            status=rf_static_model_tag_place(tags,state->muzzle,basis,position,pose);if(status)return status;
+            scene_muzzle_flash_vehicle(runtime->entry.host.handle,rf_scene_vehicle_enabled,pose);}
         scene_vehicle_loop_audio_tick(runtime->entry.host.handle,SCENE_VEHICLE_LOOP_PLAYER,rf_scene_vehicle_enabled,
             state->scheduler.held&&(state->reserve>0||fired),fired,position);
     }

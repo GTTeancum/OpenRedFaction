@@ -1163,6 +1163,13 @@ static uint32_t scene_glass_checkpoint_room(uint32_t);
 static int scene_glass_checkpoint_prepare(const uint32_t *,uint32_t);
 static void scene_glass_checkpoint_assign(void);
 static void scene_glass_checkpoint_close(void);
+/* scene_muzzle_flash.inc: flashes at the barrels of accepted shots. */
+static void scene_muzzle_flash_shot(uint32_t,int32_t,int32_t,uint32_t,uint32_t,const float *,const float *);
+static void scene_muzzle_flash_npc(uint32_t);
+static void scene_muzzle_flash_vehicle(uint32_t,uint32_t,const float *);
+static void scene_muzzle_flash_player(const scene_stream *);
+static void scene_muzzle_flash_pose(uint32_t);
+static void scene_muzzle_flash_tick(void);
 static int scene_driller_damage_source(uint32_t,uint32_t *);
 #define SCENE_DRILLER_PROJECTILE_OWNER 0x08000000u
 #define SCENE_TURRET_PROJECTILE_OWNER 0x04000000u
@@ -13266,6 +13273,7 @@ static int campaign_enemy_fire_presentation(uint32_t slot,uint32_t animate,
     campaign_npc_body *owner=campaign_npc_bodies+slot;rf_entity_pose *pose=NULL;
     rf_entity_playback_model *model;int32_t sounds[45],sound,motion,action=2;uint32_t i,handle=owner->registration.handle;
     int status,active,was_active=1,warmup_query;scene_crouch_fire_guard crouch_guard;
+    scene_muzzle_flash_npc(slot);
     status=scene_crouch_fire_guard_capture(slot,&crouch_guard);if(status)return status;
     /* The first crouch cohort uses ordinary Attack3. Scripted action12's
      * independent property4ec is outside this new admission; no fabricated
@@ -20233,6 +20241,7 @@ static int actor_follow_view(void *context,uint32_t frame,const rf_motion_contro
     if(scene_follow_primary){status=scene_apc_primary_tick(stream,frame);if(status){printf("APC_TICK_ERROR %u %d\n",frame,status);return status;}}
     status=scene_player_rounds_tick(stream,frame);if(status)return status;
     scene_player_tracers_tick();if(scene_follow_primary)scene_rail_trail_tick();
+    if(scene_follow_primary)scene_muzzle_flash_tick();
     if(scene_follow_primary){status=scene_glass_tick(stream,frame);if(status){printf("GLASS_TICK_ERROR %u %d\n",frame,status);return status;}}
     scene_lighting_stage_cache_tick(0);
     if(scene_follow_primary || scene_player2_live){status=scene_npc_rounds_tick(stream,frame);if(status)return status;}
@@ -23149,6 +23158,7 @@ static int scene_player_weapon_advance(scene_stream *stream,uint32_t frame)
     }
     if(campaign_equipped_slot==13 && campaign_machine_mode.pending)request=-1;
     if(campaign_equipped_slot==16 && stream->undercover && stream->undercover->mode.pending)request=-1;
+    if(frame && rf_scene_combat[0]!=stream->player_shots)scene_muzzle_flash_player(stream);
     stream->player_slot=campaign_view_slot();stream->player_shots=rf_scene_combat[0];stream->player_reload=rf_scene_combat[6];
     status=rf_player_weapon_step(w,request,scene_step_seconds);if(status)return status;
     status=scene_undercover_after_advance(stream);if(status)return status;
@@ -23170,6 +23180,7 @@ static int scene_player_weapon_draw(scene_stream *stream,uint32_t frame)
     rf_scene_player_weapon[7]=0;rf_scene_player_weapon_view[0]=frame+1;scene_player_muzzle_slot=UINT32_MAX;
     rf_scene_player_weapon_view[1]=(uint32_t)campaign_slot_weapon(campaign_equipped_slot);
     rf_scene_player_weapon_view[2]=view_slot;
+    scene_muzzle_flash_pose(0);
     if(scene_turret_player_active())return RF_OK;
     status=scene_player_weapon_advance(stream,frame);if(status)goto done;
     if(scene_player_weapon_holstered() || campaign_explicit_unarmed || !campaign_player_inventory.owned[campaign_slot_weapon(campaign_equipped_slot)] || !w)return RF_OK;
@@ -23179,6 +23190,7 @@ static int scene_player_weapon_draw(scene_stream *stream,uint32_t frame)
     if(scene_scope.active && (campaign_equipped_slot==6 || campaign_equipped_slot==15))return RF_OK;
     status=scene_player_weapon_view_prepare(w,&view,&projection);if(status)goto done;
     scene_player_muzzle_update(stream,w,&view,view_slot);
+    scene_muzzle_flash_pose(1);
     memcpy(rf_scene_player_weapon_view+3,w->position,12);
     memcpy(rf_scene_player_weapon_view+6,&w->fov,4);
     memcpy(rf_scene_player_weapon_view+7,view.camera,12);
@@ -23862,6 +23874,7 @@ done:
     if(status && rf_scene_volume_test_enabled)++rf_scene_volume_test[6];
     if(c.snapshot_owned)free(c.snapshot.objects);if(status)++rf_scene_volume_draw[7];return status;
 }
+#include "scene_muzzle_flash.inc"
 int rf_scene_draw_coronas(rf_scene_particle_sink sink,void *context)
 {
     scene_stream *stream=particle_draw_stream;scene_corona_context c={0};int status;
@@ -23869,8 +23882,9 @@ int rf_scene_draw_coronas(rf_scene_particle_sink sink,void *context)
     if(campaign_endgame.credits)return RF_OK;
     if(!stream || !campaign_spawn || !stream->particle_workspace)return RF_OK;
     /* Fresh owners have no room or samples before the first room refresh. */
-    if(!campaign_glare_rooms){++rf_scene_corona_draw[0];status=scene_rail_trail_draw(stream,sink,context);return status?status:scene_player_tracers_draw(stream,sink,context);}
     c.stream=stream;c.sink=sink;c.context=context;
+    if(!campaign_glare_rooms){++rf_scene_corona_draw[0];status=scene_rail_trail_draw(stream,sink,context);
+        if(!status)status=scene_player_tracers_draw(stream,sink,context);return status?status:scene_muzzle_flash_draw(&c);}
     rf_scene_corona_draw[6]=0;
     if(rf_scene_diagnostic_checksums_enabled || rf_scene_volume_test_enabled) {
         status=scene_corona_snapshot(&c);if(status)return status;
@@ -23880,7 +23894,8 @@ int rf_scene_draw_coronas(rf_scene_particle_sink sink,void *context)
     status=rf_glare_render_pass(&campaign_glare_list,views,1,views[0],0,&backend);
     if(c.snapshot_owned)free(c.snapshot.objects);if(status)++rf_scene_corona_draw[7];
     if(!status)status=scene_rail_trail_draw(stream,sink,context);
-    if(!status)status=scene_player_tracers_draw(stream,sink,context);return status;
+    if(!status)status=scene_player_tracers_draw(stream,sink,context);
+    if(!status)status=scene_muzzle_flash_draw(&c);return status;
 }
 #include "scene_moving_support_test.inc"
 #include "scene_event_gameplay.inc"
@@ -25936,6 +25951,7 @@ static int scene_miner(const rf_level *level,int32_t uid,const char *meshes_path
         }
         stream->capacity=(uint32_t)capacity;stream->sink=sink;stream->context=context;stream->collision=collision;
         /* The level's own collision is only borrowed const by its readers. */
+        if(campaign_spawn){status=scene_muzzle_flash_open(tables_path,maps,map_count);if(status)goto done;}
         if(campaign_spawn){status=scene_glass_open(stream,geometry,(rf_geometry_collision_world *)collision,maps,map_count);if(status)goto done;}
         scene_late_load_mark(60,materials);
         if(terrain_ui.stream) {
@@ -26125,6 +26141,7 @@ done:
     rf_level_visibility_close(&stream->visibility);
     free(stream->light_scratch_memory);
     scene_glass_close(stream);
+    scene_muzzle_flash_close();
     scene_light_regeneration_close(stream);
     rf_lightmap_rgb_close(&stream->light_rgb);free(stream->light_overlay_work);
     rf_visibility_light_storage_close(&stream->light_storage);

@@ -219,6 +219,7 @@ static int scene_turret_scene_shot(void *context,uint32_t source,uint32_t intend
         }
         status=scene_turret_heap_launch(c->stream,source,damage_source,excluded,eye,ray,definition,&scene_turret_heap_explosive,&accepted);
         if(status)return status;if(!accepted)return RF_NOT_FOUND;
+        scene_muzzle_flash_shot(source,weapon,(int32_t)shooter->class_index,UINT32_MAX,0,muzzle,ray);
         ++rf_scene_turret_shots[0];return RF_OK;
     }
     damage=player_source==UINT32_MAX?combat_enemy_primary_damage(definition):definition->damage;
@@ -235,6 +236,7 @@ static int scene_turret_scene_shot(void *context,uint32_t source,uint32_t intend
     status=rf_weapon_spread_ray(ray,spread_degrees,&campaign_enemy_spread_random,spread);if(status)return status;
     for(i=0;i<3;i++)end[i]=eye[i]+spread[i];
     ++rf_scene_turret_shots[0];++rf_scene_enemy_spread[0];
+    scene_muzzle_flash_shot(source,weapon,(int32_t)shooter->class_index,UINT32_MAX,0,muzzle,ray);
     if(spread_degrees>0)++rf_scene_enemy_spread[1];rf_scene_enemy_spread[5]=campaign_enemy_spread_random.value;
     {const char *auto_head="Auto Turret Head";
      const char *name;status=scene_turret_class_name(&campaign_seeds,shooter->class_index,&name);if(status)goto fail;

@@ -334,7 +334,7 @@ static int scene_vehicle_ai_fire(scene_stream *s,scene_vehicle_ai_state *a,const
         status=scene_vehicle_primary_tick(&a->primary_fire,scene_vehicle_ai_gun(a->profile),&owner->resource->tags,tag,
             owner->position,owner->basis,a->profile==2?delta:NULL,a->handle,primary,!!(owner->mask&1u),scene_step_seconds,
             &a->primary_reserve,scene_vehicle_ai_launch_bullet,a,&fired);if(status)return status;
-        if(fired)++rf_scene_vehicle_ai[2];
+        if(fired){++rf_scene_vehicle_ai[2];scene_muzzle_flash_vehicle(a->handle,a->profile,muzzle);}
         scene_vehicle_loop_audio_tick(a->handle,SCENE_VEHICLE_LOOP_AI,owner->profile,
             a->primary_fire.held&&(a->primary_reserve>0||fired),fired,muzzle+9);
     }

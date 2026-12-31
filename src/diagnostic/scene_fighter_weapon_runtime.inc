@@ -104,7 +104,9 @@ static int scene_fighter_weapon_tick(scene_stream *s,uint32_t frame)
     allowed=scene_vehicle_physics_allows_control(s)&&runtime->entry.session.active&&runtime->entry.host.alive&&campaign_player_damage.state.effects.health>0;
     status=scene_fighter_weapon_fire(state,&s->driller->tags,runtime->physics.state.position,runtime->physics.state.orientation,NULL,
         runtime->entry.host.handle,runtime->entry.host.driver,0,player_input.fire,allowed&&!!(scene_vehicle_loadout_selected_mask()&1u),dt,scene_fighter_live_launch,s,&fired);if(status)return status;
-    if(fired){++rf_scene_fighter_weapon[1];++rf_scene_fighter_weapon[5];}
+    if(fired){float pose[12];++rf_scene_fighter_weapon[1];++rf_scene_fighter_weapon[5];
+        status=rf_static_model_tag_place(&s->driller->tags,state->primary_muzzle,runtime->physics.state.orientation,runtime->physics.state.position,pose);if(status)return status;
+        scene_muzzle_flash_vehicle(runtime->entry.host.handle,rf_scene_vehicle_enabled,pose);}
     scene_vehicle_loop_audio_tick(runtime->entry.host.handle,SCENE_VEHICLE_LOOP_PLAYER,5,
         state->primary_fire.held&&(state->primary_reserve>0||fired),fired,runtime->physics.state.position);
     for(free_slot=0;free_slot<4&&state->rockets[free_slot].flight.active;free_slot++){}

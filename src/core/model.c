@@ -110,6 +110,39 @@ int rf_glare_volume_camera_opacity(const float position[3],const float forward[3
     if(dot<-1 || dot>1 || !isfinite(dot))return RF_FORMAT;
     return rf_glare_volume_opacity(acos(dot),cone_degrees,opacity,draw);
 }
+int rf_glare_muzzle_prepare(const rf_glare_definition *definition,const float position[3],const float direction[3],
+    const float camera[3],const float view_forward[3],float field_of_view,rf_glare_muzzle *out)
+{
+    static const float degrees=57.2957802f;float delta[3],unit[3],angle,over,facing,fade,reach;double length,dot;uint32_t i;
+    rf_glare_muzzle value={{0},0,0,0};
+    if(!definition || !position || !direction || !camera || !view_forward || !out)return RF_RANGE;
+    if(!isfinite(field_of_view) || !(field_of_view>0) || !isfinite(definition->cone_degrees) || !isfinite(definition->intensity) ||
+       !isfinite(definition->radius_distance) || !isfinite(definition->length))return RF_FORMAT;
+    for(i=0;i<3;++i) {
+        if(!isfinite(position[i]) || !isfinite(direction[i]) || !isfinite(camera[i]) || !isfinite(view_forward[i]))return RF_FORMAT;
+        delta[i]=(float)((double)position[i]-camera[i]);if(!isfinite(delta[i]))return RF_FORMAT;
+    }
+    length=sqrt(((double)delta[0]*delta[0]+(double)delta[1]*delta[1])+(double)delta[2]*delta[2]);
+    if(!(length>0) || !isfinite(length))return RF_NOT_FOUND;
+    for(i=0;i<3;++i)unit[i]=(float)((1.0/length)*delta[i]);
+    /* Rounding can leave an exactly aligned pair just outside acos's domain. */
+    dot=-(((double)unit[2]*direction[2]+(double)unit[1]*direction[1])+(double)unit[0]*direction[0]);
+    if(dot>1)dot=1;if(dot<-1)dot=-1;
+    angle=(float)(acos(dot)*degrees);if(angle>90)angle=180-angle;
+    over=(float)((double)angle-definition->cone_degrees);
+    fade=(float)(over*(double).04f);fade=fade>1?1:fade<-1?-1:fade;
+    value.beam_alpha=(uint32_t)((float)(((double)fade+1)*.5)*255.0);
+    for(i=0;i<3;++i){value.end[i]=(float)((double)position[i]+(float)((double)direction[i]*definition->length));if(!isfinite(value.end[i]))return RF_FORMAT;}
+    dot=((double)unit[2]*view_forward[2]+(double)unit[1]*view_forward[1])+(double)unit[0]*view_forward[0];
+    if(dot>1)dot=1;if(dot<-1)dot=-1;
+    facing=field_of_view*.5f;facing=(float)((facing-acos(dot)*degrees)/facing+1);
+    reach=(float)length;
+    {double alpha=((double)facing*.5)*(40.0/reach),radius=(double)facing*.5*definition->radius_distance;float shade;
+     if(angle>definition->cone_degrees){alpha*=1-(double)over*.1f;radius*=1-(double)over*.05f;}
+     shade=(float)(alpha*definition->intensity);shade=shade>1?1:shade<0?0:shade;
+     value.corona_alpha=(uint32_t)((double)shade*255);value.radius=radius>0?(float)radius:0;}
+    *out=value;return RF_OK;
+}
 int rf_glare_volume_actor_aim(const float local[3],const float position[3],
     const float basis[9],double *dot,uint32_t *eligible)
 {
