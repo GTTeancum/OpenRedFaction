@@ -16,9 +16,10 @@
  * launch, update every tick after moving, and stop when they discard a
  * projectile without stepping it. Include before the particle bitmap resolver. */
 #define SCENE_ROCKET_TRAIL_TAG 0x70000000u
-#define SCENE_TRAIL_HANDLE 0x7e000000u /* | generation<<6 | entry */
-#define SCENE_TRAIL_ENTRIES 64u
-#define SCENE_TRAIL_TYPES 6u /* four trail templates plus the two flame-stream emitters */
+#define SCENE_TRAIL_HANDLE 0x7e000000u /* | generation<<7 | entry */
+#define SCENE_TRAIL_ENTRIES 128u
+#define SCENE_TRAIL_TYPES 30u /* four trail templates, the two flame-stream emitters and those of scene_object_emitters.inc */
+#define SCENE_TRAIL_BYTES (512u*1024u) /* no more of the latter past this */
 enum { SCENE_TRAIL_PLAYER_ROCKET=1, SCENE_TRAIL_AI_ROCKET, SCENE_TRAIL_APC, SCENE_TRAIL_FIGHTER,
     SCENE_TRAIL_SUBMARINE, SCENE_TRAIL_VEHICLE_AI, SCENE_TRAIL_VEHICLE_ATTACK, SCENE_TRAIL_FLAME };
 typedef struct scene_trail_entry {
@@ -35,6 +36,8 @@ static uint32_t scene_flame_stream_type[2]={UINT32_MAX,UINT32_MAX};
 /* types loaded, emitters created, create misses (pool/entries full), updates,
  * particles created, releases, last status, texture resident bytes */
 uint32_t rf_scene_rocket_trail[8];
+static uint32_t scene_trail_handle(uint32_t entry)
+{scene_trail_generation=(scene_trail_generation+1)&0x3ffffu;return SCENE_TRAIL_HANDLE|(scene_trail_generation<<7)|entry;}
 static void scene_rocket_trail_forget(void)
 {memset(scene_trail_entries,0,sizeof(scene_trail_entries));}
 static void scene_rocket_trail_close(void)
@@ -154,8 +157,7 @@ static int scene_projectile_trail_start(scene_stream *s,uint32_t kind,uint32_t i
     for(i=0;i<SCENE_TRAIL_ENTRIES && scene_trail_entries[i].key;i++){}
     if(i==SCENE_TRAIL_ENTRIES){++rf_scene_rocket_trail[2];return RF_OK;}
     e=scene_trail_entries+i;memset(e,0,sizeof(*e));
-    scene_trail_generation=(scene_trail_generation+1)&0x7ffffu;
-    e->handle=SCENE_TRAIL_HANDLE|(scene_trail_generation<<6)|i;memcpy(e->parent.basis,basis,36);
+    e->handle=scene_trail_handle(i);memcpy(e->parent.basis,basis,36);
     status=scene_trail_pose(s,e,flight);if(status){memset(e,0,sizeof(*e));return status;}
     status=rf_emitter_pool_create(&s->particles.state->emitters,scene_trail_templates+type,(int32_t)e->handle,e->room,1,
         scene_trail_now(frame),&e->parent,&s->particles.state->random,&slot);
@@ -216,7 +218,7 @@ static int scene_rocket_trail_lookup(void *context,uint32_t handle,rf_level_part
     const scene_trail_entry *e;(void)context;
     if(!handle)return RF_OK;
     if((handle&0xfe000000u)!=SCENE_TRAIL_HANDLE)return RF_NOT_FOUND;
-    e=scene_trail_entries+(handle&63u);
+    e=scene_trail_entries+(handle&(SCENE_TRAIL_ENTRIES-1u));
     if(!scene_rocket_trail_ready || !e->key || e->handle!=handle)return RF_OK;
     object->parent=e->parent;object->room=e->room;object->found=1;return RF_OK;
 }

@@ -76,8 +76,7 @@ static int scene_flame_stream_tick(scene_stream *s,uint32_t frame,uint32_t shoot
             for(i=0;i<SCENE_TRAIL_ENTRIES && scene_trail_entries[i].key;i++){}
             if(i==SCENE_TRAIL_ENTRIES){++rf_scene_flame_stream[2];return RF_OK;}
             e=scene_trail_entries+i;memset(e,0,sizeof(*e));
-            scene_trail_generation=(scene_trail_generation+1)&0x7ffffu;
-            e->handle=SCENE_TRAIL_HANDLE|(scene_trail_generation<<6)|i;
+            e->handle=scene_trail_handle(i);
         }
         for(j=0;j<3;j++){e->parent.position[j]=muzzle[j]+direction[j]*(k?.2f:0);e->parent.velocity[j]=0;}
         memcpy(e->parent.basis,basis,36);e->parent.remaining_life=1;e->parent.handle=e->handle;

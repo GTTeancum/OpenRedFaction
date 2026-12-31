@@ -23980,6 +23980,7 @@ done:
 }
 #include "scene_muzzle_flash.inc"
 #include "scene_pieces.inc"
+#include "scene_object_emitters.inc"
 int rf_scene_draw_coronas(rf_scene_particle_sink sink,void *context)
 {
     scene_stream *stream=particle_draw_stream;scene_corona_context c={0};int status;
@@ -24659,6 +24660,7 @@ static int scene_frame(void *context,uint32_t frame,rf_preview_mesh *actor)
                 status=campaign_glare_loss_inject(frame);if(status)return scene_frame_late_failure(status,__LINE__,frame);
                 status=scene_clutter_break_tick(stream,frame);if(status)return scene_frame_late_failure(status,__LINE__,frame);
                 status=scene_pieces_tick(stream,frame);if(status)return scene_frame_late_failure(status,__LINE__,frame);
+                status=scene_object_emitters_tick(stream,frame);if(status)return scene_frame_late_failure(status,__LINE__,frame);
                 status=campaign_glare_retirement_pass(frame);if(status)return scene_frame_late_failure(status,__LINE__,frame);
                 status=campaign_glare_loss_verify(frame);if(status)return scene_frame_late_failure(status,__LINE__,frame);
                 npc_step_profile_mark(3,&npc_clock);
@@ -25976,6 +25978,7 @@ static int scene_miner(const rf_level *level,int32_t uid,const char *meshes_path
             }
             if(scene_flame_resources){scene_late_load_mark(51,materials);status=scene_flame_effects_open(tables_path,maps,map_count);if(status)goto done;}
             status=scene_rocket_trail_open(tables_path,maps,map_count);if(status)goto done; /* Optional authored trails. */
+            scene_object_emitters_open(tables_path,geometry,maps,map_count);
             if(rf_scene_dev_room_enabled) {
 
                 {rf_vpp tables={0};rf_particle_definition billboard={0};uint32_t budget=512*1024;
@@ -26272,7 +26275,7 @@ done:
     scene_clutter_break_effects_close();
     scene_fusion_effects_close();
     scene_flame_effects_close();
-    scene_rocket_trail_close();
+    scene_object_emitters_close();scene_rocket_trail_close();
     if(stream->impact){rf_particle_animation_close(stream->impact->blood_images);rf_particle_animation_close(stream->impact->blood_images+1);rf_explosion_materials_close(&stream->impact->materials);free(stream->impact);}
     free(stream->glare_snapshot);stream->glare_snapshot=NULL;
     free(stream->particle_workspace);particle_draw_stream=NULL;

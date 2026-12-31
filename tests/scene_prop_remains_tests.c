@@ -61,6 +61,20 @@ int main(void)
     CHECK(!memcmp(campaign_clutter_bodies[BROKEN_MONITOR]->state.position,rows[MONITOR].position,12) && campaign_clutter_bodies[BROKEN_MONITOR]->state.first_word==1 && rf_scene_prop_remains[4]==1);
     CHECK(rf_object_registry_lookup(&campaign_registry,campaign_clutter_bodies[BROKEN_MONITOR]->state.handle)==campaign_clutter_bodies[BROKEN_MONITOR]);
     CHECK(!scene_clutter_checkpoint_identity(source,again) && !memcmp(identity,again,32));
+    /* What it carries: smoke for half a second, at its place and in its room, until it is gone. */
+    {
+        static const int32_t smoke[1]={3};static int32_t since[8];rf_particle_emitter_template *t=scene_trail_templates;uint32_t seen=0;
+        t->flags=0x12;t->direction[1]=1;t->min_velocity=t->max_velocity=1;t->min_spawn_delay=t->max_spawn_delay=.05f;t->min_life=t->max_life=9;t->min_radius=t->max_radius=.1f;t->position[1]=.25f;t->frame_count=1;t->bitmap=SCENE_ROCKET_TRAIL_TAG;
+        CHECK(!rf_emitter_pool_init(&particles.emitters,particles.slots,&particles.particles));
+        scene_rocket_trail_ready=scene_trail_type_count=1;scene_carried.ready=1;scene_carried.names[3]=1;scene_carried.since=since;scene_carried.prop_count=LEVEL+1;
+        classes[1].emitters=smoke;classes[1].emitter_count=1;classes[1].emitter_lifetime=.5f;k=particles.particles.live[0]+particles.particles.live[1];
+        for(i=200;i<290;i++)CHECK(!scene_object_emitters_tick(&stream,i));
+        CHECK(rf_scene_object_emitters[0]==1 && rf_scene_object_emitters[3]>=7 && rf_scene_object_emitters[3]<=11 && !rf_scene_object_emitters[4]);
+        for(i=0;i<RF_PARTICLE_CAPACITY;i++)if(particles.records[i].bitmap==SCENE_ROCKET_TRAIL_TAG && particles.records[i].radius>0){++seen;CHECK(particles.records[i].position[0]==2 && particles.records[i].position[1]==2.25f && particles.records[i].position[2]==2);}
+        CHECK(seen==rf_scene_object_emitters[3]+1); /* and the one it began with */
+        FLAGS(BROKEN_MONITOR)|=2u;CHECK(!scene_object_emitters_tick(&stream,290) && rf_scene_object_emitters[4]==1 && !since[BROKEN_MONITOR]);FLAGS(BROKEN_MONITOR)&=~2u;
+        scene_carried.since=NULL;scene_carried.ready=0;
+    }
     /* The lamp splinters under a shot, not under a blast, and is gone at once. */
     CHECK(!hurt(LAMP,1) && !scene_clutter_break_tick(&stream,70) && (FLAGS(LAMP)&2) && !campaign_clutter_damage_bindings[LAMP].replacing && rf_scene_vclips[5]==16);
     CHECK(!hurt(CRATE,3) && !scene_clutter_break_tick(&stream,71) && (FLAGS(CRATE)&2) && rf_scene_vclips[5]==16);
