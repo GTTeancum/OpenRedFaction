@@ -54,21 +54,35 @@ static int scene_clutter_break_impacts_tick(scene_stream *s,uint32_t frame,uint3
     return RF_OK;
 }
 
+/* 40fe10: what a prop at the end of its health does this frame. */
+static int scene_clutter_break_leave(scene_stream *s,uint32_t slot,int32_t now,uint32_t *explodes)
+{
+    scene_clutter_damage_binding *b=campaign_clutter_damage_bindings+slot;rf_clutter_base_owner *o=campaign_clutter_bodies[slot];
+    rf_clutter_class *c=campaign_clutter_classes.items+o->state.class_index;uint32_t actions,left;int status;
+    status=rf_prop_break_step(c->flags,b->killing_type,scene_prop_class(c->corpse)!=UINT32_MAX,c->explosion,
+        campaign_clutter_damage_profiles[o->state.class_index].break_particles,now,&c->timer,&b->breaking,&actions);if(status)return status;
+    b->break_pending=0;b->replacing=!(actions&RF_PROP_DEAD);*explodes=actions&RF_PROP_EXPLODE;
+    if(actions&RF_PROP_SHARDS){status=scene_prop_glass(s,slot);if(status)return status;}
+    if(b->replacing){o->state.flags&=~2u;return RF_OK;} /* it stands until then */
+    left=actions&RF_PROP_REPLACE?scene_prop_remains_show(slot):0;o->state.flags|=2u;
+    if((actions&RF_PROP_REPLACE) && !left && rf_scene_combat_trace)printf("CLUTTER_REMAINS_MISSING uid%u class%s\n",o->uid,c->corpse);
+    if(actions&RF_PROP_DEBRIS)scene_piece_wreck_clutter(o); /* 410257 */
+    return RF_OK;
+}
 static int scene_clutter_break_tick(scene_stream *s,uint32_t frame)
 {
-    uint32_t i,j;int status,expired;int32_t now=(int32_t)(((uint64_t)frame*1000/60)%RF_TIMER_PERIOD);
+    uint32_t i,j,explodes=0;int status;int32_t now=(int32_t)(((uint64_t)frame*1000/60)%RF_TIMER_PERIOD);
     for(i=0;i<2;i++){status=scene_clutter_break_impacts_tick(s,frame,i);if(status)return status;}
     for(i=0;campaign_clutter_bodies&&campaign_clutter_damage_bindings&&i<campaign_clutter_records.count;i++){
         scene_clutter_damage_binding *binding=campaign_clutter_damage_bindings+i;
         rf_clutter_base_owner *owner=campaign_clutter_bodies[i];scene_clutter_damage_profile *profile;
         rf_weapon_flight_contact contact={0};rf_collision_room_location room;
-        if(!binding->break_pending)continue;binding->break_pending=0;
+        if(!binding->break_pending && !binding->replacing)continue;
         if(!owner||owner->state.handle!=binding->handle||!scene_clutter_damage_identity(&campaign_registry,owner)||
-           owner->state.health>0||owner->state.class_index<0||(uint32_t)owner->state.class_index>=campaign_clutter_classes.count)continue;
+           owner->state.health>0||owner->state.class_index<0||(uint32_t)owner->state.class_index>=campaign_clutter_classes.count){binding->break_pending=binding->replacing=0;continue;}
         profile=campaign_clutter_damage_profiles+owner->state.class_index;
-        scene_piece_wreck_clutter(owner); /* 410257 */
-        if(owner->state.definition->explosion<0)continue;
-        status=rf_timer_expired(owner->state.definition->timer,now,&expired);if(status)return status;if(!expired)continue;
+        status=scene_clutter_break_leave(s,i,now,&explodes);if(status)return status;
+        if(owner->state.definition->explosion<0 || !explodes)continue;
         for(j=0;j<3;j++)contact.hit.point[j]=owner->state.position[j]+profile->break_offset[0]*owner->matrix[j]+
             profile->break_offset[1]*owner->matrix[3+j]+profile->break_offset[2]*owner->matrix[6+j];
         contact.hit.normal[1]=1;contact.object=UINT32_MAX;
@@ -100,9 +114,8 @@ static int scene_clutter_break_tick(scene_stream *s,uint32_t frame)
                     campaign_clutter_records.items[i].uid,frame,owner->state.definition->explosion,sound-1);
             }
         }
-        /* Mark the shared cooldown before delivering damage. Other owners only
-         * enqueue a pending break; this bounded scan never calls itself. */
-        status=rf_timer_set(&owner->state.definition->timer,now,50);if(status)return status;
+        /* The shared cooldown is marked already. Other owners only enqueue a
+         * pending break; this bounded scan never calls itself. */
         if(profile->break_damage>0){
             status=scene_explosion_blast_source(s,frame,contact.hit.point,profile->break_damage,profile->break_radius,UINT32_MAX,3);
             if(status)return status;

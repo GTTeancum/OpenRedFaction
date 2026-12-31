@@ -35,4 +35,14 @@ int rf_clutter_damage_apply(const rf_clutter_gameplay_definition *,
 int rf_clutter_damage_receive(const rf_clutter_gameplay_definition *,
     const rf_clutter_damage_state *,float damage,int32_t damage_type,
     uint32_t override_protection,rf_clutter_damage_result *);
+/* 40fe10 from 40fecc on: a prop at the end of its health, once per frame until
+ * RF_PROP_DEAD. Waits 75 ms for a class that has a broken version ("$Corpse
+ * Class Name"), throws debris only for one without, whose explosion clip has no
+ * particles of its own. A lamp (class flag 0x10) splinters under bullets and
+ * bashes (types 0..2), and only then may leave a broken version. The class's
+ * explosion timer is started again (50 ms) with each RF_PROP_EXPLODE. */
+enum {RF_PROP_EXPLODE=1,RF_PROP_SHARDS=2,RF_PROP_REPLACE=4,RF_PROP_DEAD=8,RF_PROP_DEBRIS=16};
+typedef struct rf_prop_break {uint32_t splintered;int32_t deadline;} rf_prop_break; /* +2cc, +2b4; deadline -1 before the first call */
+int rf_prop_break_step(uint32_t class_flags,int32_t killing_type,uint32_t has_remains,int32_t explosion,uint32_t explosion_particles,
+    int32_t now,int32_t *class_timer,rf_prop_break *state,uint32_t *actions);
 #endif

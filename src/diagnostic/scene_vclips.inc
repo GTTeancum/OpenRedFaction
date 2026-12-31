@@ -19,7 +19,7 @@ typedef struct scene_clip {
 static struct {
     scene_clip *items;uint32_t count,bytes;rf_random_state random;
     struct {uint32_t clip,active;float position[3],basis[9],age;} plays[SCENE_CLIP_VFX_PLAYS];
-    int32_t splash[5];uint32_t frame;rf_particle_animation bubble; /* 4c9320 */
+    int32_t splash[5];uint32_t frame;rf_particle_animation bubble,shard; /* 4c9320, 40ffc0 */
 } scene_vclips;
 /* clips, bytes, skipped parts, plays, sprites, particles, vfx plays, explosions, sounds, last status */
 uint32_t rf_scene_vclips[10];
@@ -38,7 +38,7 @@ static void scene_vclips_close(void)
         rf_particle_animation_close(&scene_vclips.items[i].sprite);rf_particle_animation_close(&scene_vclips.items[i].particle);
         scene_clip_vfx_close(&scene_vclips.items[i].vfx);
     }
-    rf_particle_animation_close(&scene_vclips.bubble);free(scene_vclips.items);memset(&scene_vclips,0,sizeof(scene_vclips));memset(scene_vclips.splash,-1,sizeof(scene_vclips.splash));
+    rf_particle_animation_close(&scene_vclips.bubble);rf_particle_animation_close(&scene_vclips.shard);free(scene_vclips.items);memset(&scene_vclips,0,sizeof(scene_vclips));memset(scene_vclips.splash,-1,sizeof(scene_vclips.splash));
 }
 static void scene_clip_image(rf_particle_animation *image,const char *name,rf_vpp *maps,uint32_t map_count)
 {
@@ -121,10 +121,12 @@ static void scene_vclips_open(const char *tables_path,rf_vpp *meshes,rf_vpp *map
         for(i=0;i<5;i++)scene_vclips.splash[i]=scene_clip_open(splashes[i],&tables,meshes,maps,map_count,materials);
         scene_clip_image(&scene_vclips.bubble,"bubble01_A.tga",maps,map_count);
         for(i=0;campaign_clutter_bodies && i<campaign_clutter_records.count;i++) {
-            const rf_clutter_base_owner *o=campaign_clutter_bodies[i];int32_t clip;
-            if(!o || o->state.class_index<0 || (uint32_t)o->state.class_index>=campaign_clutter_classes.count)continue;
-            clip=campaign_clutter_classes.items[o->state.class_index].explosion;
-            if(clip<0 || clip>=64 || !campaign_clutter_damage_profiles || campaign_clutter_damage_profiles[o->state.class_index].break_effect || scene_clutter_break_foley_groups[clip])continue;
+            uint32_t cls;int32_t clip;
+            if(!campaign_clutter_bodies[i] && scene_prop_remains_model(i)==UINT32_MAX)continue;
+            cls=scene_prop_class(campaign_clutter_records.items[i].class_name);if(cls==UINT32_MAX)continue;
+            if((campaign_clutter_classes.items[cls].flags&0x10u) && !scene_vclips.shard.count)scene_clip_image(&scene_vclips.shard,"glasshard_A.tga",maps,map_count);
+            clip=campaign_clutter_classes.items[cls].explosion;
+            if(clip<0 || clip>=64 || !campaign_clutter_damage_profiles || campaign_clutter_damage_profiles[cls].break_effect || scene_clutter_break_foley_groups[clip])continue;
             (void)scene_clip_open(campaign_clutter_catalogs.names.vclips[clip],&tables,meshes,maps,map_count,materials);
         }
     }
@@ -135,6 +137,7 @@ static const rf_particle_animation *scene_vclips_image(uint32_t tag)
 {
     const rf_particle_animation *a;
     if(tag==SCENE_CLIPS*2+1)return scene_steam_image();
+    if(tag==SCENE_CLIPS*2+2)return scene_vclips.shard.count?&scene_vclips.shard:NULL;
     if(tag==SCENE_CLIPS*2)return scene_vclips.bubble.count?&scene_vclips.bubble:NULL;
     if((tag>>1)>=scene_vclips.count)return NULL;
     a=tag&1u?&scene_vclips.items[tag>>1].particle:&scene_vclips.items[tag>>1].sprite;return a->count?a:NULL;
@@ -188,6 +191,25 @@ static int scene_water_splash(scene_stream *s,uint32_t kind,const float point[3]
     int32_t slot=kind<5?scene_vclips.splash[kind]:-1;
     if(slot>=0)return scene_clip_play(s,slot,point,NULL,scale,sound,frame);
     if(kind==SCENE_SPLASH_MEDIUM){if(sound)combat_sound("Medium Water Splash",point);scene_ripple_start(s,point,frame,0);}
+    return RF_OK;
+}
+/* 40ff75: a lamp whose glass a shot broke. */
+static int scene_prop_glass(scene_stream *s,uint32_t slot)
+{
+    static const char tag[]="light_prop";const rf_clutter_base_owner *o=campaign_clutter_bodies[slot];
+    float base[3],pose[12];int32_t index=-1;uint32_t i,id;int status;rf_particle_spawn p;
+    if(!scene_vclips.shard.count || !s->particles.state)return RF_OK;
+    memcpy(base,o->state.position,12);
+    if(!rf_scene_clutter_tag_find(o->state.handle,(rf_model_name){tag,sizeof(tag)-1},&index) && index>=0 &&
+       !rf_scene_clutter_tag_place(o->state.handle,index,pose))memcpy(base,pose+9,12);
+    for(i=0;i<16;i++) {
+        if(rf_prop_glass_shard(base,o->matrix+3,&scene_vclips.random,&p))return RF_OK;
+        p.bitmap=SCENE_CLIP_TAG+SCENE_CLIPS*2+2;
+        status=rf_particle_pool_create(&s->particles.state->particles,0,&p,UINT32_MAX,o->state.first_word,0,&scene_vclips.random,&id);
+        if(status==RF_NOT_FOUND)return RF_OK;
+        if(status)return status;
+        ++rf_scene_vclips[5];
+    }
     return RF_OK;
 }
 /* 412b60: a thrown piece. */

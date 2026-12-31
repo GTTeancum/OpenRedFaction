@@ -1193,6 +1193,7 @@ static void scene_vclips_reset(scene_stream *);
 static int32_t scene_clip_find(int32_t);
 static uint32_t scene_piece_same(const char *,const char *);
 static int scene_clip_play(scene_stream *,int32_t,const float *,const float *,float,uint32_t,uint32_t);
+static int scene_prop_glass(scene_stream *,uint32_t);
 static uint32_t scene_glass_find(uint32_t);
 static int scene_water_splash(scene_stream *,uint32_t,const float *,float,uint32_t,uint32_t);
 static int scene_water_splash_round(scene_stream *,int32_t,const float *,float,uint32_t);
@@ -4715,6 +4716,7 @@ int rf_scene_clutter_pose_set(uint32_t handle,const float position[3],const floa
 }
 
 #include "scene_group_control_children.inc"
+#include "scene_prop_remains.inc"
 int rf_scene_clutter_tag_find(uint32_t handle,rf_model_name query,int32_t *index)
 {
     uint32_t i,model;int status;if(!index)return RF_RANGE;
@@ -4960,7 +4962,7 @@ static int campaign_clutter_bodies_open(const rf_geometry_collision_world *world
     memset(rf_scene_clutter_bodies,0,sizeof(rf_scene_clutter_bodies));rf_object_list_init(&campaign_clutter_objects);campaign_clutter_uid_cursor=UINT32_MAX;
     bytes=(uint64_t)campaign_clutter_records.count*(sizeof(*campaign_clutter_bodies)+sizeof(*campaign_clutter_damage_bindings))+
         (uint64_t)campaign_clutter_model_count*sizeof(*campaign_clutter_shared)+sizeof(campaign_clutter_objects)+sizeof(campaign_clutter_uid_cursor);
-    if(bytes>budget)return RF_RANGE;peak=bytes;
+    if(bytes>budget)return RF_RANGE;peak=bytes;scene_prop_remains_hold();
     if(campaign_clutter_records.count){campaign_clutter_damage_bindings=calloc(campaign_clutter_records.count,sizeof(*campaign_clutter_damage_bindings));
         if(!campaign_clutter_damage_bindings)return RF_IO;}
     rf_scene_clutter_damage[7]=campaign_clutter_records.count*sizeof(*campaign_clutter_damage_bindings);
@@ -5053,10 +5055,27 @@ static int campaign_clutter_render_open(rf_vpp *archive)
         if(j==campaign_clutter_classes.count){++rf_scene_clutter_render[2];continue;}
         c=campaign_clutter_classes.items+j;
         if(c->model_kind!=1){++rf_scene_clutter_render[3];continue;}
-        status=rf_model_compiled_filename(c->model,name,".v3m");if(status)goto fail;
+        status=rf_model_compiled_filename(c->model,name,".v3m");
+        if(status && i>=campaign_clutter_authored()){status=RF_OK;++rf_scene_prop_remains[1];continue;}if(status)goto fail;
         for(j=0;j<campaign_clutter_model_count;++j) {
             const char *key=campaign_clutter_models[j].name;
             if(rf_emitter_name_lookup(&key,1,name)==0)break;
+        }
+        if(j==campaign_clutter_model_count && i>=campaign_clutter_authored()) {
+            /* A broken version that can't be had leaves only itself out. */
+            campaign_clutter_model *m=campaign_clutter_models+j;uint32_t held=(uint32_t)bytes+(uint32_t)sizeof(*file);
+            if(held+sizeof(m->resource)>=budget || rf_model_file_open(file,archive,name) ||
+               rf_static_render_resource_open(file,(uint32_t)(budget-held+sizeof(m->resource)),&m->resource)){++rf_scene_prop_remains[1];continue;}
+            held+=m->resource.allocated_bytes-(uint32_t)sizeof(m->resource);
+            status=rf_model_collision_resource_open(&m->collision,file,(uint32_t)(budget-held+sizeof(m->collision)));
+            if(!status){held+=m->collision.accounted_bytes-(uint32_t)sizeof(m->collision);
+                status=rf_static_model_tags_open(file,(uint32_t)(budget-held+sizeof(m->tags)),&m->tags);}
+            if(status) {
+                rf_model_collision_resource_close(&m->collision);rf_static_render_resource_close(&m->resource);
+                memset(m,0,sizeof(*m));status=RF_OK;++rf_scene_prop_remains[1];continue;
+            }
+            held+=m->tags.allocated_bytes-(uint32_t)sizeof(m->tags);bytes=held-sizeof(*file);
+            memcpy(m->name,name,strlen(name)+1);++campaign_clutter_model_count;
         }
         if(j==campaign_clutter_model_count) {
             rf_static_render_resource *resource=&campaign_clutter_models[j].resource;
@@ -5150,10 +5169,10 @@ static int campaign_clutter_materials_open(const char *tables_path,rf_vpp *archi
 {
     /* L11S2 has104 authored material slots; the former1MiB cap rejects
      * its retained64px set. Keep a bounded2MiB cap, as for NPC materials. */
-    const uint32_t budget=2*1024*1024;uint8_t (*records)[84]=NULL;
+    const uint32_t budget=2*1024*1024+(scene_prop_remains.count>campaign_clutter_authored()?SCENE_PROP_REMAINS_BYTES:0);uint8_t (*records)[84]=NULL;
     uint64_t count=0,scratch,offset_bytes,persistent,stage_peak,peak;uint32_t i,j,k,h=2166136261u,p=2166136261u,appearance_count=0;
     uint32_t *representatives=NULL;char *table=NULL,(*replacement_names)[64]=NULL;const char **overrides=NULL;
-    rf_entity_assets *assets=NULL;rf_vpp tables={0};rf_vpp_entry entry;int status;
+    rf_entity_assets *assets=NULL;rf_vpp tables={0};rf_vpp_entry entry;int status,again=0;
     if(campaign_clutter_material_offsets || campaign_clutter_appearance_slots || campaign_clutter_materials.items)return RF_RANGE;
     memset(rf_scene_clutter_load_trace,0,sizeof(rf_scene_clutter_load_trace));
     rf_scene_clutter_load_trace[0]=1;rf_scene_clutter_load_trace[1]=budget;
@@ -5185,7 +5204,7 @@ static int campaign_clutter_materials_open(const char *tables_path,rf_vpp *archi
     rf_scene_clutter_load_trace[0]=2;rf_scene_clutter_load_trace[2]=(uint32_t)persistent;
     rf_scene_clutter_load_trace[3]=(uint32_t)scratch;rf_scene_clutter_load_trace[4]=(uint32_t)count;
     rf_scene_clutter_load_trace[5]=(uint32_t)stage_peak;
-    if(stage_peak>budget){status=RF_RANGE;goto fail;}
+    if(stage_peak>budget){status=RF_RANGE;again=(int)scene_prop_remains_drop();goto fail;}
     campaign_clutter_material_offsets=malloc((size_t)offset_bytes);
     table=malloc(entry.size);assets=malloc(sizeof(*assets));
     if(count){records=malloc((size_t)count*84);replacement_names=calloc((size_t)count,64);overrides=calloc((size_t)count,sizeof(*overrides));}
@@ -5216,6 +5235,7 @@ static int campaign_clutter_materials_open(const char *tables_path,rf_vpp *archi
     free(table);table=NULL;free(assets);assets=NULL;free(representatives);representatives=NULL;
     rf_scene_clutter_load_trace[0]=3;rf_scene_clutter_load_trace[7]=(uint32_t)(budget-persistent-scratch);
     status=rf_model_materials_open_records_overrides(&campaign_clutter_materials,records,k,overrides,archives,archive_count,(uint32_t)(budget-persistent-scratch));
+    if(status && scene_prop_remains_drop()){again=1;goto fail;} /* before the level's own textures lose detail */
     if(status==RF_RANGE){rf_scene_clutter_load_trace[0]=4;status=rf_model_materials_open_records_overrides_limit(&campaign_clutter_materials,records,k,overrides,archives,archive_count,(uint32_t)(budget-persistent-scratch),128);}
     if(status==RF_RANGE){rf_scene_clutter_load_trace[0]=5;status=rf_model_materials_open_records_overrides_limit(&campaign_clutter_materials,records,k,overrides,archives,archive_count,(uint32_t)(budget-persistent-scratch),64);}
     if(status)goto fail;
@@ -5243,7 +5263,8 @@ static int campaign_clutter_materials_open(const char *tables_path,rf_vpp *archi
     rf_vpp_close(&tables);free(table);free(assets);free(representatives);free(overrides);free(replacement_names);
     free(campaign_clutter_appearance_slots);campaign_clutter_appearance_slots=NULL;
     free(records);free(campaign_clutter_material_offsets);campaign_clutter_material_offsets=NULL;
-    rf_model_materials_close(&campaign_clutter_materials);return status;
+    rf_model_materials_close(&campaign_clutter_materials);
+    return again?campaign_clutter_materials_open(tables_path,archives,archive_count):status;
 }
 static int scene_rocket_definitions_open(rf_vpp *tables)
 {
@@ -5377,7 +5398,7 @@ static int campaign_clutter_open(const char *tables_path,const rf_level *level)
             if(campaign_clutter_classes.count && !campaign_clutter_damage_profiles)status=RF_IO;}
         if(!status)status=scene_clutter_damage_profiles_read(raw,entry.size,campaign_clutter_classes.items,campaign_clutter_classes.count,campaign_clutter_damage_profiles);
         free(raw);
-        {float clip_damage[64]={0};uint32_t resolved[64]={0};
+        {float clip_damage[64]={0};uint32_t resolved[64]={0},clip_particles[64]={0};
             for(i=0;!status&&i<campaign_clutter_classes.count;i++){
                 scene_clutter_damage_profile *profile=campaign_clutter_damage_profiles+i;
                 int32_t clip_index=campaign_clutter_classes.items[i].explosion;
@@ -5387,8 +5408,9 @@ static int campaign_clutter_open(const char *tables_path,const rf_level *level)
                     status=rf_vclip_definition_load(&tables,campaign_clutter_catalogs.names.vclips[clip_index],65536,&clip);
                     if(status)break;
                     status=scene_clutter_break_foley_bind((uint32_t)clip_index,&clip,&campaign_foley);if(status)break;
-                    clip_damage[clip_index]=clip.damage;resolved[clip_index]=1;
+                    clip_damage[clip_index]=clip.damage;clip_particles[clip_index]=clip.particle_count>0;resolved[clip_index]=1;
                 }
+                profile->break_particles=clip_particles[clip_index]; /* 4c1e90 */
                 profile->break_damage=(float)((double)clip_damage[clip_index]*profile->break_radius*profile->break_damage);
                 if(!isfinite(profile->break_damage))status=RF_RANGE;
             }
@@ -5400,6 +5422,7 @@ static int campaign_clutter_open(const char *tables_path,const rf_level *level)
     rf_table_text_cache_end();rf_vpp_close(&tables);if(status)return status;
     status=rf_level_owned_clutter_open(level,128*1024,&campaign_clutter_records);
     if(status!=RF_OK && status!=RF_NOT_FOUND)return status;
+    if(!status)scene_prop_remains_open();
     rf_scene_clutter[0]=campaign_clutter_classes.count;rf_scene_clutter[1]=campaign_clutter_records.count;
     rf_scene_clutter[3]=campaign_clutter_classes.allocated_bytes;
     rf_scene_clutter[4]=campaign_clutter_records.allocated_bytes;
@@ -7281,7 +7304,7 @@ static void campaign_close_movers(void)
     if(closed){if(!scene_session_retire_status)scene_session_retire_status=closed;rf_scene_close_movers_failure[0]=__LINE__;rf_scene_close_movers_failure[1]=(uint32_t)closed;return;}
     scene_medic_syringe_resources_close();
     campaign_clutter_render_close();
-    rf_level_owned_clutter_close(&campaign_clutter_records);
+    rf_level_owned_clutter_close(&campaign_clutter_records);scene_prop_remains_close();
     free(campaign_clutter_damage_profiles);campaign_clutter_damage_profiles=NULL;
     rf_clutter_classes_close(&campaign_clutter_classes);
     rf_clutter_catalogs_close(&campaign_clutter_catalogs);
@@ -16314,14 +16337,14 @@ static int scene_checkpoint_capture(scene_stream *s)
         {rf_weapon_modes_checkpoint modes;
          status=scene_weapon_modes_checkpoint_capture(s,&modes);if(status)goto done;
          status=rf_weapon_modes_checkpoint_encode(scene_remote_checkpoint_catalog_hash(),&modes,modes_blob,sizeof(modes_blob),&modes_bytes);if(status)goto done;}
-        if(campaign_clutter_records.count) {
+        if(campaign_clutter_authored()) {
             const unsigned char *source=s->terrain_source_count>1?s->terrain_sources[0].authored->source_identity:s->terrain_authored->source_identity;
             uint32_t capacity;int32_t now;
-            if(campaign_clutter_records.count>RF_CLUTTER_CHECKPOINT_MAX_COUNT || combat_frame==UINT32_MAX){status=RF_RANGE;goto done;}
+            if(campaign_clutter_authored()>RF_CLUTTER_CHECKPOINT_MAX_COUNT || combat_frame==UINT32_MAX){status=RF_RANGE;goto done;}
             /* The same simulation tick and wrap convention used by prop breaks. */
             now=(int32_t)(((uint64_t)combat_frame*1000/60)%RF_TIMER_PERIOD);
             status=scene_clutter_checkpoint_identity(source,clutter_identity);if(status)goto done;
-            capacity=RF_CLUTTER_CHECKPOINT_HEADER+campaign_clutter_records.count*RF_CLUTTER_CHECKPOINT_ROW;
+            capacity=RF_CLUTTER_CHECKPOINT_HEADER+campaign_clutter_authored()*RF_CLUTTER_CHECKPOINT_ROW;
             clutter_blob=malloc(capacity);if(!clutter_blob){status=RF_IO;goto done;}
             status=scene_clutter_checkpoint_capture(source,now,clutter_blob,capacity,&clutter_bytes);if(status)goto done;
             if(prefix+remote_bytes+vehicle_bytes>SCENE_CHECKPOINT_MAX ||

@@ -4716,3 +4716,14 @@ int rf_bullet_bubble(const float start[3],const float end[3],float bubbles,uint3
     v.radius=vclip_range(&next,.01f,.02f);v.gravity_scale=vclip_range(&next,-.03f,-.1f); /* they rise */
     v.frame_count=1;v.color=0xffffffffu;v.color_destination=0x00ffffffu;v.flags=0xc;*random=next;*out=v;return RF_OK;
 }
+int rf_prop_glass_shard(const float base[3],const float up[3],rf_random_state *random,rf_particle_spawn *out)
+{
+    rf_particle_spawn v={0};rf_random_state next;float by[3],speed;uint32_t k;int status;
+    if(!base || !up || !random || !out)return RF_RANGE;
+    next=*random;for(k=0;k<3;k++)by[k]=vclip_range(&next,0,1);
+    for(k=0;k<3;k++)v.position[k]=(float)((double)(float)((double)base[k]+by[k])+(float)((double)up[k]*.1f));
+    status=rf_particle_cone_oriented(up,.44f,&next,v.velocity);if(status)return status;
+    speed=vclip_range(&next,1,5);for(k=0;k<3;k++)v.velocity[k]=(float)((double)v.velocity[k]*speed);
+    v.radius=.2f;v.gravity_scale=1;v.life=3;v.frame_count=1;v.color=0xffffffffu;v.color_destination=0x00ffffffu;v.flags=0x20c;
+    *random=next;*out=v;return RF_OK;
+}

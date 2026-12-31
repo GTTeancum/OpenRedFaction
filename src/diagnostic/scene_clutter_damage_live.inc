@@ -10,12 +10,13 @@
  * a mesh can have different health/protection/factors. No retained resources. */
 typedef struct scene_clutter_damage_profile {
     float life,damage_factors[11];
-    uint32_t protected_object,ordinary;
+    uint32_t protected_object,ordinary,break_particles;
     float break_radius,break_offset[3],break_damage;uint32_t break_effect;
 } scene_clutter_damage_profile;
 typedef struct scene_clutter_damage_binding {
     uint32_t handle,initialized,break_pending;
     int32_t killing_type,class_index;
+    uint32_t replacing;rf_prop_break breaking; /* stands until its broken version comes */
 } scene_clutter_damage_binding;
 typedef struct scene_clutter_damage_live_result {
     uint32_t accepted,applied,retired;
@@ -75,7 +76,7 @@ static int scene_clutter_damage_bind(const rf_object_registry *registry,
     if(!isfinite(profile->life) || profile->ordinary>1 || profile->protected_object!=(uint32_t)(profile->life<0))return RF_RANGE;
     for(i=0;i<11;++i)if(!isfinite(profile->damage_factors[i]))return RF_RANGE;
     if(owner->state.flags&2)return RF_RANGE;
-    b.handle=owner->state.handle;b.initialized=1;b.killing_type=-1;b.class_index=owner->state.class_index;
+    b.breaking.deadline=-1;b.handle=owner->state.handle;b.initialized=1;b.killing_type=-1;b.class_index=owner->state.class_index;
     if(profile->ordinary){
         owner->state.health=profile->life<0?100:profile->life;owner->state.armor=0;
         owner->state.flags=(owner->state.flags&~4u)|(profile->protected_object?4u:0u);
@@ -96,7 +97,7 @@ static int scene_clutter_damage_receive_live_mode(const rf_object_registry *regi
        binding->handle!=owner->state.handle || binding->class_index!=owner->state.class_index ||
        !isfinite(damage) || type< -1 || type>10 || scripted_slay>1)return RF_RANGE;
     value.health_before=value.health_after=owner->state.health;value.killing_type=binding->killing_type;
-    if(!profile->ordinary || (owner->state.flags&2u) ||
+    if(!profile->ordinary || (owner->state.flags&2u) || binding->replacing ||
        (!scripted_slay && (owner->state.flags&0x4000u))){*out=value;return RF_OK;}
     memcpy(d.damage_factors,profile->damage_factors,sizeof(d.damage_factors));
     s.health=owner->state.health;s.object_flags=owner->state.flags;s.killing_type=binding->killing_type;

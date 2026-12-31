@@ -2,7 +2,7 @@
 /* Prepared rows contain live immunity, after decoding the disk bit4 override. */
 #include "rf/prepare_memory.h"
 #include "rf/prepare_storage.h"
-typedef struct scene_clutter_restore_entry {rf_clutter_checkpoint_record row;uint32_t slot,handle;int32_t deadline;} scene_clutter_restore_entry;
+typedef struct scene_clutter_restore_entry {rf_clutter_checkpoint_record row;uint32_t slot,handle;int32_t deadline;uint32_t gone;} scene_clutter_restore_entry;
 typedef struct scene_clutter_restore_stage {uint32_t count;scene_clutter_restore_entry entries[];} scene_clutter_restore_stage;
 /* Unknown classes and known non-model classes have no ordinary static body.
  * Preserve their authored absence in identity; a missing model-kind-1 owner
@@ -22,11 +22,11 @@ static int scene_clutter_checkpoint_absent(uint32_t slot)
 static int scene_clutter_checkpoint_identity(const unsigned char source[32],unsigned char out[32])
 {
     checkpoint_sha hash;uint32_t i,j;
-    if(!source||!out||campaign_clutter_records.count>1024||
-       (campaign_clutter_records.count&&(!campaign_clutter_bodies||!campaign_clutter_records.items||!campaign_clutter_damage_bindings||!campaign_clutter_damage_profiles)))return RF_RANGE;
+    if(!source||!out||campaign_clutter_authored()>1024||
+       (campaign_clutter_authored()&&(!campaign_clutter_bodies||!campaign_clutter_records.items||!campaign_clutter_damage_bindings||!campaign_clutter_damage_profiles)))return RF_RANGE;
     checkpoint_sha_init(&hash);checkpoint_sha_add(&hash,"RFPC static props v1",20);checkpoint_sha_add(&hash,source,32);
-    checkpoint_sha_word(&hash,campaign_clutter_records.count);
-    for(i=0;i<campaign_clutter_records.count;i++){
+    checkpoint_sha_word(&hash,campaign_clutter_authored());
+    for(i=0;i<campaign_clutter_authored();i++){
         const rf_level_clutter *r=campaign_clutter_records.items+i;rf_clutter_base_owner *owner=campaign_clutter_bodies[i];
         const scene_clutter_damage_profile *p;scene_clutter_damage_binding *binding=campaign_clutter_damage_bindings+i;
         const rf_clutter_class *cls;
@@ -65,7 +65,7 @@ static int scene_clutter_checkpoint_compare(const void *a,const void *b)
 {uint32_t x=((const rf_clutter_checkpoint_record*)a)->uid,y=((const rf_clutter_checkpoint_record*)b)->uid;return x<y?-1:x>y;}
 static int scene_clutter_checkpoint_capture(const unsigned char source[32],int32_t now,void *out,uint32_t capacity,uint32_t *written)
 {
-    unsigned char identity[32];rf_clutter_checkpoint_record *rows;uint32_t i,used=0,count=campaign_clutter_records.count;int status;
+    unsigned char identity[32];rf_clutter_checkpoint_record *rows;uint32_t i,used=0,count=campaign_clutter_authored();int status;
     status=scene_clutter_checkpoint_identity(source,identity);if(status)return status;
     rows=count?malloc(count*sizeof(*rows)):NULL;if(count&&!rows)return RF_IO;
     for(i=0;i<count;i++){
@@ -77,7 +77,8 @@ static int scene_clutter_checkpoint_capture(const unsigned char source[32],int32
          * Legacy RFPC1 rows always have zero here, so restore their original
          * class behavior rather than retaining newer resident-world immunity. */
         rows[used++]=(rf_clutter_checkpoint_record){owner->uid,(uint32_t)owner->state.class_index,owner->state.health,
-            (owner->state.flags&0x204002u)|((owner->state.flags^
+            (owner->state.flags&0x204002u)|(campaign_clutter_damage_bindings[i].replacing?2u:0u)|
+            (scene_prop_remains_gone(i)?SCENE_PROP_REMAINS_GONE:0u)|((owner->state.flags^
                 (campaign_clutter_damage_profiles[owner->state.class_index].life<0?4u:0u))&4u),
             campaign_clutter_damage_bindings[i].killing_type,left};
     }
@@ -95,7 +96,7 @@ static int scene_clutter_checkpoint_prepare_storage_accounted(const unsigned cha
     if(!out||*out||fresh_only>1)return RF_RANGE;
     status=scene_clutter_checkpoint_identity(source,identity);if(status)return status;
     status=rf_clutter_checkpoint_preflight(data,bytes,identity,&count);if(status)return status;
-    for(i=0;i<campaign_clutter_records.count;i++)resident+=campaign_clutter_bodies[i]!=NULL;
+    for(i=0;i<campaign_clutter_authored();i++)resident+=campaign_clutter_bodies[i]!=NULL;
     if(count!=resident)return RF_FORMAT;
     if(count){
         {void *allocation=NULL;status=rf_prepare_storage_allocate(storage,memory,&rows,(size_t)count*sizeof(*rows),&allocation);
@@ -106,16 +107,17 @@ static int scene_clutter_checkpoint_prepare_storage_accounted(const unsigned cha
     status=rf_clutter_checkpoint_decode(data,bytes,identity,rows,count,&count);if(status)goto fail;stage->count=count;
     for(i=0;i<count;i++){
         rf_clutter_base_owner *owner;float initial;int32_t deadline=-1;
-        for(j=0;j<campaign_clutter_records.count&&campaign_clutter_records.items[j].uid!=rows[i].uid;j++){}
-        if(j==campaign_clutter_records.count||!campaign_clutter_bodies[j]){status=RF_FORMAT;goto fail;}owner=campaign_clutter_bodies[j];
+        for(j=0;j<campaign_clutter_authored()&&campaign_clutter_records.items[j].uid!=rows[i].uid;j++){}
+        if(j==campaign_clutter_authored()||!campaign_clutter_bodies[j]){status=RF_FORMAT;goto fail;}owner=campaign_clutter_bodies[j];
         initial=campaign_clutter_damage_profiles[owner->state.class_index].life;initial=initial<0?100:initial;
         if(rows[i].class_id!=(uint32_t)owner->state.class_index||rows[i].health>initial||
            (fresh_only&&((owner->state.flags&2u)||owner->state.health!=initial||campaign_clutter_damage_bindings[j].break_pending))){status=RF_FORMAT;goto fail;}
         if(rows[i].cooldown_ms>=0){status=rf_timer_set(&deadline,now,rows[i].cooldown_ms);if(status)goto fail;}
         /* Convert the disk override once. Candidate and final publication
          * both borrow this normalized live flag row; neither replays events. */
+        {uint32_t gone=rows[i].flags&SCENE_PROP_REMAINS_GONE;rows[i].flags&=~(uint32_t)SCENE_PROP_REMAINS_GONE;
         rows[i].flags^=campaign_clutter_damage_profiles[owner->state.class_index].life<0?4u:0u;
-        stage->entries[i]=(scene_clutter_restore_entry){rows[i],j,owner->state.handle,deadline};
+        stage->entries[i]=(scene_clutter_restore_entry){rows[i],j,owner->state.handle,deadline,gone};}
     }
     status=rf_prepare_storage_release(storage,memory,&rows,rows,RF_OK);rows=NULL;if(status)goto fail;
     *out=stage;return RF_OK;
@@ -136,7 +138,7 @@ static int scene_clutter_checkpoint_targets_valid(const scene_clutter_restore_st
      * stable between this check and the assignment-only publication loop. */
     for(i=0;i<stage->count;i++){
         const scene_clutter_restore_entry *e=stage->entries+i;
-        if(e->slot>=campaign_clutter_records.count||!campaign_clutter_bodies[e->slot]||
+        if(e->slot>=campaign_clutter_authored()||!campaign_clutter_bodies[e->slot]||
            campaign_clutter_bodies[e->slot]->state.handle!=e->handle||
            !scene_clutter_damage_identity(&campaign_registry,campaign_clutter_bodies[e->slot]))return RF_FORMAT;
     }
@@ -150,7 +152,9 @@ static void scene_clutter_checkpoint_assign(const scene_clutter_restore_stage *s
         const scene_clutter_restore_entry *e=stage->entries+i;rf_clutter_base_owner *owner=campaign_clutter_bodies[e->slot];
         owner->state.health=e->row.health;owner->state.flags=(owner->state.flags&~0x204006u)|e->row.flags;
         owner->state.definition->timer=e->deadline;campaign_clutter_damage_bindings[e->slot].killing_type=e->row.killing_type;
-        campaign_clutter_damage_bindings[e->slot].break_pending=0;
+        campaign_clutter_damage_bindings[e->slot].break_pending=campaign_clutter_damage_bindings[e->slot].replacing=0;
+        campaign_clutter_damage_bindings[e->slot].breaking=(rf_prop_break){0,-1};
+        scene_prop_remains_restore(e->slot,e->gone);
         if(e->row.health!=campaign_clutter_damage_profiles[e->row.class_id].life || (e->row.flags&(2u|0x4000u)))
             printf("CLUTTER_CHECKPOINT_RESTORE uid%u health%.9g flags%u cooldown%d\n",e->row.uid,(double)e->row.health,e->row.flags,e->row.cooldown_ms);
     }
