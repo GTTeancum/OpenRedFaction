@@ -54,6 +54,7 @@ static int scene_flame_canister_tick(scene_stream *s,uint32_t frame,const float 
         float flown_from[3];memcpy(flown_from,p->flight.position,12);
         status=rf_grenade_flight_step(&p->flight,1.f/60,scene_gravity.vector,.3f,scene_grenade_sweep,s,&event);if(status)return status;
         status=scene_glass_flight(s,campaign_flame_id,flown_from,p->flight.position);if(status)return status;
+        status=scene_water_flight(s,campaign_flame_id,flown_from,p->flight.position);if(status)return status;
         if(event.contacts){p->last_contact=event.contact;p->has_contact=1;}
         if(event.detonate){rf_weapon_flight_contact contact={0};rf_collision_room_location location;
             if(p->has_contact)contact=p->last_contact;else contact.hit.normal[1]=1;

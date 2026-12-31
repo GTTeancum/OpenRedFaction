@@ -45,7 +45,7 @@ static int scene_script_explode_effects_open(rf_vpp *tables,rf_vpp *maps,uint32_
     scene_script_explode_effect_owner *owner;rf_vclip_definition clip;int status;
     if(index>=64 || !name || !name[0])return RF_RANGE;
     if(scene_script_explode_effects[index])return RF_OK;
-    if(scene_script_explode_effect_count>=4)return RF_RANGE;
+    if(scene_script_explode_effect_count>=16)return RF_RANGE; /* the byte cap below is what binds */
     owner=calloc(1,sizeof(*owner));if(!owner)return RF_IO;
     status=rf_vclip_definition_load(tables,name,65536,&clip);
     if(!status && !clip.explosion[0])status=RF_NOT_FOUND;

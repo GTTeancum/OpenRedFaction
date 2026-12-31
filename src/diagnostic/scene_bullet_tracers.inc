@@ -47,7 +47,9 @@ static float scene_npc_round_player_eye[3];static uint32_t scene_npc_round_playe
 /* Tracer01.VFX with its textures merged into the stream materials. */
 static scene_rocket_visual *scene_tracer_visual;static float scene_tracer_loop_frames;
 /* speed: tracer flight (0.275 x $Velocity); velocity/lifetime: the round itself. */
-static struct {uint8_t enabled;int32_t frequency;float speed,velocity,lifetime;} scene_tracer_weapons[64];
+static struct {uint8_t enabled,bullet;int32_t frequency;float speed,velocity,lifetime;} scene_tracer_weapons[64];
+/* Where the round being resolved in parts left its barrel; NULL: at the part's own start. */
+static const float *scene_shot_origin;
 static float scene_glass_weapon_damage[64]; /* info+108 $Damage, read here for scene_glass.inc */
 static int32_t scene_tracer_npc_counter[SCENE_TRACER_NPC_COUNTERS];
 /* NPC rounds launched, tracer rounds, VFX emissions drawn (total), weapons with tracers (+0x10000 = Tracer01.VFX loaded),
@@ -93,6 +95,7 @@ static int scene_tracers_load(rf_vpp *tables)
         else if(!strncmp(p,"+Tracer Frequency:",18))scene_tracer_weapons[weapon].frequency=(int32_t)scene_tracer_number(value);
         else if(!strncmp(p,"$Velocity:",10)){scene_tracer_weapons[weapon].velocity=scene_tracer_number(value);scene_tracer_weapons[weapon].speed=scene_tracer_weapons[weapon].velocity*.275f;}
         else if(!strncmp(p,"$Damage:",8))scene_glass_weapon_damage[weapon]=scene_tracer_number(value);
+        else if(!strncmp(p,"$Damage Type:",13))scene_tracer_weapons[weapon].bullet=strstr(value,"bullet")!=NULL; /* info+52c 1 or 2 */
         else if(scene_decal_weapon_line(weapon,p,value)){}
         else if(!strncmp(p,"$Lifetime:",10))scene_tracer_weapons[weapon].lifetime=scene_tracer_number(value);
     }
@@ -176,7 +179,7 @@ static int scene_npc_rounds_tick(scene_stream *stream,uint32_t frame)
         remaining=1-r->flown_fraction;if(!scene_follow_primary)++rf_scene_mp_human2[10];
         for(k=0;k<3;k++){position[k]=r->origin[k]+r->path[k]*r->flown_fraction;delta[k]=r->path[k]*remaining;left+=delta[k]*delta[k];}
         step=r->speed*scene_step_seconds;left=sqrtf(left);limit=left>step?step/left:1;
-        status=scene_npc_round_step(stream,frame,r,position,delta,limit,eye,&result,&done);if(status)return status;
+        scene_shot_origin=r->origin;status=scene_npc_round_step(stream,frame,r,position,delta,limit,eye,&result,&done);scene_shot_origin=NULL;if(status)return status;
         if(done || limit>=1) {
             r->active=0;++rf_scene_tracers[4];
             if(result.amount>0) {

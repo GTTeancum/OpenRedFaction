@@ -197,7 +197,7 @@ static int scene_glass_path(scene_stream *s,int32_t weapon,float damage,uint32_t
     }
     return RF_OK;
 }
-static int scene_glass_shot(scene_stream *s,int32_t weapon,const float start[3],const float delta[3],float from,float to,uint32_t through)
+static int scene_glass_round(scene_stream *s,int32_t weapon,const float start[3],const float delta[3],float from,float to,uint32_t through)
 {
     uint32_t flags_264=0,flags_268=0;int32_t reset;
     if(!scene_glass || weapon<0 || weapon>=64 || (uint32_t)weapon>=campaign_weapon_supply.names.count)return RF_OK;
@@ -205,15 +205,30 @@ static int scene_glass_shot(scene_stream *s,int32_t weapon,const float start[3],
     if(reset>=0 && reset<64){flags_264=campaign_weapon_reset.definitions[reset].flags_264;flags_268=campaign_weapon_reset.definitions[reset].flags_268;}
     return scene_glass_path(s,weapon,scene_glass_weapon_damage[weapon],flags_264,flags_268,weapon==campaign_grenade_id,start,delta,from,to,through);
 }
+/* A round resolved along its line meets water as well as glass. */
+static int scene_glass_shot(scene_stream *s,int32_t weapon,const float start[3],const float delta[3],float from,float to,uint32_t through)
+{
+    int status=scene_water_shot(s,weapon,start,delta,from,to,through);
+    return status?status:scene_glass_round(s,weapon,start,delta,from,to,through);
+}
 /* A projectile object's movement this tick. */
 static int scene_glass_flight(scene_stream *s,int32_t weapon,const float from[3],const float to[3])
 {
     float delta[3];uint32_t k;for(k=0;k<3;k++)delta[k]=to[k]-from[k];
-    return scene_glass_shot(s,weapon,from,delta,0,1,0);
+    return scene_glass_round(s,weapon,from,delta,0,1,0);
+}
+/* The same for one whose own step does not report the water it enters. Its
+ * barrel is not known here, so it leaves no bubbles. */
+static int scene_water_flight(scene_stream *s,int32_t weapon,const float from[3],const float to[3])
+{
+    static const float nowhere[3]={1e9f,1e9f,1e9f};float delta[3];uint32_t k;int status;
+    for(k=0;k<3;k++)delta[k]=to[k]-from[k];
+    scene_shot_origin=nowhere;status=scene_water_shot(s,weapon,from,delta,0,1,0);scene_shot_origin=NULL;return status;
 }
 static int scene_glass_flight_damage(scene_stream *s,int32_t weapon,float damage,const float from[3],const float to[3])
 {
-    float delta[3];uint32_t k;for(k=0;k<3;k++)delta[k]=to[k]-from[k];
+    float delta[3];uint32_t k;int status;for(k=0;k<3;k++)delta[k]=to[k]-from[k];
+    status=scene_water_flight(s,weapon,from,to);if(status)return status;
     return scene_glass_path(s,weapon,damage,0,0,0,from,delta,0,1,0);
 }
 /* 491f50 */
@@ -262,6 +277,14 @@ static int scene_glass_tick(scene_stream *s,uint32_t frame)
         for(k=0;k<3;k++)delta[k]=shard->velocity[k]*dt*scale;
         /* 491bc0 tests every face of the rooms it crosses, panes included. */
         status=rf_geometry_collision_world_ray(s->collision,8,shard->position,delta,1,&hit,&matched);if(status)return status;
+        if(!matched && !wet && s->liquid_rooms && shard->room<s->swim_room_count && s->collision->contains_liquid && s->collision->contains_liquid[shard->room]==1) {
+            const rf_liquid_room *room=s->liquid_rooms+shard->room; /* 491a25 */
+            float surface=(float)((double)room->minimum_y+room->depth),share=delta[1]<0?(surface-shard->position[1])/delta[1]:2;
+            if(share>=0 && share<=1) {
+                float point[3];for(k=0;k<3;k++)point[k]=shard->position[k]+delta[k]*share;
+                status=scene_water_splash(s,0,point,.2f,1,frame);if(status)return status;
+            }
+        }
         if(!matched)for(k=0;k<3;k++)shard->position[k]+=delta[k];
         else {
             double squared=(double)shard->velocity[0]*shard->velocity[0]+(double)shard->velocity[1]*shard->velocity[1]+(double)shard->velocity[2]*shard->velocity[2];

@@ -261,9 +261,7 @@ static int scene_ai_energy_tick_contact(scene_stream *stream,uint32_t frame,cons
         if(!status)status=scene_glass_flight(stream,shot.weapon,flown_from,shot.flight.position);
         if(status)break;if(epoch!=*pool_epoch)break;
         shots[i]=shot; /* Terminal publication precedes every callback. */
-        if(move.has_liquid){combat_sound("Medium Water Splash",move.liquid_contact.hit.point);
-            if(epoch!=*pool_epoch)break;
-            scene_ripple_start(stream,move.liquid_contact.hit.point,frame,0);}
+        if(move.has_liquid){status=scene_water_splash_round(stream,shot.weapon,move.liquid_contact.hit.point,move.liquid_effect.size,frame);if(status)break;}
         if(epoch!=*pool_epoch)break;
         if(move.terminal.kind==2)++stats[2];
         if(move.terminal.kind==1){++stats[1];

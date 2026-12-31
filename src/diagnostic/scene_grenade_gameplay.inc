@@ -84,6 +84,7 @@ static int scene_grenades_tick(scene_stream *s,uint32_t frame,const float positi
         if(status){scene_projectile_flight_audio_stop(SCENE_FLIGHT_AUDIO_PLAYER_GRENADE,i);rf_scene_grenades[7]=(uint32_t)status;return status;}
         status=scene_trigger_shot(s,frame,flown_from,scene_grenades[i].flight.position);if(status)return status;
         status=scene_glass_flight(s,campaign_grenade_id,flown_from,scene_grenades[i].flight.position);if(status)return status;
+        status=scene_water_flight(s,campaign_grenade_id,flown_from,scene_grenades[i].flight.position);if(status)return status;
         scene_projectile_flight_audio_step(SCENE_FLIGHT_AUDIO_PLAYER_GRENADE,i,
             scene_grenades[i].flight.lifecycle.active,scene_grenades[i].flight.position);
         if(event.object_contact){uint32_t exploded;float flown[3];

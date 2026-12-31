@@ -1,7 +1,7 @@
 #ifndef RF_SCENE_SCRIPT_EXPLODE_RUNTIME_INC
 #define RF_SCENE_SCRIPT_EXPLODE_RUNTIME_INC
 #include "scene_script_explode_optional_runtime.inc"
-static int scene_script_explode_effects_start(scene_stream *s,const float position[3],
+static int scene_script_explode_effects_start_along(scene_stream *s,const float position[3],const float direction[3],
     uint32_t frame,float radius,uint32_t clip_index)
 {
     scene_script_explode_effect_owner *effect=clip_index<64?scene_script_explode_effects[clip_index]:NULL;
@@ -22,9 +22,7 @@ static int scene_script_explode_effects_start(scene_stream *s,const float positi
         if(status==RF_NOT_FOUND)continue;if(status)goto failed;
         texture=effect->materials.slot_texture[i];if(texture>=effect->materials.count){status=RF_RANGE;goto failed;}
         memcpy(t.position,position,12);
-        /* The world-wrapper visual has no impact normal. Unit X is the
-         * explicit direction supplied by the sibling scripted GeoMod call. */
-        t.direction[0]=1;
+        memcpy(t.direction,direction,12);
         t.source_id=i;t.direction_random=p.direction_random;t.min_velocity=p.min_velocity;t.max_velocity=p.max_velocity;
         t.spawn_radius=p.spawn_radius;t.min_spawn_delay=p.min_spawn_delay;t.max_spawn_delay=p.max_spawn_delay;
         t.flags=p.flags.emitter;t.min_life=p.min_life;t.max_life=p.max_life;t.min_radius=p.min_radius;t.max_radius=p.max_radius;
@@ -37,7 +35,7 @@ static int scene_script_explode_effects_start(scene_stream *s,const float positi
             &s->particles.state->random,effect->instances[n].slots+i);if(status)goto failed;
         effect->instances[n].clock.live|=1u<<i;++rf_scene_script_explode_visual[1];
     }
-    scene_script_explode_optional_start(s,effect,n,clip_index,position,
+    scene_script_explode_optional_start(s,effect,n,clip_index,position,direction,
         room.room==UINT32_MAX?0:room.room+1,frame,radius);
     ++rf_scene_script_explode_visual[0];rf_scene_script_explode_visual[6]=clip_index;
     return RF_OK;
@@ -47,6 +45,11 @@ failed:
         rf_emitter_pool_release(&s->particles.state->emitters,effect->instances[n].slots[i]);
     memset(effect->instances+n,0,sizeof(effect->instances[n]));return status;
 }
+/* The world-wrapper visual has no impact normal. Unit X is the explicit
+ * direction supplied by the sibling scripted GeoMod call. */
+static int scene_script_explode_effects_start(scene_stream *s,const float position[3],
+    uint32_t frame,float radius,uint32_t clip_index)
+{static const float axis[3]={1,0,0};return scene_script_explode_effects_start_along(s,position,axis,frame,radius,clip_index);}
 static int scene_script_explode_effects_tick(scene_stream *s,uint32_t frame)
 {
     uint32_t clip,n,i,active=0;int status;int32_t now=(int32_t)(((uint64_t)frame*1000/60)%RF_TIMER_PERIOD);

@@ -76,6 +76,8 @@ static int scene_clutter_break_tick(scene_stream *s,uint32_t frame)
         if(profile->break_effect&&scene_clutter_break_effects[profile->break_effect-1]){
             status=scene_clutter_break_impact_start(s,&contact,frame,profile->break_radius,profile->break_effect-1);if(status)return status;
             combat_sound(scene_clutter_break_effects[profile->break_effect-1]->foley,contact.hit.point);
+        } else if(scene_clip_find(owner->state.definition->explosion)>=0) {
+            status=scene_clip_play(s,scene_clip_find(owner->state.definition->explosion),contact.hit.point,NULL,profile->break_radius,1,frame);if(status)return status;
         } else if((uint32_t)owner->state.definition->explosion<64) {
             uint32_t sound=scene_clutter_break_foley_groups[owner->state.definition->explosion];
             if(sound && sound<=campaign_foley.group_count && campaign_foley.groups) {

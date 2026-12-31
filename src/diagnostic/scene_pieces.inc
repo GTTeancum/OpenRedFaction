@@ -395,7 +395,7 @@ static void scene_piece_sound(scene_piece *p,uint32_t contact) /* 412c6a..412d7c
     p->voice=campaign_pain_audio_play_voice(&audio,p->position,sample);
     if(audio.status)++rf_scene_piece_audio[4];else{++rf_scene_piece_audio[2];++rf_scene_pieces[7];}
 }
-static int scene_pieces_tick(scene_stream *s)
+static int scene_pieces_tick(scene_stream *s,uint32_t frame)
 {
     uint32_t i;int status;
     if(!scene_pieces.ready || !s->collision || !campaign_surface_palette)return RF_OK;
@@ -406,13 +406,18 @@ static int scene_pieces_tick(scene_stream *s)
         scene_piece_eject(s,slot,scene_piece_due[i].weapon,scene_piece_due[i].clip);
     }
     for(i=0;i<SCENE_PIECE_POOL;i++)if(scene_pieces.pool[i].active) {
-        scene_piece *p=scene_pieces.pool+i;scene_piece_query query={s,p,0,0};rf_physics_solid_step_report report;
+        scene_piece *p=scene_pieces.pool+i;scene_piece_query query={s,p,0,0};rf_physics_solid_step_report report;float before[3];double surface;
         p->left_ms-=scene_step_seconds*1000.0f;
         if(p->left_ms<=0){rf_physics_body_close(&p->body);p->active=0;continue;}
+        memcpy(before,p->position,12);
         status=rf_physics_piece_step(&p->body.state,scene_step_seconds,scene_gravity.acceleration,&p->object_flags,p->position,p->basis,
             scene_piece_sweep,&query,&scene_pieces.random,&report);
         if(status){rf_scene_pieces[11]=(uint32_t)status;rf_physics_body_close(&p->body);p->active=0;continue;}
         if(query.hits)scene_piece_sound(p,query.material);
+        if(p->position[1]<before[1] && s->liquid_rooms && scene_water_surface(s,p->position,&surface) && before[1]>surface && p->position[1]<=surface) {
+            float point[3]={p->position[0],(float)surface,p->position[2]}; /* 412b40 */
+            status=scene_water_splash_piece(s,point,p->radius,frame);if(status)return status;
+        }
     }
     return RF_OK;
 }

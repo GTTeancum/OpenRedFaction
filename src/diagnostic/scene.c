@@ -1187,8 +1187,19 @@ static void scene_piece_view_ports(const scene_stream *,const rf_player_weapon *
 static void scene_piece_helmet_hit(uint32_t,const float *);
 static void scene_piece_wreck_clutter(const rf_clutter_base_owner *);
 static void scene_piece_wreck_class(uint32_t,const float *,const float *,uint32_t);
+/* scene_vclips.inc: clips of vclip.tbl, splashes, bubbles */
+static const rf_particle_animation *scene_vclips_image(uint32_t);
+static void scene_vclips_reset(void);
+static int32_t scene_clip_find(int32_t);
+static uint32_t scene_piece_same(const char *,const char *);
+static int scene_clip_play(scene_stream *,int32_t,const float *,const float *,float,uint32_t,uint32_t);
+static uint32_t scene_glass_find(uint32_t);
+static int scene_water_splash(scene_stream *,uint32_t,const float *,float,uint32_t,uint32_t);
+static int scene_water_splash_round(scene_stream *,int32_t,const float *,float,uint32_t);
+static int scene_water_flight(scene_stream *,int32_t,const float *,const float *);
+static int scene_water_shot(scene_stream *,int32_t,const float *,const float *,float,float,uint32_t);
 static void scene_pieces_reset(void);
-static int scene_pieces_tick(scene_stream *);
+static int scene_pieces_tick(scene_stream *,uint32_t);
 static void scene_muzzle_flash_shot(uint32_t,int32_t,int32_t,uint32_t,uint32_t,const float *,const float *);
 static void scene_muzzle_flash_npc(uint32_t);
 static void scene_muzzle_flash_vehicle(uint32_t,uint32_t,const float *);
@@ -1417,6 +1428,7 @@ static int scene_particle_draw_one(scene_stream *stream,uint32_t index,rf_scene_
     p=stream->particles.state->records+index;++row[2];
     if(p->bitmap>=SCENE_ROCKET_TRAIL_TAG){animation=scene_rocket_trail_animation(p->bitmap-SCENE_ROCKET_TRAIL_TAG);if(!animation)return RF_RANGE;}
     else if(p->bitmap>=SCENE_WEAPON_IMPACT_VISUAL_TAG){animation=scene_weapon_impact_visual_image(p->bitmap-SCENE_WEAPON_IMPACT_VISUAL_TAG);if(!animation)return RF_RANGE;}
+    else if(p->bitmap>=0x58000000u){animation=scene_vclips_image(p->bitmap-0x58000000u);if(!animation)return RF_RANGE;}
     else if(p->bitmap>=0x50000000u){animation=scene_script_explode_effects_image(p->bitmap-0x50000000u);if(!animation)return RF_RANGE;}
     else if(p->bitmap>=0x40000000u){animation=scene_clutter_break_effects_image(p->bitmap-0x40000000u);if(!animation)return RF_RANGE;}
     else if(p->bitmap<stream->particles.materials.texture_count)
@@ -16882,7 +16894,7 @@ static int scene_debris_tick(scene_stream *s,uint32_t frame)
                  * The VFX wrapper uses unit animation scale; size0.2 belongs
                  * to the generic effect request, not a mesh scale override. */
                 scene_debris_splash_sound(p,wet.point);
-                scene_ripple_start(s,wet.point,frame,0);
+                status=scene_water_splash(s,1,wet.point,size,0,frame);if(status)return status;
                 if(rf_scene_combat_trace) {
                     float sample[15];uint32_t words[15],n;
                     memcpy(sample,c->position,12);memcpy(sample+3,c->velocity,12);
@@ -17984,6 +17996,7 @@ static int scene_impacts_tick(scene_stream *s,uint32_t frame)
 #include "scene_drone_missile_impact.inc"
 #include "scene_clutter_break_runtime.inc"
 #include "scene_script_explode_runtime.inc"
+#include "scene_vclips.inc"
 #include "scene_turret_death_effects.inc"
 #include "scene_robot_death_runtime.inc"
 #include "scene_turret_generated_retirement.inc"
@@ -18115,10 +18128,9 @@ flights:
             float left=(float)s->rockets[i].remaining;
             ++rf_scene_rocket_liquid[0];rf_scene_rocket_liquid[1]=s->rocket_liquid[i].query_flags;
             memcpy(rf_scene_rocket_liquid+2,&left,4);memcpy(rf_scene_rocket_liquid+3,&movement.liquid_effect.size,4);
-            combat_sound("Medium Water Splash",movement.liquid_contact.hit.point);
             if(rf_scene_combat_trace)printf("ROCKET_LIQUID %u %u %.9g %.9g %.9g\n",frame,i,
                 movement.liquid_contact.hit.point[0],movement.liquid_contact.hit.point[1],movement.liquid_contact.hit.point[2]);
-            scene_ripple_start(s,movement.liquid_contact.hit.point,frame,0);
+            status=scene_water_splash_round(s,campaign_rocket_id,movement.liquid_contact.hit.point,movement.liquid_effect.size,frame);if(status)return status;
         }
         if(event.kind==2)++rf_scene_rockets[2];
         if(event.kind==1) {
@@ -20286,7 +20298,8 @@ static int actor_follow_view(void *context,uint32_t frame,const rf_motion_contro
     if(scene_follow_primary){status=scene_apc_primary_tick(stream,frame);if(status){printf("APC_TICK_ERROR %u %d\n",frame,status);return status;}}
     status=scene_player_rounds_tick(stream,frame);if(status)return status;
     scene_player_tracers_tick();if(scene_follow_primary)scene_rail_trail_tick();
-    if(scene_follow_primary)scene_muzzle_flash_tick();
+    if(scene_follow_primary){scene_muzzle_flash_tick();scene_vclips_tick(frame);}
+    status=scene_water_actors_tick(stream,frame);if(status)return status;
     if(scene_follow_primary){status=scene_glass_tick(stream,frame);if(status){printf("GLASS_TICK_ERROR %u %d\n",frame,status);return status;}
         status=scene_decals_tick(stream);if(status){printf("DECALS_TICK_ERROR %u %d\n",frame,status);return status;}}
     scene_lighting_stage_cache_tick(0);
@@ -24288,6 +24301,7 @@ static int scene_frame_draws_body(scene_stream *stream,uint32_t frame,uint32_t *
     }
     status=scene_apc_primary_draw(stream);if(status){printf("APC_DRAW_ERROR %u %d\n",frame,status);return status;}
     status=scene_tracers_draw(stream);if(status)return status;
+    status=scene_vclips_draw(stream);if(status)return status;
     status=scene_submarine_weapon_draw(stream);if(status)return status;
     status=scene_fighter_weapon_draw(stream);if(status)return status;
     status=scene_vehicle_attack_draw(stream);if(status)return status;
@@ -24603,7 +24617,7 @@ static int scene_frame(void *context,uint32_t frame,rf_preview_mesh *actor)
                 npc_step_profile_mark(2,&npc_clock);
                 status=campaign_glare_loss_inject(frame);if(status)return scene_frame_late_failure(status,__LINE__,frame);
                 status=scene_clutter_break_tick(stream,frame);if(status)return scene_frame_late_failure(status,__LINE__,frame);
-                status=scene_pieces_tick(stream);if(status)return scene_frame_late_failure(status,__LINE__,frame);
+                status=scene_pieces_tick(stream,frame);if(status)return scene_frame_late_failure(status,__LINE__,frame);
                 status=campaign_glare_retirement_pass(frame);if(status)return scene_frame_late_failure(status,__LINE__,frame);
                 status=campaign_glare_loss_verify(frame);if(status)return scene_frame_late_failure(status,__LINE__,frame);
                 npc_step_profile_mark(3,&npc_clock);
@@ -25880,7 +25894,8 @@ static int scene_miner(const rf_level *level,int32_t uid,const char *meshes_path
     scene_vehicle_profile_preload_merge(stream,materials,material_budget);
     scene_late_load_mark(44,materials);
     status=scene_jeep_gunner_view_resources(stream,tables_path,&archive,&motions,maps,map_count,materials,material_budget);if(status)goto done;
-    if(campaign_spawn){scene_pieces_open(tables_path,&archive,maps,map_count);scene_pieces_merge(materials);}
+    if(campaign_spawn){scene_pieces_open(tables_path,&archive,maps,map_count);scene_pieces_merge(materials);
+        scene_vclips_open(tables_path,&archive,maps,map_count,materials);}
     if(sink) {
         rf_preview_close(&actor);
         stream->mesh=mesh;stream->materials=materials;stream->bundle=&bundle;
@@ -26197,7 +26212,7 @@ done:
     rf_level_visibility_close(&stream->visibility);
     free(stream->light_scratch_memory);
     scene_glass_close(stream);scene_decals_close();
-    scene_muzzle_flash_close();scene_pieces_close();
+    scene_muzzle_flash_close();scene_pieces_close();scene_vclips_close();
     scene_light_regeneration_close(stream);
     rf_lightmap_rgb_close(&stream->light_rgb);free(stream->light_overlay_work);
     rf_visibility_light_storage_close(&stream->light_storage);

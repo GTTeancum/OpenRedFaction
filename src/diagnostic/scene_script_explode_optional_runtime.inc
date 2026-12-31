@@ -43,13 +43,12 @@ static int scene_script_explode_optional_emit(scene_stream *s,scene_script_explo
     return status;
 }
 static void scene_script_explode_optional_start(scene_stream *s,scene_script_explode_effect_owner *effect,
-    uint32_t n,uint32_t clip,const float position[3],uint32_t room,uint32_t frame,float size)
+    uint32_t n,uint32_t clip,const float position[3],const float axis[3],uint32_t room,uint32_t frame,float size)
 {
-    static const float axis[3]={1,0,0};
     scene_script_explode_optional *o=effect->optional;scene_script_explode_trails *t;
     const rf_explosion_recipe *recipe=&effect->definition.recipe;
     rf_particle_pool *pool=&s->particles.state->particles;
-    rf_particle_spawn packet;uint32_t i,k;float speed,extent;int status;
+    rf_particle_spawn packet;uint32_t i,k;float speed,extent,plane[2][3];int status;
     if(!o || pool->recycle_sink!=scene_script_explode_recycled || pool->recycle_context!=pool)return;
     t=o->instances+n;memset(t,0,sizeof(*t));for(i=0;i<8;i++)t->head[i]=UINT32_MAX;
     t->room=room;t->random.value=s->particles.state->random.value^(frame*1664525u)^(clip*1013904223u)^(n+1u);
@@ -76,14 +75,20 @@ static void scene_script_explode_optional_start(scene_stream *s,scene_script_exp
     if(!t->count)return;
     /*48ea8c..48ec48: <=8 stable seed positions/velocities, then initial heads.
      * Existing scripted wrapper direction is +X; Y/Z span its normal plane. */
+    /* Two directions across the axis; for the +X of a script they are Y and Z. */
+    {uint32_t low=fabsf(axis[1])<=fabsf(axis[2])?1u:2u;double length=0;
+     if(fabsf(axis[0])<fabsf(axis[low]))low=0;
+     memset(plane,0,sizeof(plane));plane[0][low]=1;for(k=0;k<3;k++)plane[0][k]-=axis[low]*axis[k];
+     for(k=0;k<3;k++)length+=(double)plane[0][k]*plane[0][k];for(k=0;k<3;k++)plane[0][k]=(float)(plane[0][k]/sqrt(length));
+     for(k=0;k<3;k++)plane[1][k]=axis[(k+1)%3]*plane[0][(k+2)%3]-axis[(k+2)%3]*plane[0][(k+1)%3];}
     speed=scene_script_explode_range(&t->random,effect->definition.emitters[7].min_velocity,
         effect->definition.emitters[7].max_velocity)*size;
     extent=recipe->head_random*size;
     if(!isfinite(speed)||!isfinite(extent)||extent<0){t->count=0;return;}
     for(i=0;i<t->count;i++){
         memcpy(t->position[i],position,12);
-        t->position[i][1]+=scene_script_explode_range(&t->random,-extent,extent);
-        t->position[i][2]+=scene_script_explode_range(&t->random,-extent,extent);
+        {float across=scene_script_explode_range(&t->random,-extent,extent),along=scene_script_explode_range(&t->random,-extent,extent);
+         for(k=0;k<3;k++)t->position[i][k]+=plane[0][k]*across+plane[1][k]*along;}
         status=rf_particle_cone_oriented(axis,.7f,&t->random,t->velocity[i]);
         if(status){t->count=0;rf_scene_script_explode_optional_stats[10]=(uint32_t)status;return;}
         for(k=0;k<3;k++)t->velocity[i][k]*=speed;

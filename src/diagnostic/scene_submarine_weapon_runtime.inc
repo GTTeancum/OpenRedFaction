@@ -111,7 +111,10 @@ static int scene_submarine_weapon_tick(scene_stream *s,uint32_t frame,uint32_t h
         status=scene_submarine_projectile_step(round,dt,&query,&round->liquid,0,-1,-1,&event);if(status)return status;
         status=scene_glass_flight_damage(s,scene_vehicle_weapon_id(4,0),state->definition.damage,round->previous,round->flight.position);if(status)return status;
         status=scene_projectile_trail_update(s,SCENE_TRAIL_SUBMARINE,i,&round->flight,frame);if(status)return status;
-        if(event.has_liquid)++rf_scene_submarine_weapon[5];
+        if(event.has_liquid) {
+            ++rf_scene_submarine_weapon[5];
+            if(round->previous[1]<event.liquid_contact.hit.point[1]){status=scene_water_splash_round(s,scene_vehicle_weapon_id(4,0),event.liquid_contact.hit.point,event.liquid_effect.size,frame);if(status)return status;} /* others: scene_water_flight */
+        }
         if(event.terminal.kind==2)++rf_scene_submarine_weapon[3];
         if(event.terminal.kind==1){
             rf_weapon_flight_contact *contact=&event.terminal.contact;scene_apc_primary_round direct={0};

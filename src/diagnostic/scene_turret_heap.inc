@@ -113,6 +113,7 @@ static int scene_turret_heap_tick_service(scene_stream *stream,uint32_t frame)
         float flown_from[3];memcpy(flown_from,shot->flight.position,12);
         status=rf_weapon_flight_step(&shot->flight,dt,scene_apc_primary_sweep,&query,&event);
         if(!status)status=scene_glass_flight(stream,scene_turret_heap_id,flown_from,shot->flight.position);
+        if(!status)status=scene_water_flight(stream,scene_turret_heap_id,flown_from,shot->flight.position);
         if(status)return scene_turret_heap_error(status);
         if(event.kind==2)++rf_scene_turret_heap[2];
         if(event.kind==1){

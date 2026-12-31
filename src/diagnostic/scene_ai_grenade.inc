@@ -61,6 +61,7 @@ static int scene_ai_grenade_tick(scene_stream *stream,uint32_t frame)
         float flown_from[3];memcpy(flown_from,shot->projectile.flight.position,12);
         status=rf_grenade_flight_step_objects(&shot->projectile.flight,1.f/60,scene_gravity.vector,.45f,scene_ai_projectile_solid_sweep,scene_grenade_object_contact,&query,&event);
         if(!status)status=scene_glass_flight(stream,campaign_grenade_id,flown_from,shot->projectile.flight.position);
+        if(!status)status=scene_water_flight(stream,campaign_grenade_id,flown_from,shot->projectile.flight.position);
         if(status){scene_projectile_flight_audio_stop(SCENE_FLIGHT_AUDIO_NPC_GRENADE,i);return status;}
         scene_projectile_flight_audio_step(SCENE_FLIGHT_AUDIO_NPC_GRENADE,i,
             shot->projectile.flight.lifecycle.active,shot->projectile.flight.position);

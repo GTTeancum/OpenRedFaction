@@ -64,7 +64,7 @@ static int scene_fusion_projectile_tick_owned(scene_stream *stream,uint32_t fram
         float flown_from[3];memcpy(flown_from,shot->flight.position,12);
         status=rf_weapon_flight_step_liquid(&shot->flight,1.f/60,&shot->liquid,&policy,scene_ai_projectile_sweep,&query,&movement);if(status)return status;
         status=scene_glass_flight(stream,campaign_fusion_id,flown_from,shot->flight.position);if(status)return status;
-        if(movement.has_liquid){combat_sound("Medium Water Splash",movement.liquid_contact.hit.point);scene_ripple_start(stream,movement.liquid_contact.hit.point,frame,0);}
+        if(movement.has_liquid){status=scene_water_splash_round(stream,campaign_fusion_id,movement.liquid_contact.hit.point,movement.liquid_effect.size,frame);if(status)return status;}
         if(movement.terminal.kind==2)++rf_scene_fusion_projectiles[2];
         if(movement.terminal.kind==1){
             rf_weapon_flight_contact *contact=&movement.terminal.contact;uint32_t tag=contact->object,k;float blast[3];

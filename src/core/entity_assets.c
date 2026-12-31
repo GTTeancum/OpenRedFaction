@@ -4650,3 +4650,69 @@ int rf_explosion_clock_tick(const rf_explosion_recipe *recipe,float dt,
 }
 
 #include "weapon_impact_audio_reader.inc"
+static float vclip_range(rf_random_state *random,float low,float high)
+{
+    uint32_t draw;rf_random_next(random,&draw);
+    return (float)(((double)high-low)*((double)draw/32768.0)+low);
+}
+uint32_t rf_vclip_particle_births(const rf_vclip_definition *clip,float scale)
+{
+    double births;uint32_t n;
+    if(!clip || clip->particle_count<=0 || !clip->has_particle || !(scale>0) || !isfinite(scale))return 0;
+    births=(double)clip->particle_count*scale;if(births>4096)return 4096;
+    n=(uint32_t)births;return n+((double)n<births);
+}
+int rf_vclip_particle(const rf_vclip_definition *clip,const float position[3],const float *direction,
+    float scale,rf_random_state *random,rf_particle_spawn *out)
+{
+    const rf_particle_definition *d;rf_particle_spawn v={0};rf_random_state next;float axis[3],speed,spread;double length;uint32_t k;int status;
+    if(!clip || !clip->has_particle || !position || !random || !out || !isfinite(scale))return RF_RANGE;
+    d=&clip->particle;memcpy(axis,direction?direction:d->direction,12);
+    length=sqrt((double)axis[0]*axis[0]+(double)axis[1]*axis[1]+(double)axis[2]*axis[2]);
+    if(!isfinite(length) || !(length>0))return RF_RANGE;
+    for(k=0;k<3;k++)axis[k]=(float)(axis[k]*(1.0/length));
+    next=*random;spread=d->direction_random;spread=spread<-1?-1:spread>1?1:spread;
+    status=rf_particle_cone_oriented(axis,spread,&next,v.velocity);if(status)return status;
+    for(k=0;k<3;k++) {
+        float base=(float)((double)position[k]+d->position[k]),out_by=(float)((double)(float)((double)v.velocity[k]*d->spawn_radius)*scale);
+        v.position[k]=(float)((double)base+out_by);
+    }
+    speed=vclip_range(&next,d->min_velocity,d->max_velocity);
+    if(d->flags.emitter&8u)speed=(float)(((double)axis[0]*v.velocity[0]+(double)axis[1]*v.velocity[1]+(double)axis[2]*v.velocity[2])*speed); /* slower off the axis */
+    for(k=0;k<3;k++)v.velocity[k]=(float)((double)v.velocity[k]*speed);
+    if(clip->flags&2u)v.radius=vclip_range(&next,(float)((double)scale*d->min_radius),(float)((double)scale*d->max_radius));
+    else v.radius=vclip_range(&next,d->min_radius,d->max_radius);
+    v.life=vclip_range(&next,d->min_life,d->max_life);
+    v.growth=d->growth;v.acceleration=d->acceleration;v.gravity_scale=d->gravity_scale;
+    memcpy(&v.color,d->color,4);memcpy(&v.color_destination,d->color_destination,4);
+    v.flags=d->flags.particle;v.age_to_finish_vbm=d->age_to_finish_vbm;*random=next;*out=v;return RF_OK;
+}
+static float bubble_way(const float start[3],const float end[3],float way[3])
+{
+    double length;uint32_t k;
+    for(k=0;k<3;k++)way[k]=(float)((double)end[k]-start[k]);
+    length=sqrt((double)way[0]*way[0]+(double)way[1]*way[1]+(double)way[2]*way[2]);
+    if(!isfinite(length) || !(length>0))return 0;
+    for(k=0;k<3;k++)way[k]=(float)(way[k]*(1.0/length));
+    return (float)length;
+}
+float rf_bullet_bubbles(const float origin[3],const float start[3],const float end[3])
+{
+    double from=0,density;float way[3],count;uint32_t k;
+    if(!origin || !start || !end)return 0;
+    for(k=0;k<3;k++){double d=(double)(float)((double)end[k]-origin[k]);from+=d*d;}
+    density=(float)(4.0-sqrt(from)*(double).165f);if(!(density>0))return 0;
+    if(density>4)density=4;
+    count=(float)((double)bubble_way(start,end,way)*density);return count>100?100.f:count>0?count:0;
+}
+int rf_bullet_bubble(const float start[3],const float end[3],float bubbles,uint32_t index,rf_random_state *random,rf_particle_spawn *out)
+{
+    rf_particle_spawn v={0};rf_random_state next;float way[3],jitter[3],length,along;uint32_t k;
+    if(!start || !end || !random || !out || !(bubbles>=1) || !isfinite(bubbles) || !((length=bubble_way(start,end,way))>0))return RF_RANGE;
+    next=*random;along=(float)((double)index*(float)((double)length/bubbles));
+    for(k=3;k-->0;)jitter[k]=vclip_range(&next,-.02f,.02f);
+    v.growth=vclip_range(&next,-.01f,-.03f);v.life=vclip_range(&next,1.5f,3);
+    for(k=0;k<3;k++){v.position[k]=(float)((double)(float)((double)start[k]+(float)((double)way[k]*along))+jitter[k]);v.velocity[k]=jitter[k];}
+    v.radius=vclip_range(&next,.01f,.02f);v.gravity_scale=vclip_range(&next,-.03f,-.1f); /* they rise */
+    v.frame_count=1;v.color=0xffffffffu;v.color_destination=0x00ffffffu;v.flags=0xc;*random=next;*out=v;return RF_OK;
+}

@@ -259,6 +259,21 @@ typedef struct rf_vclip_definition {
  * preserved on failure. This is a bounded port parser, not the full original. */
 int rf_vclip_definition_read(const void *text,uint32_t bytes,const char *name,rf_vclip_definition *result);
 int rf_vclip_definition_load(rf_vpp *tables,const char *name,uint32_t scratch_budget,rf_vclip_definition *result);
+/* 4c1a97..4c1ce6: one particle of a vclip's own burst. The original makes
+ * particle_count x scale of them, rounded up (rf_vclip_particle_births). The
+ * authored direction is used where the caller names none; "radius_in_multiples"
+ * scales radii; each particle starts spawn_radius x scale along its own way.
+ * Bitmap and frame count are the caller's. Errors preserve RNG and output. */
+uint32_t rf_vclip_particle_births(const rf_vclip_definition *clip,float scale);
+int rf_vclip_particle(const rf_vclip_definition *clip,const float position[3],const float *direction,
+    float scale,rf_random_state *random,rf_particle_spawn *out);
+/* 4c9320: the bubbles a bullet leaves along start..end under water. They thin
+ * out by how far the end is from the barrel (origin), 4 a metre there and none
+ * from 24.2 m, 100 at most
+ * for one movement. The whole part of the result is made, at index 0 up.
+ * Bitmap (bubble01_A.tga) is the caller's. */
+float rf_bullet_bubbles(const float origin[3],const float start[3],const float end[3]);
+int rf_bullet_bubble(const float start[3],const float end[3],float bubbles,uint32_t index,rf_random_state *random,rf_particle_spawn *out);
 typedef struct rf_explosion_central {
     char emitter[64];uint32_t process_per_frame;float min_size,play_factor;
 } rf_explosion_central;

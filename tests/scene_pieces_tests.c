@@ -72,18 +72,18 @@ int main(void)
     CHECK(!rf_physics_gravity_set(&scene_gravity,9.8f));scene_pieces.random.value=7;scene_pieces.ready=1;
     /* A casing is gone after its 1.2 s and never stopped at the floor. */
     CHECK(!rf_piece_shell(port,dir,2.5f,eye,still,1,&scene_pieces.random,&spawn));scene_piece_throw(0,0,&spawn,0,1);
-    for(low=9,k=0;k<71;k++){CHECK(!scene_pieces_tick(&stream) && scene_pieces.pool[0].active);low=fminf(low,scene_pieces.pool[0].position[1]);}
+    for(low=9,k=0;k<71;k++){CHECK(!scene_pieces_tick(&stream,0) && scene_pieces.pool[0].active);low=fminf(low,scene_pieces.pool[0].position[1]);}
     CHECK(low<-2 && !rf_scene_piece_audio[2] && !scene_pieces.pool[0].bounces);
-    for(k=0;k<10;k++)CHECK(!scene_pieces_tick(&stream));CHECK(!scene_pieces.pool[0].active && !scene_pieces.pool[0].body.allocated_bytes);
+    for(k=0;k<10;k++)CHECK(!scene_pieces_tick(&stream,0));CHECK(!scene_pieces.pool[0].active && !scene_pieces.pool[0].body.allocated_bytes);
     /* A clip bounces once on the floor within its second and stays above it. */
     CHECK(!rf_piece_clip(port,eye,still,&spawn));spawn.position[1]=1;scene_piece_throw(1,0,&spawn,0,0);
-    for(low=9,k=0;k<55;k++){CHECK(!scene_pieces_tick(&stream) && scene_pieces.pool[0].active);low=fminf(low,scene_pieces.pool[0].position[1]);}
+    for(low=9,k=0;k<55;k++){CHECK(!scene_pieces_tick(&stream,0) && scene_pieces.pool[0].active);low=fminf(low,scene_pieces.pool[0].position[1]);}
     CHECK(low>.04f && low<.08f && scene_pieces.pool[0].bounces==1 && !rf_scene_pieces[11]);scene_pieces_reset();CHECK(!scene_pieces.pool[0].active);
     /* A robot of three parts: they fly apart, rest on the floor and are all gone in ten seconds. */
     scene_piece_wreck_class(1,port,eye,2);CHECK(scene_pieces.pool[0].active && scene_pieces.pool[1].active && scene_pieces.pool[2].active && rf_scene_pieces[6]==3);
     CHECK(scene_pieces.pool[0].position[0]==3 && scene_pieces.pool[2].position[0]==5 && fabsf(scene_pieces.pool[2].body.state.velocity[0]-8)<1e-5f && scene_pieces.pool[2].radius==.375f);
     for(k=0;k<601;k++) {
-        CHECK(!scene_pieces_tick(&stream));
+        CHECK(!scene_pieces_tick(&stream,0));
         for(i=0;i<3;i++)if(scene_pieces.pool[i].active) {
             const float *q=scene_pieces.pool[i].position;CHECK(q[0]>.36f && q[0]<7.64f && q[1]>.36f && q[1]<3.64f && q[2]>.36f && q[2]<7.64f);
             lowest+=q[1]<.42f;

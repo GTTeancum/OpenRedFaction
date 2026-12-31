@@ -140,7 +140,7 @@ static int scene_ai_rocket_tick_inner(scene_stream *stream,uint32_t frame)
         scene_projectile_flight_audio_step(SCENE_FLIGHT_AUDIO_NPC_ROCKET,i,
             shot->flight.active && (definition==&campaign_rocket || definition==&campaign_drone_missile),shot->flight.position);
         status=scene_projectile_trail_update(stream,SCENE_TRAIL_AI_ROCKET,i,&shot->flight,frame);if(status)return status;
-        if(move.has_liquid){combat_sound("Medium Water Splash",move.liquid_contact.hit.point);scene_ripple_start(stream,move.liquid_contact.hit.point,frame,0);}
+        if(move.has_liquid){status=scene_water_splash_round(stream,shot->weapon,move.liquid_contact.hit.point,move.liquid_effect.size,frame);if(status)return status;}
         if(move.terminal.kind==2){++rf_scene_ai_rockets[2];rf_scene_ai_rocket_timing[2]=frame;}
         if(move.terminal.kind==1){
             rf_weapon_flight_contact *contact=&move.terminal.contact;uint32_t tag=contact->object;
