@@ -4759,15 +4759,20 @@ static int campaign_glare_factory_call(void *context,rf_clutter_state *state,uin
         ++rf_scene_glare_instances[1];*result=-1;
         status=rf_scene_clutter_tag_find(state->handle,name,result);return status==RF_NOT_FOUND?RF_OK:status;
     }
-    if(op==RF_CLUTTER_GLARE) {
+    if(op==RF_CLUTTER_GLARE || op==RF_CLUTTER_ROD) { /* 413d20; 413f20, a glow between two tags */
         const rf_entity_material *m=campaign_surface_palette->materials;float coefficients[]={m->elasticity,m->friction,m->density};
         rf_glare_services services={campaign_glare_pose,NULL};rf_glare_base_owner *owner=NULL;
         if(request->values[0]!=state->handle || campaign_glare_instance_count>=campaign_glare_instance_capacity)return RF_RANGE;
         ++rf_scene_glare_instances[2];
-        status=rf_glare_owned_open(campaign_glare_classes.items,campaign_glare_classes.count,(int32_t)request->values[2],
+        if(op==RF_CLUTTER_ROD)status=rf_glare_segment_owned_open(campaign_glare_classes.items,campaign_glare_classes.count,(int32_t)request->values[1],
+            state->handle,(int32_t)request->values[2],(int32_t)request->values[3],&campaign_registry,&campaign_clutter_objects,&campaign_glare_list,
+            &campaign_clutter_uid_cursor,0,1,coefficients,
+            256*1024-rf_scene_glare_instances[5]-c->scratch,&services,&owner);
+        else status=rf_glare_owned_open(campaign_glare_classes.items,campaign_glare_classes.count,(int32_t)request->values[2],
             state->handle,(int32_t)request->values[1],request->values[3],&campaign_registry,&campaign_clutter_objects,&campaign_glare_list,
             &campaign_clutter_uid_cursor,c->parent->parent_byte,c->parent->parent_group,coefficients,
-            256*1024-rf_scene_glare_instances[5]-c->scratch,&services,&owner);if(status)return status;
+            256*1024-rf_scene_glare_instances[5]-c->scratch,&services,&owner);
+        if(status)return status;
         *result=0;if(!owner)return RF_OK;
         campaign_glare_instances[campaign_glare_instance_count++]=owner;++rf_scene_glare_instances[3];
         rf_scene_glare_instances[5]+=owner->allocated_bytes;
@@ -4782,8 +4787,8 @@ static int campaign_glare_instances_open(const char *tables_path)
     uint32_t i,j,k,before,present,scratch=0,appearances=rf_scene_clutter_skins[0];int status;char glare[64];
     if(campaign_glare_instances || campaign_glare_instance_count || !campaign_surface_palette)return RF_RANGE;
     memset(rf_scene_glare_instances,0,sizeof(rf_scene_glare_instances));rf_scene_glare_instances[7]=2166136261u;rf_object_list_init(&campaign_glare_list);
-    if(campaign_clutter_records.count>UINT32_MAX/4)return RF_RANGE;
-    campaign_glare_instance_capacity=campaign_clutter_records.count*4;
+    if(campaign_clutter_records.count>UINT32_MAX/5)return RF_RANGE;
+    campaign_glare_instance_capacity=campaign_clutter_records.count*5; /* four coronas and a rod */
     rf_scene_glare_instances[5]=sizeof(campaign_glare_list)+3*sizeof(uint32_t)+campaign_glare_instance_capacity*sizeof(*campaign_glare_instances);
     if(rf_scene_glare_instances[5]>256*1024)return RF_RANGE;
     if(campaign_glare_instance_capacity)campaign_glare_instances=calloc(campaign_glare_instance_capacity,sizeof(*campaign_glare_instances));
@@ -4813,10 +4818,11 @@ static int campaign_glare_instances_open(const char *tables_path)
         if(j==campaign_clutter_classes.count || campaign_clutter_appearance_slots[i]>=appearances){status=RF_FORMAT;goto done;}
         before=campaign_glare_instance_count;++rf_scene_glare_instances[0];
         status=rf_clutter_create_glares(campaign_clutter_classes.items+j,&parent->state,&backend);if(status)goto done;
+        status=rf_clutter_create_rods(campaign_clutter_classes.items+j,&parent->state,&backend);if(status==RF_FORMAT)status=RF_OK;if(status)goto done;
         skin=skins[campaign_clutter_appearance_slots[i]];
         for(k=before;k<campaign_glare_instance_count;++k) {
             rf_glare_base_owner *owner=campaign_glare_instances[k];uint32_t words[7];
-            if(owner->state.parent!=parent->state.handle || rf_object_registry_lookup(&campaign_registry,owner->handle)!=&owner->state){status=RF_FORMAT;goto done;}
+            if((owner->state.byte_2d0?owner->parent_handle:owner->state.parent)!=parent->state.handle || rf_object_registry_lookup(&campaign_registry,owner->handle)!=&owner->state){status=RF_FORMAT;goto done;}
             /*4153e0/48ac00 change only class index/definition after creation;
              * do not recompute base radius or pose for a skin override. */
             if(skin>=0 && (uint32_t)skin<campaign_glare_classes.count) {
@@ -20645,7 +20651,7 @@ static int campaign_attachment_motion_fixture(uint32_t frame)
     memcpy(telemetry,rf_scene_attachments,sizeof(telemetry));
     for(i=0;i<campaign_glare_instance_count;++i)if(campaign_glare_instances[i]) {
         rf_glare_base_owner *glare=campaign_glare_instances[i],saved_glare=*glare;
-        if(scene_vehicle_headlamp_parent(glare->state.parent))continue;
+        if(scene_vehicle_headlamp_parent(glare->state.parent) || glare->state.byte_2d0)continue;
         rf_clutter_base_owner *parent,saved_parent;rf_attachment_node *child=campaign_attachment_nodes+campaign_clutter_records.count+i;
         float expected[12];uint32_t before;
         status=campaign_clutter_registered(glare->state.parent,&j,&model);if(status)break;
@@ -20710,6 +20716,7 @@ static int campaign_attachments_pass(void)
             /* Vehicle lamps consume their actual moving hull tags in the
              * vehicle pass; no skeletal/clutter proxy parent is fabricated. */
             if(scene_vehicle_headlamp_parent(owner->state.parent))continue;
+            if(owner->state.byte_2d0)continue; /* a rod has no tag of its own (+204): it stays where it was made */
             node->flags=&owner->flags;node->parent=owner->state.parent;node->owner=&owner->state;
         }
         *node->flags&=~0x01000000u;
