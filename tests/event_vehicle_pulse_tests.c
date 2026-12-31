@@ -37,7 +37,7 @@ int main(void)
     item[4].links=lock_link;authored[4].record.link_count=1;
     CHECK(rf_event_checkpoint_type_supported(77)&&rf_event_checkpoint_type_supported(78)&&rf_event_checkpoint_type_supported(80));
     CHECK(!rf_runtime_event_fire(&triggers,item[4].handle,UINT32_MAX,UINT32_MAX,0,&gravity,NULL,NULL,&report));
-    CHECK(exit_lock==0x80u&&!movers_fired);
+    CHECK(exit_lock==0x80u&&movers_fired==1);movers_fired=0; /* 4b8c40: type 80 passes its activation on */
     triggers.vehicle_pulses=0xc00u|0x100u;
     CHECK(!rf_runtime_events_tick(&events,&triggers,&gravity,10,NULL,NULL,&report,&pending));
     CHECK(triggers.vehicle_pulses==(0xc00u|0x100u)&&!events_fired&&!movers_fired);
