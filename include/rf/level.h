@@ -268,7 +268,8 @@ enum rf_level_entity_switch {
     RF_ENTITY_SWITCH_KEEP_CORPSE=64u,   /* 814|8 */
     RF_ENTITY_SWITCH_NEVER_FLEE=128u,   /* 814|0x10 */
     RF_ENTITY_SWITCH_NEVER_LEAVE=256u,  /* 814|0x80 */
-    RF_ENTITY_SWITCH_FADE_CORPSE=512u   /* 810|0x4000000 */
+    RF_ENTITY_SWITCH_FADE_CORPSE=512u,  /* 810|0x4000000 */
+    RF_ENTITY_SWITCH_HELMET=1024u       /* 464892: 810|0x200000 */
 };
 int rf_level_entity_switches_read(const rf_level_owned_entity *entity,uint32_t *switches);
 /* 464010: the last two strings name the clutter classes this character holds,

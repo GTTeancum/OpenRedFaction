@@ -66,6 +66,7 @@ static int scene_clutter_break_tick(scene_stream *s,uint32_t frame)
         if(!owner||owner->state.handle!=binding->handle||!scene_clutter_damage_identity(&campaign_registry,owner)||
            owner->state.health>0||owner->state.class_index<0||(uint32_t)owner->state.class_index>=campaign_clutter_classes.count)continue;
         profile=campaign_clutter_damage_profiles+owner->state.class_index;
+        scene_piece_wreck_clutter(owner); /* 410257 */
         if(owner->state.definition->explosion<0)continue;
         status=rf_timer_expired(owner->state.definition->timer,now,&expired);if(status)return status;if(!expired)continue;
         for(j=0;j<3;j++)contact.hit.point[j]=owner->state.position[j]+profile->break_offset[0]*owner->matrix[j]+

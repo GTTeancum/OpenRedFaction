@@ -98,6 +98,11 @@ int rf_player_weapon_open_view(rf_vpp *meshes,rf_vpp *motions,rf_vpp *maps,uint3
             while(*a && *b && (*a>='A' && *a<='Z'?*a+32:*a)==*b){++a;++b;}
             if(!*a && !*b){w->weapon_tag=tag;w->has_weapon_tag=1;}
         }
+        for(j=0;j<3;j++)if(!w->has_eject_tag[j] && tag.parent>=0 && (uint32_t)tag.parent<w->bone_count) {
+            const char *a=tag.name,*b=j==2?"clip_eject_1":j?"shell_eject_2":"shell_eject_1";
+            while(*a && *b && (*a>='A' && *a<='Z'?*a+32:*a)==*b){++a;++b;}
+            if(!*a && !*b){w->eject_tag[j]=tag;w->has_eject_tag[j]=1;}
+        }
      }
      w->ammo_digits=found==3;}
     status=rf_model_geometry_open(&w->geometry,model,0,budget-used-scratch);if(status)goto done;

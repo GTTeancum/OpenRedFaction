@@ -19,6 +19,7 @@
 #include "rf/swim.h"
 #include "rf/liquid_damage.h"
 #include "rf/debris_audio.h"
+#include "rf/pieces.h"
 #include "rf/player_weapon.h"
 #include "rf/weapon_scope.h"
 #include "rf/weapon_scanner.h"
@@ -1179,6 +1180,15 @@ static int scene_decals_tick(scene_stream *);
 static void scene_decals_lightmaps(const rf_lightmaps *);
 static uint32_t scene_explosion_carved; /* the last explosion opened a crater, which has its own burn */
 /* scene_muzzle_flash.inc: flashes at the barrels of accepted shots. */
+static void scene_piece_shot(const scene_stream *,uint32_t,int32_t,uint32_t); /* scene_pieces.inc: thrown pieces */
+static void scene_piece_reloading(uint32_t,int32_t);
+static void scene_piece_player_step(const scene_stream *,uint32_t,uint32_t,uint32_t);
+static void scene_piece_view_ports(const scene_stream *,const rf_player_weapon *,const rf_model_projection *);
+static void scene_piece_helmet_hit(uint32_t,const float *);
+static void scene_piece_wreck_clutter(const rf_clutter_base_owner *);
+static void scene_piece_wreck_class(uint32_t,const float *,const float *,uint32_t);
+static void scene_pieces_reset(void);
+static int scene_pieces_tick(scene_stream *);
 static void scene_muzzle_flash_shot(uint32_t,int32_t,int32_t,uint32_t,uint32_t,const float *,const float *);
 static void scene_muzzle_flash_npc(uint32_t);
 static void scene_muzzle_flash_vehicle(uint32_t,uint32_t,const float *);
@@ -3358,6 +3368,7 @@ static int32_t campaign_foley_register(void *context,const char *name,float near
     if(status==RF_NOT_FOUND)++result->missing;else if(!result->error)result->error=status;
     return -1;
 }
+#include "scene_piece_audio.inc"
 static int campaign_ambient_gains(float volume,int32_t pan,float gains[2])
 {
     if(volume<0)volume=0;if(volume>1)volume=1;
@@ -3535,13 +3546,13 @@ static int campaign_audio_open(const char *tables_path,const char *level_name,co
     foley_text=malloc(foley_entry.size);if(!foley_text){status=RF_RANGE;goto audio_done;}
     status=rf_vpp_read(&tables,&foley_entry,0,foley_text,foley_entry.size);if(status)goto audio_done;
     status=rf_foley_table_read(foley_text,foley_entry.size,NULL,0,NULL,0,&foley_groups,&foley_samples);if(status)goto audio_done;
-    capacity=declared+foley_samples+campaign_group_runtime.count*4+campaign_ambient.count+32; /* Item sound overrides. */
+    capacity=declared+foley_samples+campaign_group_runtime.count*4+campaign_ambient.count+32+scene_piece_audio_slots(); /* Item sound overrides, thrown pieces. */
     for(i=0;i<campaign_events.count;i++)if(campaign_events.items[i].state.type==15)++capacity;
     for(i=0;i<campaign_events.count;i++)if(campaign_events.items[i].switch_state) {
         ++rf_scene_switch_audio[0];
         if(campaign_events.items[i].authored->record.texts[0][0])++capacity;
     }
-    if(!capacity)capacity=1;if(capacity>2600)capacity=2600;
+    if(!capacity)capacity=1;if(capacity>2600+scene_piece_audio_slots())capacity=2600+scene_piece_audio_slots();
     /* L17's 309434-byte reactor blast must coexist with authored resident
      * samples; the former 1 MiB cap rejected the mission warning. */
     status=rf_audio_bank_open(&archive,capacity,1280*1024,&campaign_audio_bank);
@@ -3565,6 +3576,7 @@ static int campaign_audio_open(const char *tables_path,const char *level_name,co
     campaign_debris_sound_group=-1;
     (void)rf_foley_find(&campaign_foley,"Geomod Debris Hit",&campaign_debris_sound_group);
     if(campaign_audio_bank.bytes!=foley_bank_bytes){status=RF_FORMAT;goto audio_done;}
+    scene_piece_audio_open(&tables,foley_text,foley_entry.size);
     rf_scene_foley[0]=campaign_foley.group_count;rf_scene_foley[1]=campaign_foley.sample_count;
     rf_scene_foley[2]=foley_registration.missing;rf_scene_foley[3]=campaign_foley.resident_bytes;
     rf_scene_foley[4]=campaign_foley.peak_bytes+foley_entry.size;
@@ -13295,7 +13307,7 @@ static int campaign_enemy_fire_presentation(uint32_t slot,uint32_t animate,
     campaign_npc_body *owner=campaign_npc_bodies+slot;rf_entity_pose *pose=NULL;
     rf_entity_playback_model *model;int32_t sounds[45],sound,motion,action=2;uint32_t i,handle=owner->registration.handle;
     int status,active,was_active=1,warmup_query;scene_crouch_fire_guard crouch_guard;
-    scene_muzzle_flash_npc(slot);
+    scene_muzzle_flash_npc(slot);scene_piece_shot(NULL,slot,owner->view.weapons[0],0);
     status=scene_crouch_fire_guard_capture(slot,&crouch_guard);if(status)return status;
     /* The first crouch cohort uses ordinary Attack3. Scripted action12's
      * independent property4ec is outside this new admission; no fabricated
@@ -23194,6 +23206,7 @@ static int scene_player_weapon_advance(scene_stream *stream,uint32_t frame)
     if(campaign_equipped_slot==13 && campaign_machine_mode.pending)request=-1;
     if(campaign_equipped_slot==16 && stream->undercover && stream->undercover->mode.pending)request=-1;
     if(frame && rf_scene_combat[0]!=stream->player_shots)scene_muzzle_flash_player(stream);
+    if(frame)scene_piece_player_step(stream,rf_scene_combat[0]!=stream->player_shots,rf_scene_combat[6],campaign_last_alt);
     stream->player_slot=campaign_view_slot();stream->player_shots=rf_scene_combat[0];stream->player_reload=rf_scene_combat[6];
     status=rf_player_weapon_step(w,request,scene_step_seconds);if(status)return status;
     status=scene_undercover_after_advance(stream);if(status)return status;
@@ -23225,7 +23238,7 @@ static int scene_player_weapon_draw(scene_stream *stream,uint32_t frame)
     if(scene_scope.active && (campaign_equipped_slot==6 || campaign_equipped_slot==15))return RF_OK;
     status=scene_player_weapon_view_prepare(w,&view,&projection);if(status)goto done;
     scene_player_muzzle_update(stream,w,&view,view_slot);
-    scene_muzzle_flash_pose(1);
+    scene_muzzle_flash_pose(1);scene_piece_view_ports(stream,w,&view);
     memcpy(rf_scene_player_weapon_view+3,w->position,12);
     memcpy(rf_scene_player_weapon_view+6,&w->fov,4);
     memcpy(rf_scene_player_weapon_view+7,view.camera,12);
@@ -23912,6 +23925,7 @@ done:
     if(c.snapshot_owned)free(c.snapshot.objects);if(status)++rf_scene_volume_draw[7];return status;
 }
 #include "scene_muzzle_flash.inc"
+#include "scene_pieces.inc"
 int rf_scene_draw_coronas(rf_scene_particle_sink sink,void *context)
 {
     scene_stream *stream=particle_draw_stream;scene_corona_context c={0};int status;
@@ -24241,6 +24255,7 @@ static int scene_frame_draws_body(scene_stream *stream,uint32_t frame,uint32_t *
     status=scene_clutter_draw(stream,frame);presentation_mark(1,presentation_clock);if(status){rf_scene_profile_stage[1]=202;return status;}
     status=scene_medic_syringe_draw(stream);if(status)return status;
     status=scene_held_props_draw(stream);if(status)return status;
+    status=scene_pieces_draw(stream);if(status)return status;
     status=scene_weapon_draw(stream,frame);presentation_mark(2,presentation_clock);if(status){rf_scene_profile_stage[1]=203;return status;}
     status=scene_pickups_draw(stream);presentation_mark(3,presentation_clock);if(status){rf_scene_profile_stage[1]=204;return status;}
     status=scene_passive_vehicle_draw(stream);if(status)return status;
@@ -24588,6 +24603,7 @@ static int scene_frame(void *context,uint32_t frame,rf_preview_mesh *actor)
                 npc_step_profile_mark(2,&npc_clock);
                 status=campaign_glare_loss_inject(frame);if(status)return scene_frame_late_failure(status,__LINE__,frame);
                 status=scene_clutter_break_tick(stream,frame);if(status)return scene_frame_late_failure(status,__LINE__,frame);
+                status=scene_pieces_tick(stream);if(status)return scene_frame_late_failure(status,__LINE__,frame);
                 status=campaign_glare_retirement_pass(frame);if(status)return scene_frame_late_failure(status,__LINE__,frame);
                 status=campaign_glare_loss_verify(frame);if(status)return scene_frame_late_failure(status,__LINE__,frame);
                 npc_step_profile_mark(3,&npc_clock);
@@ -25864,6 +25880,7 @@ static int scene_miner(const rf_level *level,int32_t uid,const char *meshes_path
     scene_vehicle_profile_preload_merge(stream,materials,material_budget);
     scene_late_load_mark(44,materials);
     status=scene_jeep_gunner_view_resources(stream,tables_path,&archive,&motions,maps,map_count,materials,material_budget);if(status)goto done;
+    if(campaign_spawn){scene_pieces_open(tables_path,&archive,maps,map_count);scene_pieces_merge(materials);}
     if(sink) {
         rf_preview_close(&actor);
         stream->mesh=mesh;stream->materials=materials;stream->bundle=&bundle;
@@ -26180,7 +26197,7 @@ done:
     rf_level_visibility_close(&stream->visibility);
     free(stream->light_scratch_memory);
     scene_glass_close(stream);scene_decals_close();
-    scene_muzzle_flash_close();
+    scene_muzzle_flash_close();scene_pieces_close();
     scene_light_regeneration_close(stream);
     rf_lightmap_rgb_close(&stream->light_rgb);free(stream->light_overlay_work);
     rf_visibility_light_storage_close(&stream->light_storage);

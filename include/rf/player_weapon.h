@@ -27,6 +27,8 @@ typedef struct rf_player_weapon {
     /* 4c8ca0 (cached at info+0x518): the view model's "weapon" tag, where
      * 4abd12..4abd89 draws the remote charge held in the hand. */
     rf_model_attachment weapon_tag;uint32_t has_weapon_tag;
+    /* 4c8c30, 4c8dc0: shell_eject_1, shell_eject_2, clip_eject_1 (else the first). */
+    rf_model_attachment eject_tag[3];uint32_t has_eject_tag[3];
 } rf_player_weapon;
 int rf_player_weapon_open_view(rf_vpp *meshes,rf_vpp *motions,rf_vpp *maps,uint32_t map_count,
     const rf_weapon_view_definition *definition,uint32_t budget,rf_player_weapon **result);

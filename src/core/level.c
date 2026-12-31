@@ -562,7 +562,7 @@ int rf_level_entity_switches_read(const rf_level_owned_entity *entity,uint32_t *
         (early[4]==1?RF_ENTITY_SWITCH_HOLSTERED:0u)|(early[5]==1?RF_ENTITY_SWITCH_DEAF:0u)|
         (early[14]==1?RF_ENTITY_SWITCH_IGNORE_TERRAIN:0u)|(late[9]==1?RF_ENTITY_SWITCH_PERFECT_AIM:0u)|
         (late[10]==1?RF_ENTITY_SWITCH_KEEP_CORPSE:0u)|(late[11]==1?RF_ENTITY_SWITCH_NEVER_FLEE:0u)|
-        (late[12]!=0?RF_ENTITY_SWITCH_NEVER_LEAVE:0u)|(late[14]==1?RF_ENTITY_SWITCH_FADE_CORPSE:0u);
+        (late[12]!=0?RF_ENTITY_SWITCH_NEVER_LEAVE:0u)|(late[14]==1?RF_ENTITY_SWITCH_FADE_CORPSE:0u)|(late[2]==1?RF_ENTITY_SWITCH_HELMET:0u);
     return RF_OK;
 }
 int rf_level_entity_corpse_pose_read(const rf_level_owned_entity *entity,char result[RF_LEVEL_NAME_CAPACITY])

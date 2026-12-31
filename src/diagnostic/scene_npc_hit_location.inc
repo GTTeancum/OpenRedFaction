@@ -235,6 +235,10 @@ static uint32_t scene_npc_body_contact_reaction_publish(const scene_player_body_
     if(!scene_npc_body_contact_live(shot,contact))return 0;
     if(contact->reaction_frame && contact->pain_action>=24 && contact->pain_action<=27)
         campaign_npc_bodies[contact->slot].pain.selected_action=contact->pain_action;
+    if(contact->index==2) { /* 4c5f04: the head */
+        float shot_velocity[3];uint32_t k;for(k=0;k<3;k++)shot_velocity[k]=shot->basis[6+k]*shot->speed;
+        scene_piece_helmet_hit(contact->slot,shot_velocity);
+    }
     return 1;
 }
 static int scene_npc_body_contact_query(uint32_t slot,const scene_player_body_shot *shot,

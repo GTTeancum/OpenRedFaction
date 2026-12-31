@@ -137,6 +137,8 @@ static int scene_robot_death_tick(scene_stream *stream,uint32_t frame)
         campaign_npc_bodies[slot].robot_death.state=2; /* Before any callback. */
         ++rf_scene_robot_death[1];if(rf_scene_robot_death[10])--rf_scene_robot_death[10];
         rf_scene_robot_death[11]=receipt.uid;rf_scene_robot_death[12]=receipt.handle;
+        float wreck_origin[3],wreck_basis[9];uint32_t wreck_material=campaign_npc_bodies[slot].collision_material;
+        memcpy(wreck_origin,campaign_npc_bodies[slot].published,12);memcpy(wreck_basis,campaign_model_owners[slot].basis,36);
         /*418f80 marks removal before419420. No borrowed owner survives this. */
         status=scene_robot_death_retire(slot,&receipt,epoch);
         if(epoch!=scene_robot_death_epoch){status=RF_OK;break;}if(status)break;
@@ -148,6 +150,7 @@ static int scene_robot_death_tick(scene_stream *stream,uint32_t frame)
         /*436490 requests the effect first. Optional presentation failure does
          * not suppress the authored source-1/kind3 radial request. Spike's
          * zero amount retains the shared no-damage/no-push early return. */
+        scene_piece_wreck_class(receipt.class_index,wreck_origin,wreck_basis,wreck_material); /* 4194c8 */
         scene_robot_death_foley(receipt.foley_group,receipt.position);
         if(epoch!=scene_robot_death_epoch){status=RF_OK;break;}
         ++rf_scene_robot_death[4];

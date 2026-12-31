@@ -1042,6 +1042,7 @@ static int scene_world_load(scene_stream *stream,const rf_level *level,const cha
     if(!status&&world_published)scene_nano_visual_reset();
     if(!status&&world_published)scene_cane_warmup_reset();
     if(!status&&world_published)scene_nano_hit_reset();
+    if(!status&&world_published)scene_pieces_reset();
     return status;
 }
 #endif

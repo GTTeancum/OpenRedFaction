@@ -15,21 +15,32 @@ static uint32_t scene_player_muzzle_slot=UINT32_MAX;
 static float scene_fire_basis[3][3];
 uint32_t rf_scene_player_muzzle[4]; /* updates, shots from the barrel, eye fallbacks, slot */
 float rf_scene_player_muzzle_point[8]; /* eye-frame barrel point; bind-space variant; barrel and digit-1 view-model pixels */
-static void scene_player_muzzle_update(const scene_stream *s,const rf_player_weapon *w,const rf_model_projection *view,uint32_t slot)
+/* A tag of the posed view model, in the eye frame the world is drawn in. */
+static uint32_t scene_player_tag_eye(const scene_stream *s,const rf_player_weapon *w,const rf_model_projection *view,
+    const rf_model_attachment *tag,float out[3],float *scale)
 {
     float local[12],pose[12],e[3],v[3];const rf_visibility_view *world=&s->particle_camera.view;uint32_t n;
-    scene_player_muzzle_slot=UINT32_MAX;
-    if(!w || !w->has_muzzle || w->muzzle_tag.parent<0 || (uint32_t)w->muzzle_tag.parent>=w->bone_count)return;
-    if(rf_model_attachment_transform(w->muzzle_tag.rotation,w->muzzle_tag.position,local))return;
-    if(rf_model_compose_transform(local,w->pose[w->muzzle_tag.parent],pose))return;
+    if(rf_model_attachment_transform(tag->rotation,tag->position,local))return 0;
+    if(rf_model_compose_transform(local,w->pose[tag->parent],pose))return 0;
     for(n=0;n<3;n++)e[n]=pose[9+n]-view->camera[n];
     for(n=0;n<3;n++)v[n]=view->rotation[n*3]*e[0]+view->rotation[n*3+1]*e[1]+view->rotation[n*3+2]*e[2];
-    if(!(v[2]>.01f) || !(world->scale[0]>0) || !(world->scale[1]>0) || !(world->scale[2]>0))return;
+    if(!(v[2]>.01f) || !(world->scale[0]>0) || !(world->scale[1]>0) || !(world->scale[2]>0))return 0;
     /* Inverse of the world projection (as debris_visibility.c): same pixel offset. */
-    scene_player_muzzle_eye[0]=v[0]/v[2]*(world->scale[2]/world->scale[0])*e[2];
-    scene_player_muzzle_eye[1]=v[1]/v[2]*(world->scale[2]/world->scale[1])*e[2];
-    scene_player_muzzle_eye[2]=e[2];scene_player_muzzle_scale=view->rotation[4]/v[2]*(world->scale[2]/world->scale[1])*e[2];
-    if(!isfinite(scene_player_muzzle_eye[0]) || !isfinite(scene_player_muzzle_eye[1]) || !isfinite(e[2]))return;
+    out[0]=v[0]/v[2]*(world->scale[2]/world->scale[0])*e[2];
+    out[1]=v[1]/v[2]*(world->scale[2]/world->scale[1])*e[2];
+    out[2]=e[2];*scale=view->rotation[4]/v[2]*(world->scale[2]/world->scale[1])*e[2];
+    return isfinite(out[0]) && isfinite(out[1]) && isfinite(e[2]);
+}
+static void scene_player_muzzle_update(const scene_stream *s,const rf_player_weapon *w,const rf_model_projection *view,uint32_t slot)
+{
+    float local[12],pose[12],e[3],v[3];uint32_t n;
+    scene_player_muzzle_slot=UINT32_MAX;
+    if(!w || !w->has_muzzle || w->muzzle_tag.parent<0 || (uint32_t)w->muzzle_tag.parent>=w->bone_count)return;
+    if(!scene_player_tag_eye(s,w,view,&w->muzzle_tag,scene_player_muzzle_eye,&scene_player_muzzle_scale))return;
+    if(rf_model_attachment_transform(w->muzzle_tag.rotation,w->muzzle_tag.position,local) ||
+       rf_model_compose_transform(local,w->pose[w->muzzle_tag.parent],pose))return;
+    for(n=0;n<3;n++)e[n]=pose[9+n]-view->camera[n];
+    for(n=0;n<3;n++)v[n]=view->rotation[n*3]*e[0]+view->rotation[n*3+1]*e[1]+view->rotation[n*3+2]*e[2];
     scene_player_muzzle_slot=slot;++rf_scene_player_muzzle[0];rf_scene_player_muzzle[3]=slot;
     memcpy(rf_scene_player_muzzle_point,scene_player_muzzle_eye,12);
     rf_scene_player_muzzle_point[3]=view->screen[2]+view->screen[0]*v[0]/v[2];
