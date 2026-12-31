@@ -287,6 +287,14 @@ int rf_physics_solid_step(rf_physics_body_state *,float dt,float gravity,
     uint32_t *object_flags,float published_position[3],float published_basis[9],
     rf_physics_solid_query_fn,void *,rf_physics_solid_step_report *);
 
+/* The same for thrown debris, whose body flag 0x100 has every contact push along
+ * a random direction within acos(.9) of the normal (49d5ba) instead of refusing. */
+int rf_physics_piece_contact(rf_physics_body_state *,const float point[3],const float normal[3],
+    const float gravity[3],float elasticity,float friction,rf_random_state *,rf_physics_solid_response *);
+int rf_physics_piece_step(rf_physics_body_state *,float dt,float gravity,
+    uint32_t *object_flags,float published_position[3],float published_basis[9],
+    rf_physics_solid_query_fn,void *,rf_random_state *,rf_physics_solid_step_report *);
+
 /* Port-only fragment policy: interpolate both pose components at contact.
  * Does not replace the original-derived solid advance contract. The query
  * must test the same interpolated pose path, including pure angular motion. */

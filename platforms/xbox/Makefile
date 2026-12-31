@@ -20,6 +20,7 @@ SRCS += $(PROJECT_ROOT)/src/core/debris_audio.c
 SRCS += $(PROJECT_ROOT)/src/core/glass.c
 SRCS += $(PROJECT_ROOT)/src/core/decal.c
 SRCS += $(PROJECT_ROOT)/src/core/defuse.c
+SRCS += $(PROJECT_ROOT)/src/core/pieces.c
 SRCS += $(PROJECT_ROOT)/src/core/collision_composition.c
 SRCS += $(PROJECT_ROOT)/src/core/geomod_publication.c
 SRCS += $(PROJECT_ROOT)/src/core/geomod_authored_post.c

@@ -998,11 +998,11 @@ static int fragment_advance(rf_physics_body_state *state,float dt,float fraction
     state->scalar_144=fraction;*remaining=dt*(1-fraction);return RF_OK;
 }
 static int solid_contact_policy(rf_physics_body_state *,const float [3],const float [3],const float [3],
-    float,float,rf_physics_solid_response *,int);
+    float,float,rf_physics_solid_response *,int,rf_random_state *);
 static int solid_step_policy(rf_physics_body_state *state,float dt,float gravity,
     uint32_t *object_flags,float published_position[3],float published_basis[9],
     rf_physics_solid_query_fn query,void *context,rf_physics_solid_step_report *report,int fragment,
-    rf_physics_fragment_timed_query_fn timed_query)
+    rf_physics_fragment_timed_query_fn timed_query,rf_random_state *scatter)
 {
     rf_physics_body_state value;rf_physics_solid_step_report result={0};
     float acceleration[3]={0},position[3],basis[9],left=dt,g[3]={0,0,0};
@@ -1010,7 +1010,7 @@ static int solid_step_policy(rf_physics_body_state *state,float dt,float gravity
     if(!state || !object_flags || !published_position || !published_basis || (!query && !timed_query) || !report ||
        !isfinite(dt) || dt<0 || !isfinite(gravity))return RF_RANGE;
     if(dt==0 || !(state->flags&0x80000000u)){*report=result;return RF_OK;}
-    if(state->flags&(0x4000|0x100))return RF_NOT_FOUND;
+    if((state->flags&0x4000) || ((state->flags&0x100) && !scatter))return RF_NOT_FOUND;
     value=*state;flags=*object_flags;memcpy(basis,published_basis,36);g[1]=-gravity;
     value.flags&=~0x01000000u;
     while(left>0 && result.steps<10) {
@@ -1045,7 +1045,7 @@ static int solid_step_policy(rf_physics_body_state *state,float dt,float gravity
                 value.velocity[k]=(float)((double)value.velocity[k]-hit.surface_velocity[k]);
             }
             status=solid_contact_policy(&value,hit.point,hit.normal,g,hit.elasticity,hit.friction,
-                &response,!(fragment && (hit.moving_surface || hit.normal[1]<.5f)));
+                &response,!(fragment && (hit.moving_surface || hit.normal[1]<.5f)),scatter);
             if(status)return status;
             if(fragment && hit.moving_surface)for(uint32_t k=0;k<3;k++) {
                 value.velocity[k]=(float)((double)value.velocity[k]+hit.surface_velocity[k]);
@@ -1063,26 +1063,30 @@ static int solid_step_policy(rf_physics_body_state *state,float dt,float gravity
 int rf_physics_solid_step(rf_physics_body_state *state,float dt,float gravity,
     uint32_t *flags,float position[3],float basis[9],rf_physics_solid_query_fn query,
     void *context,rf_physics_solid_step_report *report)
-{return solid_step_policy(state,dt,gravity,flags,position,basis,query,context,report,0,NULL);}
+{return solid_step_policy(state,dt,gravity,flags,position,basis,query,context,report,0,NULL,NULL);}
+int rf_physics_piece_step(rf_physics_body_state *state,float dt,float gravity,
+    uint32_t *flags,float position[3],float basis[9],rf_physics_solid_query_fn query,
+    void *context,rf_random_state *random,rf_physics_solid_step_report *report)
+{return random?solid_step_policy(state,dt,gravity,flags,position,basis,query,context,report,0,NULL,random):RF_RANGE;}
 int rf_physics_fragment_step(rf_physics_body_state *state,float dt,float gravity,
     uint32_t *flags,float position[3],float basis[9],rf_physics_solid_query_fn query,
     void *context,rf_physics_solid_step_report *report)
-{return solid_step_policy(state,dt,gravity,flags,position,basis,query,context,report,1,NULL);}
+{return solid_step_policy(state,dt,gravity,flags,position,basis,query,context,report,1,NULL,NULL);}
 int rf_physics_fragment_step_timed(rf_physics_body_state *state,float dt,float gravity,
     uint32_t *flags,float position[3],float basis[9],rf_physics_fragment_timed_query_fn query,
     void *context,rf_physics_solid_step_report *report)
-{return solid_step_policy(state,dt,gravity,flags,position,basis,NULL,context,report,1,query);}
+{return solid_step_policy(state,dt,gravity,flags,position,basis,NULL,context,report,1,query,NULL);}
 static int solid_contact_policy(rf_physics_body_state *state,const float point[3],
     const float normal[3],const float gravity[3],float elasticity,float friction,
-    rf_physics_solid_response *response,int allow_sleep)
+    rf_physics_solid_response *response,int allow_sleep,rf_random_state *scatter)
 {
-    rf_physics_body_state value;float r[3],spin[3],vp[3],tp[3],tangent[3],jn[3],impulse[3],a[3],b[3];
+    rf_physics_body_state value;float r[3],spin[3],vp[3],tp[3],tangent[3],push[3],jn[3],impulse[3],a[3],b[3];
     float vn,gn,mu,e,j,budget,len,scale;long double dot,decay,denominator;uint32_t i;
     if(!state || !point || !normal || !gravity || !response)return RF_RANGE;
     value=*state;
     if(value.word_164){value.word_164=0;value.state_124&=~0x1000u;*state=value;*response=RF_SOLID_CONTACT_IGNORED;return RF_OK;}
     if(value.flags&0x200){*response=RF_SOLID_CONTACT_IGNORED;return RF_OK;}
-    if(value.flags&(0x4000|0x100))return RF_NOT_FOUND;
+    if((value.flags&0x4000) || ((value.flags&0x100) && !scatter))return RF_NOT_FOUND;
     if(!isfinite(value.mass) || value.mass<=0 || !isfinite(elasticity) || elasticity<0 ||
        !isfinite(friction) || friction<0 || !isfinite(value.coefficients[0]) || value.coefficients[0]<0 ||
        !isfinite(value.coefficients[2]) || value.coefficients[2]<0)return RF_RANGE;
@@ -1110,7 +1114,11 @@ static int solid_contact_policy(rf_physics_body_state *state,const float point[3
     denominator=1/(long double)value.mass+player_contact_dot(normal,a);
     if(!isfinite(denominator) || denominator<=0)return RF_RANGE;
     j=(float)(-((1+(long double)e)*vn)/denominator);if(!isfinite(j))return RF_RANGE;
-    for(i=0;i<3;i++)jn[i]=(float)((double)normal[i]*j);
+    memcpy(push,normal,12);
+    if(value.flags&0x100) { /* 49d5ba: small pieces leave a contact anywhere in a cone about its normal */
+        int status=rf_particle_cone_oriented(normal,.9f,scatter,push);if(status)return status;
+    }
+    for(i=0;i<3;i++)jn[i]=(float)((double)push[i]*j);
     budget=(float)(-(long double)mu*value.mass*gn);
     /* Port nonsleeping contacts: a ceiling supplies no gravity support.
      * Negative friction would add energy on every repeated contact. */
@@ -1139,7 +1147,10 @@ static int solid_contact_policy(rf_physics_body_state *state,const float point[3
 }
 int rf_physics_solid_contact(rf_physics_body_state *state,const float point[3],
     const float normal[3],const float gravity[3],float elasticity,float friction,rf_physics_solid_response *response)
-{return solid_contact_policy(state,point,normal,gravity,elasticity,friction,response,1);}
+{return solid_contact_policy(state,point,normal,gravity,elasticity,friction,response,1,NULL);}
+int rf_physics_piece_contact(rf_physics_body_state *state,const float point[3],const float normal[3],
+    const float gravity[3],float elasticity,float friction,rf_random_state *random,rf_physics_solid_response *response)
+{return random?solid_contact_policy(state,point,normal,gravity,elasticity,friction,response,1,random):RF_RANGE;}
 void rf_physics_body_close(rf_physics_body *body)
 {
     if(body) {rf_physics_spheres_close(&body->spheres);memset(body,0,sizeof(*body));}
