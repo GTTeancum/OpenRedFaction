@@ -220,7 +220,11 @@ typedef struct rf_static_render_resource {
  * Budget counts this owner and retained arrays once;
  * caller-owned file directory/archive, textures and allocator metadata excluded.
  * No archive borrowing after success. Unsupported render formats still reject.
- * Zero-initialize, close before reuse; errors free partial state without publish. */
+ * Zero-initialize, close before reuse; errors free partial state without publish.
+ * Each part's vertices and planes are moved to its place in the whole model:
+ * the file keeps them about the part's own origin and 516ec0 adds the offset
+ * (metadata +1c) at every draw but those of flag 40, a wreck's single part. */
+int rf_static_render_lod_place(rf_static_render_lod *lod,const float offset[3]);
 int rf_static_render_resource_open(const rf_model_file *model,uint32_t budget,rf_static_render_resource *resource);
 void rf_static_render_resource_close(rf_static_render_resource *resource);
 

@@ -806,6 +806,18 @@ void rf_static_render_resource_close(rf_static_render_resource *resource)
     }
     free(resource->parts);free(resource->lods);free(resource->materials);free(resource->spheres);memset(resource,0,sizeof(*resource));
 }
+int rf_static_render_lod_place(rf_static_render_lod *lod,const float offset[3])
+{
+    uint32_t i,k;
+    if(!lod || !offset || !isfinite(offset[0]) || !isfinite(offset[1]) || !isfinite(offset[2]))return RF_RANGE;
+    if(offset[0]==0 && offset[1]==0 && offset[2]==0)return RF_OK;
+    for(i=0;i<lod->geometry.vertex_count;++i)for(k=0;k<3;++k)
+        lod->geometry.vertices[i].position[k]=(float)((double)lod->geometry.vertices[i].position[k]+offset[k]);
+    if(lod->planes)for(i=0;i<lod->geometry.triangle_count;++i) {
+        float *p=lod->planes[i];p[3]=(float)((double)p[3]-((double)p[0]*offset[0]+(double)p[1]*offset[1]+(double)p[2]*offset[2]));
+    }
+    return RF_OK;
+}
 int rf_static_render_resource_open(const rf_model_file *model,uint32_t budget,rf_static_render_resource *resource)
 {
     rf_static_render_resource next={0};uint64_t bytes;uint32_t i,j,k,part=0,material=0;int status;
@@ -852,6 +864,9 @@ int rf_static_render_resource_open(const rf_model_file *model,uint32_t budget,rf
                 status=rf_model_file_triangle_plane(model,&batch,k,lod->planes[draw->first_triangle+k]);if(status)goto fail;
             }
         }
+    }
+    for(i=0;i<next.part_count;++i)for(j=0;j<next.parts[i].lod_count && next.parts[i].first_lod+j<next.lod_count;++j) {
+        status=rf_static_render_lod_place(next.lods+next.parts[i].first_lod+j,next.parts[i].offset);if(status)goto fail;
     }
     next.allocated_bytes=(uint32_t)bytes;*resource=next;return RF_OK;
  fail:
