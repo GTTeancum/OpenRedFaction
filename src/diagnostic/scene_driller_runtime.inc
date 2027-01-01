@@ -984,6 +984,8 @@ static int scene_driller_runtime_tick(scene_stream *s,uint32_t frame)
                 ++rf_scene_vehicle_rest[1];}
             rf_scene_vehicle_rest[7]=r->rest_steps;
             prestep_profile_mark(7,&physics_clock);} /* row7: rigid vehicle physics step */
+        if(!status)scene_sound_vehicle(r->entry.host.handle,rf_scene_vehicle_enabled,r->entry.session.active||r->entry.host.driver!=UINT32_MAX,
+            r->entry.host.alive,r->physics.state.position,r->physics.state.velocity,r->physics.state.orientation+6);
         if(!status)status=scene_vehicle_crush_flush(frame);
         if(!status)status=scene_vehicle_ram_flush(s,frame,&r->ram,r->entry.host.handle,&r->physics.state,r->collision.radius,
             &s->driller->tags,r->entry.session.active);

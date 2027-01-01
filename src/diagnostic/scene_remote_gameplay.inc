@@ -96,6 +96,17 @@ static int scene_remote_request(uint32_t frame,uint32_t owner,uint32_t *any)
         status=rf_remote_charge_request(scene_remote_charges+i,1,owner,&selected);if(status)return status;*any|=selected;}
     if(rf_scene_combat_trace)printf("REMOTE_REQUEST %u %u %u\n",frame,owner,*any);return RF_OK;
 }
+/* The material a charge met, 0 (Default) where unknown. */
+static uint32_t scene_remote_surface(const rf_weapon_flight_contact *contact)
+{
+    uint32_t tag=contact->object,index=tag&0xffffu,texture,material=0;
+    if(tag==UINT32_MAX || (tag&0xffff0000u)==SCENE_MOVER_ROCKET_OWNER)
+        return scene_detached_contact_material(NULL,tag==UINT32_MAX?UINT32_MAX:index,contact->face,&texture,&material)?0:material;
+    if((tag&0xffff0000u)==SCENE_ACTOR_ROCKET_OWNER && index<campaign_npc_body_count)return campaign_npc_bodies[index].collision_material;
+    if((tag&0xffff0000u)==SCENE_CLUTTER_PROJECTILE_OWNER && campaign_clutter_bodies && index<campaign_clutter_records.count &&
+       campaign_clutter_bodies[index])return campaign_clutter_bodies[index]->material;
+    return 0;
+}
 static int scene_remote_tick(scene_stream *s,uint32_t frame)
 {
     uint32_t i;int status;rf_scene_remote[4]=0;
@@ -127,7 +138,7 @@ static int scene_remote_tick(scene_stream *s,uint32_t frame)
             if(event.contact.object!=UINT32_MAX){
                 status=scene_remote_host(s,event.contact.object,UINT32_MAX,&host);if(status)return status;
                 if(host.found){status=rf_remote_charge_bind_host(charge,&host);if(status)return status;}}
-            combat_sound("Remote Charge Hit Default",event.position);
+            if(!scene_sound_stick(campaign_remote_id,scene_remote_surface(&event.contact),event.position))combat_sound("Remote Charge Hit Default",event.position);
             if(rf_scene_combat_trace)printf("REMOTE_ATTACH %u %u %u %u\n",frame,i,event.contact.object,charge->host_bound);
         }
         if(event.detonate){rf_weapon_flight_contact contact=event.contact;rf_collision_room_location location;

@@ -600,6 +600,8 @@ static int scene_secondary_vehicle_tick(scene_stream *stream,uint32_t frame)
         scene_secondary_vehicle_runtime *r=campaign_secondary_vehicles[slot];if(!r)continue;
         if(r->slot!=slot)return RF_FORMAT;
         int status=scene_secondary_vehicle_owner_tick(stream,r,frame);if(!status)status=scene_vehicle_crush_flush(frame);
+        if(!status)scene_sound_vehicle(r->handle,r->profile,r->route.active,!r->retired,r->physics.state.position,
+            r->physics.state.velocity,r->physics.state.orientation+6);
         if(!status)status=scene_vehicle_ram_flush(stream,frame,&r->ram,r->handle,&r->physics.state,r->collision.radius,
             stream->passive_vehicle_resources[4]?&stream->passive_vehicle_resources[4]->tags:NULL,0);
         if(status)return status;

@@ -247,6 +247,7 @@ static uint32_t scene_npc_loop_audio_observe(uint32_t slot,uint32_t fired,uint32
     status=rf_foley_find(&campaign_foley,launch==1?"Machine Pistol Launch":
         launch==2?"HMG Launch 1":launch==3?"Vauss5 Fire":"Flame Thrower Ignite 2",&group);
     if(status)goto requested_done;
+    {int32_t forced=scene_sound_forced(slot);if(forced>=0)group=forced;} /* 41aa62 */
     sample=campaign_pain_audio_resolve(&audio,group);status=audio.status;if(status)goto requested_done;
     if(sample<0 || (uint32_t)sample>=campaign_audio_bank.count){status=RF_NOT_FOUND;goto requested_done;}
     s->sample=sample;

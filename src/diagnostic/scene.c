@@ -3584,13 +3584,13 @@ static int campaign_audio_open(const char *tables_path,const char *level_name,co
     foley_text=malloc(foley_entry.size);if(!foley_text){status=RF_RANGE;goto audio_done;}
     status=rf_vpp_read(&tables,&foley_entry,0,foley_text,foley_entry.size);if(status)goto audio_done;
     status=rf_foley_table_read(foley_text,foley_entry.size,NULL,0,NULL,0,&foley_groups,&foley_samples);if(status)goto audio_done;
-    capacity=declared+foley_samples+campaign_group_runtime.count*4+campaign_ambient.count+32+scene_piece_audio_slots(); /* Item sound overrides, thrown pieces. */
+    capacity=declared+foley_samples+campaign_group_runtime.count*4+campaign_ambient.count+32+24+scene_piece_audio_slots(); /* Item sound overrides, scene_authored_sounds.inc, thrown pieces. */
     for(i=0;i<campaign_events.count;i++)if(campaign_events.items[i].state.type==15)++capacity;
     for(i=0;i<campaign_events.count;i++)if(campaign_events.items[i].switch_state) {
         ++rf_scene_switch_audio[0];
         if(campaign_events.items[i].authored->record.texts[0][0])++capacity;
     }
-    if(!capacity)capacity=1;if(capacity>2600+scene_piece_audio_slots())capacity=2600+scene_piece_audio_slots();
+    if(!capacity)capacity=1;if(capacity>2624+scene_piece_audio_slots())capacity=2624+scene_piece_audio_slots();
     /* L17's 309434-byte reactor blast must coexist with authored resident
      * samples; the former 1 MiB cap rejected the mission warning. */
     status=rf_audio_bank_open(&archive,capacity,1280*1024,&campaign_audio_bank);
@@ -11614,10 +11614,13 @@ static void scene_impact_sound(const float position[3],uint32_t frame)
 }
 
 #include "scene_nano_hit_audio.inc"
+static int32_t scene_sound_launch(int32_t group,const float position[3]);
+static int32_t scene_sound_forced(uint32_t slot);
 static void combat_sound(const char *name,const float position[3])
 {
     int32_t group,sample;int status;campaign_pain_audio_context audio={&combat_sound_random,0,rf_scene_weapon_audio,1};
     ++rf_scene_weapon_audio[0];status=rf_foley_find(&campaign_foley,name,&group);
+    if(!status && (group=scene_sound_launch(group,position))<0)return;
     if(!status){sample=campaign_pain_audio_resolve(&audio,group);if(!audio.status)campaign_pain_audio_play(&audio,position,sample);status=audio.status;}
     rf_scene_weapon_audio[6]=combat_sound_random.value;
     /* A missing sound or exhausted voice budget must not stop gameplay. */
@@ -13382,7 +13385,7 @@ static int campaign_enemy_fire_presentation(uint32_t slot,uint32_t animate,
     } else if(scene_npc_loop_audio_weapon(owner->view.weapons[0])) {
         rf_scene_enemy_fire[3]+=scene_npc_loop_audio_shot(slot,once);
     } else {
-        rf_scene_enemy_fire[3]+=scene_npc_launch_audio_shot(owner->view.weapons[0],owner->eye_position);
+        rf_scene_enemy_fire[3]+=scene_npc_launch_audio_shot(owner->view.weapons[0],scene_sound_forced(slot),owner->eye_position);
     }
     status=scene_crouch_fire_guard_valid(&crouch_guard);if(status)return status;
     /* Original weapon Launch is independent of authored animation Foley. */
@@ -13681,6 +13684,7 @@ static int scene_enemy_failure(int status,uint32_t line,uint32_t frame,uint32_t 
     }
     return status;
 }
+#include "scene_authored_sounds.inc"
 #include "scene_bullet_tracers.inc"
 /* One flying NPC round over this step (RF.exe 4c77a0 weapon object, moved
  * and swept each frame): the established enemy ray resolution runs along the
@@ -18814,7 +18818,8 @@ static int campaign_combat_input_tick(scene_stream *stream,uint32_t frame,const 
      selected=scene_scope_owner_reconcile(stream);
      status=rf_weapon_scope_step(&scene_scope,!!player_input.alt_fire,
         selected,
-        campaign_player_damage.state.effects.health>0,RF_WEAPON_SCOPE_WORLD_FOV,RF_WEAPON_SCOPE_ZOOM_FOV,&scope);if(status)return scene_player_failure_return(status,__LINE__,frame);
+        campaign_player_damage.state.effects.health>0,rf_scene_combat[6]!=0,scene_step_seconds,RF_WEAPON_SCOPE_WORLD_FOV,&scope);if(status)return scene_player_failure_return(status,__LINE__,frame);
+     scene_sound_zoom(scope.sound);scene_hud_scope_clock=(uint32_t)((uint64_t)frame*1000/60);
      rf_scene_scope_projection=scope.projection_scale;scene_scope_look=scope.look_scale;
      if(scope.changed && rf_scene_combat_trace)printf("SCOPE %u %u %.9g\n",frame,scope.active,scope.projection_scale);
     }
@@ -25609,6 +25614,7 @@ static int scene_miner(const rf_level *level,int32_t uid,const char *meshes_path
                   if(!status && scene_tankbot_missile_resources)status=(rf_scene_campaign_load_detail=__LINE__,rf_weapon_primary_load(&tables,"Tankbot Missile",128*1024,&campaign_tankbot_missile_primary));
                   if(!status && scene_drone_missile_resources)status=(rf_scene_campaign_load_detail=__LINE__,scene_ai_drone_missile_resources_open(&tables));
                   if(!status)status=(rf_scene_campaign_load_detail=__LINE__,scene_tracers_load(&tables));
+                  if(!status)status=(rf_scene_campaign_load_detail=__LINE__,scene_sounds_classes_load(&tables));
                   scene_player_rounds_reset();scene_precision_rounds_reset();
                   if(!status && scene_remote_resources)status=(rf_scene_campaign_load_detail=__LINE__,rf_weapon_explosive_load(&tables,"Remote Charge",128*1024,&campaign_remote));
                   if(!status && scene_grenade_resources)status=(rf_scene_campaign_load_detail=__LINE__,rf_weapon_explosive_load(&tables,"Grenade",128*1024,&campaign_grenade));

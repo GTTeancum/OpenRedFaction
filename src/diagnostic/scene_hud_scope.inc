@@ -18,7 +18,7 @@ static int scene_hud_scope_draw(rf_scene_particle_sink sink,void *context,uint32
        !scene_scope.active || campaign_cutscene_runtime.active || campaign_player_damage.state.effects.health<=0 ||
        (campaign_equipped_slot!=6 && campaign_equipped_slot!=15))return RF_OK;
     kind=campaign_equipped_slot==6?RF_HUD_SCOPE_SNIPER:RF_HUD_SCOPE_ASSAULT;
-    status=rf_hud_scope_compose(particle_draw_stream->hud_scope,kind,640,480,quads,RF_HUD_SCOPE_QUADS,&count);
+    status=rf_hud_scope_compose(particle_draw_stream->hud_scope,kind,640,480,scene_scope.zoom<1?1:scene_scope.zoom,scene_hud_scope_clock,!rf_scene_mp[0],quads,RF_HUD_SCOPE_QUADS,&count);
     if(status){rf_hud_scope_diagnostic[6]=(uint32_t)status;return status;}
     /* Widescreen (port): the virtual screen is the centred 4:3 area, so the
      * original margin masks (quads 5/6, 4ac562..4ac599) stop at its edges and

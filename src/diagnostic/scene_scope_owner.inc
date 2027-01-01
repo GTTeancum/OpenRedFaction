@@ -2,7 +2,7 @@
 #define RF_SCENE_SCOPE_OWNER_INCLUDED
 
 /* Original4a4d96 ->4aa0b0 ->4ad8a0 retires local zoom on an admitted
- * selection. The port's two-state scope is unchanged; this transient owner
+ * selection. This transient owner
  * prevents Sniper(slot6) and Precision Rifle(slot15) sharing active zoom.
  * Include after campaign_selected_weapon and its identity dependencies. */
 typedef struct scene_scope_owner_state {
@@ -10,10 +10,11 @@ typedef struct scene_scope_owner_state {
     int32_t weapon;
 } scene_scope_owner_state;
 static scene_scope_owner_state scene_scope_owner;
+static uint32_t scene_hud_scope_clock; /* milliseconds, by frames: the films in the sight */
 
 static void scene_scope_owner_clear(void)
 {
-    scene_scope.active=0;scene_scope_look=1;
+    scene_scope.active=scene_scope.closing=0;scene_scope.zoom=0;scene_scope_look=1;
     /* End-frame successful loads can run after cinematic FOV publication.
      * Retire ordinary zoom without taking that independent camera owner. */
     if(!campaign_cutscene_runtime.active)rf_scene_scope_projection=1;

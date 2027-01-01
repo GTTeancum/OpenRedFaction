@@ -48,7 +48,7 @@ static const char *scene_npc_launch_audio_name(const char *weapon)
  * Parent must remove the old Glock fallback even if optional audio fails.
  * Authored action Foley remains a separate callback, including on rifle shots.
  * Once/no-animation shots use this same path after gameplay accepts them. */
-static uint32_t scene_npc_launch_audio_shot(int32_t weapon,const float position[3])
+static uint32_t scene_npc_launch_audio_shot(int32_t weapon,int32_t forced,const float position[3])
 {
     campaign_pain_audio_context audio={&combat_sound_random,0,scene_npc_launch_audio_detail,0};
     const rf_sound_metadata *metadata;const char *name,*launch;
@@ -59,11 +59,11 @@ static uint32_t scene_npc_launch_audio_shot(int32_t weapon,const float position[
        (uint32_t)weapon>=campaign_weapon_supply.names.count){status=RF_RANGE;goto done;}
     name=campaign_weapon_supply.names.names[weapon];
     if(!memchr(name,0,sizeof(campaign_weapon_supply.names.names[0]))){status=RF_FORMAT;goto done;}
-    launch=scene_npc_launch_audio_name(name);
+    launch=forced>=0?name:scene_npc_launch_audio_name(name); /* 4269ab */
     if(!launch){++rf_scene_npc_launch_audio[4];goto done;}
     if(!launch[0]){++rf_scene_npc_launch_audio[3];goto done;}
     requested=1;++rf_scene_npc_launch_audio[1];++scene_npc_launch_audio_detail[0];
-    status=rf_foley_find(&campaign_foley,launch,&group);if(status)goto done;
+    if(forced>=0)group=forced;else {status=rf_foley_find(&campaign_foley,launch,&group);if(status)goto done;}
     if(group<0){status=RF_NOT_FOUND;goto done;}
     sample=campaign_pain_audio_resolve(&audio,group);status=audio.status;if(status)goto done;
     if(sample<0 || (uint32_t)sample>=campaign_audio_bank.count){status=RF_NOT_FOUND;goto done;}
