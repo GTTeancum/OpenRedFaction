@@ -19003,7 +19003,7 @@ static int campaign_combat_input_tick(scene_stream *stream,uint32_t frame,const 
          for(k=0;k<3;k++)delta[k]=orientation[2][k]*length;
          if(scene_flame_active){status=scene_rocket_sweep(stream,muzzle,delta,.01f,4u,&contact,&liquid,&matched);if(status){printf("FLAME_SWEEP_ERROR %u %d\n",frame,status);return scene_player_failure_return(status,__LINE__,frame);}
              if(matched)length*=contact.hit.fraction;}
-         {status=scene_flame_visual_tick(stream,frame,scene_pass_human()?SCENE_HUMAN2_FLAME_SHOOTER:0u,muzzle,orientation[2],length,scene_flame_active);if(status){printf("FLAME_VISUAL_ERROR %u %d\n",frame,status);return scene_player_failure_return(status,__LINE__,frame);}}}
+         {status=scene_flame_visual_tick(stream,frame,scene_pass_human()?SCENE_HUMAN2_FLAME_SHOOTER:0u,campaign_player_object.handle,muzzle,orientation[2],length,scene_flame_active);if(status){printf("FLAME_VISUAL_ERROR %u %d\n",frame,status);return scene_player_failure_return(status,__LINE__,frame);}}}
     }
     {uint32_t changed=0;status=scene_remote_selection_after_world(stream,frame,on_foot,&changed);
      if(status)return scene_player_failure_return(status,__LINE__,frame);if(changed)return RF_OK;}
@@ -24121,6 +24121,7 @@ done:
 #include "scene_moving_lights.inc"
 #include "scene_pieces.inc"
 #include "scene_object_emitters.inc"
+#include "scene_particle_burn.inc"
 #include "scene_burning_visual.inc"
 #include "scene_vehicle_death.inc"
 int rf_scene_draw_coronas(rf_scene_particle_sink sink,void *context)
@@ -24748,6 +24749,7 @@ static int scene_frame(void *context,uint32_t frame,rf_preview_mesh *actor)
             if(stream->particles.state) {
                 rf_level_particle_tick_result step,last;uint32_t particle_index,byte_index,hash=2166136261u;
                 uint32_t *record=rf_scene_particles_frames[(frame+1)%64],*summary=rf_scene_particles_summary;
+                stream->particles.burn=scene_particle_burn;stream->particles.burn_context=stream;
                 status=rf_level_particles_simulate_world(&stream->particles,&stream->visibility.state,1,scene_step_seconds,scene_rocket_trail_lookup,stream,&step,stream->collision);
                 if(status)return scene_frame_late_failure(status,__LINE__,frame);
                 status=rf_level_particles_emit_pass(&stream->particles,&stream->visibility.state,1,scene_step_seconds,

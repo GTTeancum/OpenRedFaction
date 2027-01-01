@@ -65,7 +65,7 @@ static int scene_flame_stream_sweep(scene_stream *s,uint32_t frame)
     return RF_OK;
 }
 /* 48edc0 on first use, then 48f2a0 + 4972f0 each update while firing. */
-static int scene_flame_stream_tick(scene_stream *s,uint32_t frame,uint32_t shooter,const float muzzle[3],const float direction[3])
+static int scene_flame_stream_tick(scene_stream *s,uint32_t frame,uint32_t shooter,uint32_t owner,const float muzzle[3],const float direction[3])
 {
     uint32_t k,j;int status;float basis[9];
     scene_trail_basis(direction,basis);++rf_scene_flame_stream[0];
@@ -84,7 +84,9 @@ static int scene_flame_stream_tick(scene_stream *s,uint32_t frame,uint32_t shoot
         e->room=location.room==UINT32_MAX?0:location.room+1;
         scene_flame_stream_frame[e-scene_trail_entries]=frame;
         if(!e->key) {
-            status=rf_emitter_pool_create(&s->particles.state->emitters,scene_trail_templates+scene_flame_stream_type[k],(int32_t)e->handle,
+            rf_particle_emitter_template made=scene_trail_templates[scene_flame_stream_type[k]];
+            if(made.flags&0x40u){memcpy(made.position,e->parent.position,12);memcpy(made.direction,direction,12);} /* 48edfc: the first puff too */
+            status=rf_emitter_pool_create(&s->particles.state->emitters,&made,(int32_t)e->handle,
                 e->room,1,scene_trail_now(frame),&e->parent,&s->particles.state->random,&slot);
             if(status==RF_NOT_FOUND){memset(e,0,sizeof(*e));++rf_scene_flame_stream[2];return RF_OK;}
             if(status){memset(e,0,sizeof(*e));return status;}
@@ -98,10 +100,14 @@ static int scene_flame_stream_tick(scene_stream *s,uint32_t frame,uint32_t shoot
             e->slot+1,1,scene_step_seconds,scene_trail_now(frame),&e->parent,e->room,&s->particles.state->random,&result);
         if(status)return status;
         rf_scene_flame_stream[3]+=result.created;
+        {/* 496d6b: they belong to who fires, and go on when the stream is off. */
+         const rf_particle_pool *pool=&s->particles.state->particles;const uint32_t list=RF_PARTICLE_BASE_LISTS+e->slot;
+         uint32_t at;
+         for(at=pool->lists[list].next,i=0;at<RF_PARTICLE_CAPACITY && i<RF_PARTICLE_CAPACITY;at=pool->particles[at].next,i++)pool->particles[at].owner=owner;}
     }
     return RF_OK;
 }
-static int scene_flame_visual_tick(scene_stream *s,uint32_t frame,uint32_t shooter,const float muzzle[3],
+static int scene_flame_visual_tick(scene_stream *s,uint32_t frame,uint32_t shooter,uint32_t owner,const float muzzle[3],
     const float forward[3],float visible_length,uint32_t active)
 {
     uint32_t i,k,texture=UINT32_MAX,bitmap;float direction[3];double norm=0;int status;
@@ -113,7 +119,7 @@ static int scene_flame_visual_tick(scene_stream *s,uint32_t frame,uint32_t shoot
         if(!active)return scene_flame_stream_stop(s,shooter);
         for(i=0;i<3;i++){if(!isfinite(muzzle[i]) || !isfinite(forward[i]))return RF_RANGE;norm+=(double)forward[i]*forward[i];}
         if(norm<1e-20)return RF_RANGE;norm=sqrt(norm);for(i=0;i<3;i++)direction[i]=(float)(forward[i]/norm);
-        return scene_flame_stream_tick(s,frame,shooter,muzzle,direction);
+        return scene_flame_stream_tick(s,frame,shooter,owner,muzzle,direction);
     }
     if(!active || visible_length<=.1f)return RF_OK;
     if(!scene_flame_visual_ready || !s->particles.state || !s->impact)return RF_NOT_FOUND;

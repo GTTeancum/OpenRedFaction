@@ -90,10 +90,10 @@ static int scene_ai_flame_holds_tick(scene_stream *stream,uint32_t frame)
         /* A restored or rewound clock (frame below the hold start) also ends it. */
         if(!o || o->view.weapons[0]!=h->weapon || frame>h->until || h->until-frame>SCENE_AI_FLAME_HOLD){
             memset(h,0,sizeof(*h));
-            status=scene_flame_visual_tick(stream,frame,shooter,o?o->eye_position:(const float[3]){0,0,0},(const float[3]){0,0,1},0,0);
+            status=scene_flame_visual_tick(stream,frame,shooter,h->source,o?o->eye_position:(const float[3]){0,0,0},(const float[3]){0,0,1},0,0);
             if(status)return status;continue;}
         scene_ai_flame_visual_origin(o,h->weapon,origin);
-        status=scene_flame_visual_tick(stream,frame,shooter,origin,h->direction,SCENE_FLAME_RANGE,1);if(status)return status;
+        status=scene_flame_visual_tick(stream,frame,shooter,h->source,origin,h->direction,SCENE_FLAME_RANGE,1);if(status)return status;
         ++rf_scene_ai_flame_hold[0];
         {   /* 406f40: while the weapon's continuous fire is on (entity46c,
              * 41a830), keep the fire clip from 427f30 playing: fire_crouch (4)
@@ -165,6 +165,7 @@ static int scene_ai_flame_fire(scene_stream *stream,uint32_t slot,uint32_t frame
      if(isfinite(aim_length) && aim_length>1e-6){aim_length=sqrt(aim_length);for(j=0;j<3;j++)aim[j]=(float)(aim[j]/aim_length);}
      else memcpy(aim,direction,12);
      scene_ai_flame_hold_start(slot,source,weapon,frame,aim);}
+    if(scene_flame_stream_ready())return RF_OK; /* its particles burn */
     if(!scene_ai_flame_source_live(slot,source,weapon,epoch))return RF_OK;
     {uint32_t host_contact;float host_amount;
      scene_hurt_by_shot(direction);

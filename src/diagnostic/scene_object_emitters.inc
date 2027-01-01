@@ -27,8 +27,7 @@ static uint8_t scene_carried_type(rf_vpp *tables,const char *name,rf_vpp *maps,u
     if(!name || !name[0] || rf_scene_rocket_trail[7]>SCENE_TRAIL_BYTES)return 0;
     status=scene_trail_template(tables,name,maps,map_count,&type);
     if(status){rf_scene_object_emitters[6]=(uint32_t)status;return 0;}
-    /* "damages" isn't simulated here, as for the flame stream. */
-    scene_trail_templates[type].secondary&=~(1u|8u);return (uint8_t)(type+1);
+    return (uint8_t)(type+1);
 }
 static void scene_object_emitters_close(void)
 {free(scene_carried.since);free(scene_carried.cold);memset(&scene_carried,0,sizeof(scene_carried));}
@@ -99,6 +98,7 @@ static int scene_carried_emitter(scene_stream *s,uint32_t kind,uint32_t index,ui
         for(i=0;i<SCENE_TRAIL_ENTRIES && scene_trail_entries[i].key;i++){}
         if(i==SCENE_TRAIL_ENTRIES){++rf_scene_object_emitters[1];return RF_OK;}
         e=scene_trail_entries+i;memset(e,0,sizeof(*e));e->handle=scene_trail_handle(i);
+        if((kind==SCENE_CARRY_ACTOR || kind==SCENE_CARRY_MOUTH) && campaign_npc_bodies)e->source=campaign_npc_bodies[kind==SCENE_CARRY_MOUTH?index:index/SCENE_CARRY_EACH].registration.handle;
     }
     memcpy(e->parent.position,position,12);memcpy(e->parent.basis,basis,36);
     if(velocity)memcpy(e->parent.velocity,velocity,12);else memset(e->parent.velocity,0,12);

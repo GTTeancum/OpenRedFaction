@@ -13,6 +13,9 @@ typedef struct rf_level_particles {
     rf_level_particle_state *state;
     rf_level_particle_materials materials;
     uint32_t resident_bytes;
+    /* A particle whose turn it is to burn (rf_particle_burn_turn); it marks
+     * the particle spent when it does. NULL: none does damage. */
+    int (*burn)(void *context,rf_particle *particle,float amount);void *burn_context;
 } rf_level_particles;
 /* Port-owned level loading: resolved room index+1, local texture handles and
  * original level owner=0. No parent object is supplied. Unassigned template

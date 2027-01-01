@@ -210,6 +210,7 @@ static int scene_burning_visual_tick(scene_stream *stream,uint32_t frame)
         if(flames) {
             status=scene_fire_flames(stream,i,m->position,m->basis,velocity,room,pose,now,&at);
             if(status && status!=RF_NOT_FOUND)return status;flames=!status;
+            if(flames)scene_trail_find(SCENE_FIRE_KEY<<16|i)->source=source;
         }
         if(!flames) { /* the spine alone, 42ef3e */
             rf_model_bone_query bone;if(rf_model_query_bone((const float (*)[12])pose->matrices,pose->bone_count,scene_fire.fires[i].burn.attachments[2],&bone))continue;

@@ -275,7 +275,7 @@ static int particle_step(rf_particle_pool *pool,uint32_t index,float dt,
         }
     }
     if((value.emitter && !bounds) || (value.flags&0xf0000000u) || ((value.flags&0x0f000000u) && !random) ||
-       ((value.flags&16u) && !collision) || (value.secondary&1u))return RF_NOT_FOUND;
+       ((value.flags&16u) && !collision))return RF_NOT_FOUND;
     if(random)rng=*random;
     track=value.emitter && bounds && bounds->owner>=0;
     if(track) {

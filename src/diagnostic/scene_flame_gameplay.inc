@@ -1,8 +1,9 @@
 #ifndef RF_SCENE_FLAME_GAMEPLAY_INCLUDED
 #define RF_SCENE_FLAME_GAMEPLAY_INCLUDED
 #include "rf/flame_stream.h"
-/* Include before campaign_combat_tick. Explicit first-pass volume dimensions;
- * these are not claims about the original emitter. Call once each60 Hz frame
+/* Include before campaign_combat_tick. The stream's particles burn who they
+ * touch (scene_particle_burn.inc). Only where they could not be loaded does this
+ * volume stand in; its dimensions are no claims about the original emitter. Call once each60 Hz frame
  * for selected flame weapon, even when inhibited, and reset at scene startup. */
 #define SCENE_FLAME_RANGE 5.0f
 #define SCENE_FLAME_RADIUS 1.0f
@@ -50,7 +51,7 @@ static int scene_flame_tick(scene_stream *stream,uint32_t frame,const float orig
      * the final admitted pulse merely because that service used the last cell. */
     (void)empty_request;
     status=rf_flame_pulse(&scene_flame_cadence,definition,frame,admitted,campaign_player_object.handle,pulse,&request);if(status)return status;
-    if(!*pulse)return RF_OK;
+    if(!*pulse || scene_flame_stream_ready())return RF_OK;
     {uint32_t host_contact;float host_amount;
      status=scene_driller_flame_pulse(stream,frame,origin,forward,&request,&host_contact,&host_amount);if(status)return status;}
     {scene_human_ref other;

@@ -2663,3 +2663,22 @@ done:
     free(scratch);rf_vfx_directory_close(&directory);rf_vfx_geometry_asset_close(&a);return status;
 }
 uint32_t rf_particle_clip_code(const rf_particle_clip_environment *clip,const float position[3]){return particle_clip_code(clip,position);}
+uint32_t rf_particle_burn_turn(const rf_particle *p,uint32_t *turn,float *amount)
+{
+    volatile float age;
+    if((p->secondary&(RF_PARTICLE_DAMAGES|RF_PARTICLE_SPENT))!=RF_PARTICLE_DAMAGES || ((*turn)++&15u))return 0;
+    age=p->age/p->life;
+    *amount=(float)((1.0-(double)age*.5)*((double)(p->secondary>>12)*.5)); /* 4956e0: $damage_factor halves */
+    return 1;
+}
+uint32_t rf_particle_burns(const rf_particle *p,float amount,const rf_particle_burn_target *t)
+{
+    volatile float d[3],reach;uint32_t i;
+    if(t->material!=3 || t->immune || p->owner==t->handle)return 0;
+    if(!(p->secondary&RF_PARTICLE_FIRE_DAMAGE) && t->armor>=5 && amount<2.5f)return 0;
+    for(i=0;i<3;i++)d[i]=t->position[i]-p->position[i];
+    reach=p->radius*.5f;reach=t->radius+reach;
+    if(!((double)reach*reach>((double)d[0]*d[0]+(double)d[1]*d[1])+(double)d[2]*d[2]))return 0;
+    /* A raised riot shield keeps off what comes from the front. */
+    return !t->shielded || !((t->forward[0]*(double)p->velocity[0]+t->forward[1]*(double)p->velocity[1])+t->forward[2]*(double)p->velocity[2]<0);
+}

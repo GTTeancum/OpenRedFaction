@@ -94,7 +94,7 @@ static int level_particle_collision(void *context,const float start[3],const flo
 static int level_step_list(rf_level_particles *p,const rf_visibility *v,uint32_t list,float dt,
     rf_level_particle_lookup lookup,void *context,rf_level_particle_tick_result *out,const rf_geometry_collision_world *world)
 {
-    rf_particle_pool *pool=&p->state->particles;uint32_t index,visited=0;
+    rf_particle_pool *pool=&p->state->particles;uint32_t index,visited=0,turn=0;float amount;
     for(index=pool->lists[list].next;index!=RF_PARTICLE_CAPACITY+list;) {
         rf_particle *particle;rf_particle_owner_gate gate={0};rf_particle_emitter_bounds *bounds=NULL;
         rf_level_particle_object object;uint32_t next,i;int status;
@@ -112,6 +112,9 @@ static int level_step_list(rf_level_particles *p,const rf_visibility *v,uint32_t
             }
         }
         status=rf_particle_pool_step_random(pool,index,dt,bounds,&gate,world?level_particle_collision:NULL,(void *)world,&p->state->random);if(status)return status;
+        if((particle->secondary&RF_PARTICLE_DAMAGES) && (particle->flags&1u) && p->burn &&
+           !(gate.entry_found && (!gate.room_present || !(gate.room_visible&255u))) && rf_particle_burn_turn(particle,&turn,&amount)) {
+            status=p->burn(p->burn_context,particle,amount);if(status)return status;}
         ++out->stepped;out->expired+=!(pool->particles[index].flags&1u);index=next;
     }
     return RF_OK;

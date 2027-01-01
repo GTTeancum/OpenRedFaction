@@ -592,6 +592,16 @@ typedef struct rf_particle {
     uint32_t copied_48,room,emitter;
     float previous_position[3];
 } rf_particle;
+/* Particles of an emitter that "damages" burn who they touch (49542f..4955f0,
+ * 494d40). Of one list only each 16th that has not burned anyone yet is tried
+ * in an update; turn counts them from 0. Returns whether it is this one's. */
+enum {RF_PARTICLE_DAMAGES=1,RF_PARTICLE_SPENT=2,RF_PARTICLE_FIRE_DAMAGE=8};
+uint32_t rf_particle_burn_turn(const rf_particle *particle,uint32_t *turn,float *amount);
+typedef struct rf_particle_burn_target {
+    uint32_t handle,material,immune,shielded; /* immune: hidden, dead, invulnerable or in a room that isn't drawn */
+    float position[3],radius,armor,forward[3];
+} rf_particle_burn_target;
+uint32_t rf_particle_burns(const rf_particle *particle,float amount,const rf_particle_burn_target *target);
 /* 496840 record initialization after a free node has been obtained. Preserves
  * list links and untouched bytes. Pool 0/1 only; caller supplies resolved
  * handles. No allocation, linking or count mutation. Null/invalid arguments

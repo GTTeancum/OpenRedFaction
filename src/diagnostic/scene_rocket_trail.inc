@@ -24,6 +24,7 @@ enum { SCENE_TRAIL_PLAYER_ROCKET=1, SCENE_TRAIL_AI_ROCKET, SCENE_TRAIL_APC, SCEN
     SCENE_TRAIL_SUBMARINE, SCENE_TRAIL_VEHICLE_AI, SCENE_TRAIL_VEHICLE_ATTACK, SCENE_TRAIL_FLAME };
 typedef struct scene_trail_entry {
     uint32_t key,slot,handle;rf_particle_emitter_parent parent;uint32_t room;
+    uint32_t source; /* the object it hangs on, for what its particles burn; 0 none */
 } scene_trail_entry;
 static rf_particle_emitter_template scene_trail_templates[SCENE_TRAIL_TYPES];
 static rf_particle_animation scene_trail_images[SCENE_TRAIL_TYPES];
@@ -115,12 +116,7 @@ static int scene_rocket_trail_open(const char *tables_path,rf_vpp *maps,uint32_t
         static const char *const stream[2]={"youfired","youfiredtoo"};
         for(i=0;i<2;i++){uint32_t type;int loaded=scene_trail_template(&tables,stream[i],maps,map_count,&type);
             if(loaded)printf("FLAME_STREAM_UNAVAILABLE %s %d\n",stream[i],loaded);
-            else {
-                /* Port: the authored "damages, fire_damage" particle damage is
-                 * not simulated (the particle step refuses secondary bit 1);
-                 * flame damage stays with scene_flame_tick's volume test. */
-                scene_trail_templates[type].secondary&=~(1u|8u);scene_flame_stream_type[i]=type;
-            }}
+            else scene_flame_stream_type[i]=type;}
     }
     free(text);rf_vpp_close(&tables);rf_scene_rocket_trail[6]=(uint32_t)status;
     if(status){printf("TRAIL_TABLE_UNAVAILABLE %d\n",status);scene_rocket_trail_close();return RF_OK;}
@@ -128,6 +124,10 @@ static int scene_rocket_trail_open(const char *tables_path,rf_vpp *maps,uint32_t
 }
 static const rf_particle_animation *scene_rocket_trail_animation(uint32_t index)
 {return scene_rocket_trail_ready && index<scene_trail_type_count?scene_trail_images+index:NULL;}
+/* Whether the flamethrower's stream is the original's, which burns by its
+ * particles (scene_particle_burn.inc) and not by the volume tests. */
+static uint32_t scene_flame_stream_ready(void)
+{return scene_rocket_trail_ready && scene_flame_stream_type[0]!=UINT32_MAX && scene_flame_stream_type[1]!=UINT32_MAX;}
 static scene_trail_entry *scene_trail_find(uint32_t key)
 {
     uint32_t i;for(i=0;i<SCENE_TRAIL_ENTRIES;i++)if(scene_trail_entries[i].key==key)return scene_trail_entries+i;
@@ -211,13 +211,13 @@ static int scene_projectile_trail_update(scene_stream *s,uint32_t kind,uint32_t 
     ++rf_scene_rocket_trail[3];rf_scene_rocket_trail[4]+=result.created;return RF_OK;
 }
 /* Particle/emitter owner lookup for the scene's particle passes. Handle zero
- * and expired trail handles resolve to no object; other handles stay
- * unresolved (RF_NOT_FOUND), exactly as with no lookup. */
+ * and expired trail handles resolve to no object, and so do real ones: the
+ * flame's particles belong to who fires them, which is no level emitter. */
 static int scene_rocket_trail_lookup(void *context,uint32_t handle,rf_level_particle_object *object)
 {
     const scene_trail_entry *e;(void)context;
     if(!handle)return RF_OK;
-    if((handle&0xfe000000u)!=SCENE_TRAIL_HANDLE)return RF_NOT_FOUND;
+    if((handle&0xfe000000u)!=SCENE_TRAIL_HANDLE)return RF_OK;
     e=scene_trail_entries+(handle&(SCENE_TRAIL_ENTRIES-1u));
     if(!scene_rocket_trail_ready || !e->key || e->handle!=handle)return RF_OK;
     object->parent=e->parent;object->room=e->room;object->found=1;return RF_OK;
