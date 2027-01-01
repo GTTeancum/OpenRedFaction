@@ -126,7 +126,7 @@ fail:scene_vehicle_profile_pack_close(&p);return st;
 static int scene_vehicle_profile_pack_materials_merge(scene_vehicle_profile_pack *p,rf_materials *scene,
     uint32_t texture_capacity,uint32_t material_byte_budget)
 {
-    rf_materials *banks[4]={0};uint32_t *bases[4]={0},*counts[4]={0};
+    rf_materials *banks[5]={0};uint32_t *bases[5]={0},*counts[5]={0};
     uint64_t extra_count=0,extra_bytes=0,pack_released=0;rf_material *combined;
     if(!p||!scene||!p->cockpit||!p->cockpit->materials||p->merged||p->cockpit->merged||
        texture_capacity>RF_CAMPAIGN_TEXTURE_SLOTS||scene->count>texture_capacity||scene->allocated_bytes>material_byte_budget)return RF_RANGE;
@@ -134,7 +134,8 @@ static int scene_vehicle_profile_pack_materials_merge(scene_vehicle_profile_pack
     if(p->gun){banks[1]=&p->gun->model->materials.textures;bases[1]=&p->gun_base;counts[1]=&p->gun_textures;}
     if(p->mortar){banks[2]=&p->mortar->materials.textures;bases[2]=&p->mortar_base;counts[2]=&p->mortar_textures;}
     if(p->torpedo){banks[3]=&p->torpedo->materials.textures;bases[3]=&p->torpedo_base;counts[3]=&p->torpedo_textures;}
-    for(uint32_t i=0;i<4;i++)if(banks[i]){
+    if(p->cockpit->gun){banks[4]=&p->cockpit->gun->materials.textures;bases[4]=&p->cockpit->gun_base;counts[4]=&p->cockpit->gun_textures;}
+    for(uint32_t i=0;i<5;i++)if(banks[i]){
         const rf_materials *b=banks[i];if(!b->count||!b->items||b->allocated_bytes<(uint64_t)b->count*sizeof(rf_material))return RF_FORMAT;
         extra_count+=b->count;extra_bytes+=b->allocated_bytes;pack_released+=b->allocated_bytes;
     }
@@ -151,7 +152,7 @@ static int scene_vehicle_profile_pack_materials_merge(scene_vehicle_profile_pack
        extra_bytes>UINT32_MAX||pack_released>p->resident_bytes)return RF_RANGE;
     combined=realloc(scene->items,(scene->count+(uint32_t)extra_count)*sizeof(*combined));if(!combined)return RF_IO;
     scene->items=combined;
-    for(uint32_t i=0;i<4;i++)if(banks[i]){
+    for(uint32_t i=0;i<5;i++)if(banks[i]){
         rf_materials *b=banks[i];*bases[i]=scene->count;*counts[i]=b->count;
         memcpy(combined+scene->count,b->items,b->count*sizeof(*combined));scene->count+=b->count;
         scene->loaded+=b->loaded;scene->missing+=b->missing;free(b->items);memset(b,0,sizeof(*b));
@@ -247,6 +248,9 @@ static int scene_vehicle_profile_pack_adopt(scene_stream *s,uint32_t profile,con
     if(p->torpedo){if(p->torpedo->materials.textures.items||p->torpedo->materials.textures.count){st=RF_FORMAT;goto fail;}
         st=scene_vehicle_profile_pack_scene_images(materials,p->torpedo_base,p->torpedo_textures,&pixels);if(st)goto fail;
         material+=(uint64_t)p->torpedo_textures*sizeof(rf_material);resident+=p->torpedo->resident_bytes;}
+    if(p->cockpit->gun){const scene_driller_cockpit *c=p->cockpit;if(c->gun->materials.textures.items||c->gun->materials.textures.count){st=RF_FORMAT;goto fail;}
+        st=scene_vehicle_profile_pack_scene_images(materials,c->gun_base,c->gun_textures,&pixels);if(st)goto fail;
+        material+=(uint64_t)c->gun_textures*sizeof(rf_material);} /* its bytes are in the cockpit's */
     released=pixels+material;material+=pixels;
     if(p->cockpit->materials->textures.texture_count>64){st=RF_FORMAT;goto fail;}
     for(uint32_t i=0;i<p->cockpit->materials->textures.texture_count;i++){

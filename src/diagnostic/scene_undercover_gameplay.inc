@@ -71,22 +71,19 @@ static int scene_undercover_after_advance(scene_stream *s)
     if(!status && changed && rf_scene_combat_trace)printf("UNDERCOVER_MODE %u\n",s->undercover->mode.attached);
     return status;
 }
-/* A model without bones at a place of the view model's space, with the view
- * and depths of that model (4ac247, 4abd89, 4aba64). */
-static int scene_view_static_draw(scene_stream *s,const rf_player_weapon *w,const rf_static_render_resource *render,
-    const rf_model_materials *materials,uint32_t base,uint32_t textures,const float pose[12])
+/* A model without bones in front of everything, at the depths of the view model. */
+static int scene_view_static_parts(scene_stream *s,const rf_model_projection *camera,const rf_model_clip_projection *projection,
+    rf_model_lighting *lights,const rf_static_render_resource *render,const rf_model_materials *materials,
+    uint32_t base,uint32_t textures,const float pose[12])
 {
-    rf_model_projection camera={0},view;rf_model_render_buffers buffers={0};rf_model_lighting lights={0};
+    rf_model_projection view;rf_model_render_buffers buffers={0};
     rf_model_render_output attributes={1,{255,255,255},255,1,1};
-    rf_model_clip_planes planes={0};rf_model_clip_projection projection={0};
-    uint32_t part,batch,k;int status;
-    status=scene_player_weapon_view_prepare(w,&camera,&projection);if(status)return status;
-    status=rf_model_local_view(&camera,pose+9,pose,&view);if(status)return status;
+    rf_model_clip_planes planes={0};uint32_t part,batch,k;int status;
+    status=rf_model_local_view(camera,pose+9,pose,&view);if(status)return status;
     planes.near_depth=.01f;planes.far_depth=1000;
     buffers.cache=s->npc_memory;buffers.clip=(float(*)[3])((uint8_t*)s->npc_memory+4096*32);
     buffers.second=(float(*)[3])((uint8_t*)s->npc_memory+4096*44);
     buffers.vertices=(uint8_t(*)[40])((uint8_t*)s->npc_memory+4096*56);buffers.capacity=4096;
-    scene_view_part_light(s,pose,&lights);
     for(part=0;part<render->part_count;part++) {
         uint32_t li=render->parts[part].first_lod;const rf_static_render_lod *lod;const rf_model_geometry *g;
         if(li>=render->lod_count)return RF_FORMAT;
@@ -97,12 +94,12 @@ static int scene_view_static_draw(scene_stream *s,const rf_player_weapon *w,cons
             if(b->material>=materials->count)return RF_FORMAT;
             memcpy(&slot,materials->items[b->material].record.bytes+0x10,4);
             if(slot>=textures)return RF_FORMAT;
-            status=scene_view_model_retain(s,g,batch,NULL,0,&view,base+slot,&lights);
+            status=scene_view_model_retain(s,g,batch,NULL,0,&view,base+slot,lights);
             if(status==RF_OK)continue;
             if(status!=RF_NOT_FOUND)return status;
             status=scene_model_scratch_prepare(&buffers,b->vertices);if(status)return status;
-            status=rf_model_geometry_render_static_batch(g,batch,&view,&lights,&attributes,NULL,&buffers);if(status)return status;
-            status=rf_preview_static_model_emit(g,batch,&buffers,s->npc_indices,s->npc_pool,&view,&planes,&projection,
+            status=rf_model_geometry_render_static_batch(g,batch,&view,lights,&attributes,NULL,&buffers);if(status)return status;
+            status=rf_preview_static_model_emit(g,batch,&buffers,s->npc_indices,s->npc_pool,&view,&planes,projection,
                 &attributes,s->mesh,s->capacity,&emitted,lod->planes+b->first_triangle,NULL);if(status)return status;
             for(k=first;k<s->mesh->count;k++) {
                 rf_preview_vertex *v=s->mesh->vertices+k;v->material=base+slot;
@@ -111,6 +108,16 @@ static int scene_view_static_draw(scene_stream *s,const rf_player_weapon *w,cons
         }
     }
     return RF_OK;
+}
+/* One at a place of the view model's space, with the view of that model
+ * (4ac247, 4abd89, 4aba64). */
+static int scene_view_static_draw(scene_stream *s,const rf_player_weapon *w,const rf_static_render_resource *render,
+    const rf_model_materials *materials,uint32_t base,uint32_t textures,const float pose[12])
+{
+    rf_model_projection camera={0};rf_model_clip_projection projection={0};rf_model_lighting lights={0};int status;
+    status=scene_player_weapon_view_prepare(w,&camera,&projection);if(status)return status;
+    scene_view_part_light(s,pose,&lights);
+    return scene_view_static_parts(s,&camera,&projection,&lights,render,materials,base,textures,pose);
 }
 static int scene_undercover_draw(scene_stream *s)
 {

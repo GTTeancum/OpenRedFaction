@@ -20424,6 +20424,8 @@ static int actor_follow_view(void *context,uint32_t frame,const rf_motion_contro
         memcpy(position,scene_use_eye,12);memcpy(orientation,scene_use_basis,36);status=RF_OK;
     }else status=scene_turret_player_active()?scene_turret_player_camera(position,orientation):
         scene_driller_active(stream)?scene_driller_player_camera(&stream->driller_runtime->entry,position,orientation):actor_listener_pose(stream,frame,controller,position,orientation);
+    if(!status && scene_driller_active(stream))status=scene_driller_views_camera(&stream->driller->tags,stream->driller_runtime->physics.state.position,
+        stream->driller_runtime->physics.state.orientation,position,orientation);
     if(status){rf_scene_profile_stage[1]=101;return status;}
     if(scene_follow_primary && !scene_turret_player_active() && !scene_driller_active(stream)){scene_ai_spit_player_eye_publish(frame,position);scene_ai_cane_player_eye_publish(frame,position);}
     if(campaign_spawn){float body_eye[3];
@@ -23424,6 +23426,7 @@ done:
 }
 #include "scene_jeep_gunner_view.inc"
 #include "scene_undercover_gameplay.inc"
+#include "scene_cockpit_gun.inc"
 #include "scene_view_fx.inc"
 static int scene_weapon_draw(scene_stream *stream,uint32_t frame)
 {
@@ -24476,7 +24479,9 @@ static int scene_frame_draws_body(scene_stream *stream,uint32_t frame,uint32_t *
             stream->driller_runtime->damage.damage.state.effects.health,
             stream->driller_damage_prototype.state.effects.class_health,hud_ammo,hud_capacity);
         status=scene_driller_cockpit_draw(stream->driller_cockpit,stream->driller_runtime->driver_seconds,stream->rocket_camera.player_position,
-            scene_actor_body.state.orientation,&stream->rocket_camera,stream->mesh,stream->capacity,stream->materials->count,lighting,&faces);
+            scene_driller_views.shown?scene_driller_views.pose:scene_actor_body.state.orientation,&stream->rocket_camera,stream->mesh,stream->capacity,stream->materials->count,lighting,&faces);
+        if(!status && rf_scene_vehicle_enabled==5)status=scene_cockpit_gun_draw(stream,stream->fighter_weapon.primary_fire.held && stream->fighter_weapon.primary_reserve>0,
+            frame?scene_step_seconds:0,stream->rocket_camera.player_position,scene_actor_body.state.orientation);
         if(status){rf_scene_profile_stage[1]=211;return status;}
         rf_scene_cockpit_view=faces!=0;
     }
@@ -25907,7 +25912,8 @@ static int scene_miner(const rf_level *level,int32_t uid,const char *meshes_path
         if(stream->apc_mortar){status=scene_apc_secondary_visual_merge(stream->apc_mortar,materials,&stream->apc_mortar_base,&stream->apc_mortar_textures);if(status)goto done;}
         if(stream->driller){status=scene_driller_materials_merge(stream->driller,materials,&stream->driller_base,&stream->driller_textures);if(status)goto done;
             if(stream->driller_bits)status=scene_driller_materials_merge(&stream->driller_bits->model,materials,&stream->driller_bit_base,&stream->driller_bit_textures);if(status)goto done;
-            status=scene_driller_cockpit_merge(stream->driller_cockpit,materials,RF_CAMPAIGN_TEXTURE_SLOTS);if(status)goto done;}
+            status=scene_driller_cockpit_merge(stream->driller_cockpit,materials,RF_CAMPAIGN_TEXTURE_SLOTS);if(status)goto done;
+            if(stream->driller_cockpit->gun)status=scene_driller_materials_merge(stream->driller_cockpit->gun,materials,&stream->driller_cockpit->gun_base,&stream->driller_cockpit->gun_textures);if(status)goto done;}
         for(i=0;i<6;++i)if(stream->passive_vehicle_resources[i]) {
             status=scene_driller_materials_merge(stream->passive_vehicle_resources[i],materials,
                 &stream->passive_vehicle_base[i],&stream->passive_vehicle_textures[i]);if(status)goto done;
@@ -26045,7 +26051,7 @@ static int scene_miner(const rf_level *level,int32_t uid,const char *meshes_path
     if(campaign_spawn){scene_pieces_open(tables_path,&archive,maps,map_count);
         scene_vclips_open(tables_path,&archive,maps,map_count,materials);
         scene_vehicle_death_open(tables_path,&archive,maps,map_count,materials);scene_pieces_merge(materials);
-        scene_view_fx_open(stream,&archive,maps,map_count,materials);scene_view_motion_reset();
+        scene_view_fx_open(stream,&archive,maps,map_count,materials);scene_view_motion_reset();scene_driller_views_reset();
         scene_steam_close();{rf_vpp tables={0};if(tables_path && !rf_vpp_open(&tables,tables_path)){scene_steam_open(geometry,&tables,maps,map_count);rf_vpp_close(&tables);}}}
     if(sink) {
         rf_preview_close(&actor);

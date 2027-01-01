@@ -240,6 +240,11 @@ static int scene_muzzle_flash_draw(scene_corona_context *c)
             if(f->glare>=0 && scene_flash_npc_class(f->npc,position,forward)){status=scene_flash_glare_draw(c,f->glare,position,forward,0);if(status)return status;}
             continue;
         }
+        if(f->vehicle && c->stream->driller_runtime && f->handle==c->stream->driller_runtime->entry.host.handle && scene_cockpit_gun_flash(c->stream,position)) {
+            if(f->weapon<0 || f->weapon>=64)continue; /* 4a8580: 515b40 takes half the width */
+            status=scene_flash_quad(c,scene_flash.image[f->weapon][0],position,scene_flash_turn(0),scene_flash.radius[f->weapon][0]*2);if(status)return status;
+            continue;
+        }
         if(f->glare>=0){status=scene_flash_glare_draw(c,f->glare,f->position,f->forward,0);if(status)return status;}
         if(f->vehicle && weapon>=0){status=scene_flash_glare_draw(c,weapon,f->position,f->forward,1);if(status)return status;}
     }

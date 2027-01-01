@@ -4,6 +4,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include "scene_driller_resources.inc"
 #include "scene_vehicle_cockpit_hud.inc"
 /* Authored driller01.vfx, six Scene Root meshes. Original4a77a0 parent is
  * refreshed PLAYER EYE position plus PLAYER BODY basis, not look basis/tag19.
@@ -16,11 +17,36 @@ typedef struct scene_driller_cockpit {
     rf_vfx_geometry_asset *geometry;rf_vfx_asset_materials *materials;
     uint32_t endpoint,resident_bytes,peak_bytes,merged,texture_base[64],texture_frames;
     scene_vehicle_cockpit_hud hud;
+    /* 4a8360: the Fighter's cockpit shows its own gun, Fighter01_chaingun, at
+     * the cockpit's chaingun_1. mount and flash are places in the cockpit. */
+    scene_driller_resources *gun;uint32_t gun_base,gun_textures;
+    float mount[3],flash[3],gun_angle,gun_speed; /* player+10c8, +10cc */
 } scene_driller_cockpit;
 static void scene_driller_cockpit_close(scene_driller_cockpit **owner)
 {
     scene_driller_cockpit *o;if(!owner || !(o=*owner))return;
-    rf_vfx_asset_materials_close(&o->materials);rf_vfx_geometry_asset_close(&o->geometry);free(o);*owner=NULL;
+    rf_vfx_asset_materials_close(&o->materials);rf_vfx_geometry_asset_close(&o->geometry);
+    scene_driller_resources_close(&o->gun);free(o);*owner=NULL;
+}
+/* An archive or cockpit without them leaves the cockpit as it is, as 4a83cf
+ * and 4a84e9 do. */
+static int scene_cockpit_gun_open(scene_driller_cockpit *o,rf_vpp *meshes,rf_vpp *maps,uint32_t map_count,uint32_t budget)
+{
+    const rf_vfx_dummy *mount=NULL,*flash=NULL;rf_model_file *file;rf_vpp_entry entry;uint32_t i,used;int status;
+    for(i=0;i<o->geometry->dummy_count;i++) {
+        if(!strcmp(o->geometry->dummies[i]->name,"chaingun_1"))mount=o->geometry->dummies[i];
+        if(!strcmp(o->geometry->dummies[i]->name,"muzzle_1"))flash=o->geometry->dummies[i];
+    }
+    if(!mount || !flash || rf_vpp_find(meshes,"Fighter01_chaingun.v3m",&entry))return RF_OK;
+    memcpy(o->mount,mount->count?mount->poses:mount->base,12);memcpy(o->flash,flash->count?flash->poses:flash->base,12);
+    used=sizeof(*o->gun)+sizeof(*file);if(budget<used)return RF_RANGE;
+    o->gun=calloc(1,sizeof(*o->gun));file=malloc(sizeof(*file));if(!o->gun || !file){status=RF_IO;goto done;}
+    o->gun->seat=-1;strcpy(o->gun->model,"Fighter01_chaingun.v3m");
+    status=rf_model_file_open(file,meshes,o->gun->model);if(status)goto done;
+    status=rf_static_render_resource_open(file,budget-used,&o->gun->render);if(status)goto done;used+=o->gun->render.allocated_bytes;
+    status=rf_model_materials_open(&o->gun->materials,file,maps,map_count,budget-used);if(status)goto done;
+    o->gun->peak_bytes=used+o->gun->materials.peak_bytes;o->gun->resident_bytes=used-sizeof(*file)+o->gun->materials.resident_bytes;
+done:free(file);return status;
 }
 static int scene_vehicle_cockpit_open(const char *name,rf_vpp *meshes,rf_vpp *maps,uint32_t map_count,uint32_t budget,scene_driller_cockpit **out)
 {
@@ -39,6 +65,11 @@ static int scene_vehicle_cockpit_open(const char *name,rf_vpp *meshes,rf_vpp *ma
     status=scene_vehicle_cockpit_hud_open(&o->hud,o->materials,name,maps,map_count,budget-used);if(status)goto fail;
     if(o->materials->textures.texture_count>64){status=RF_RANGE;goto fail;}
     o->resident_bytes=used+o->materials->resident_bytes;
+    if(!strcmp(name,"fighter01.vfx")) {
+        status=scene_cockpit_gun_open(o,meshes,maps,map_count,budget-o->resident_bytes);if(status)goto fail;
+        if(o->gun){if(o->peak_bytes<o->resident_bytes+o->gun->peak_bytes)o->peak_bytes=o->resident_bytes+o->gun->peak_bytes;
+            o->resident_bytes+=o->gun->resident_bytes;}
+    }
     if(o->peak_bytes<o->resident_bytes)o->peak_bytes=o->resident_bytes;
     *out=o;return RF_OK;
 fail:rf_vfx_directory_close(&d);scene_driller_cockpit_close(&o);return status;

@@ -11,6 +11,7 @@
 #include "scene_driller_support.inc"
 #include "scene_driller_entry_exit.inc"
 #include "scene_driller_player_adapter.inc"
+#include "scene_driller_views.inc"
 #include "scene_jeep_npc_gunner.inc"
 #include "scene_jeep_seats.inc"
 #include "scene_jeep_gunner_driver_transfer.inc"
@@ -1014,6 +1015,8 @@ static int scene_driller_runtime_tick(scene_stream *s,uint32_t frame)
     if(!controls)r->jeep_seat.held=player_input.cycle_weapon;
     stage=4;if(r->audio.active){status=scene_driller_audio_tick(&r->audio,r->physics.state.position,r->physics.state.velocity,r->physics.parameters.maximum_speed,!r->entry.host.alive||!scene_driller_visible(s));if(status)goto fail;}
     stage=5;
+    scene_driller_views_tick(rf_scene_vehicle_enabled==1 && r->entry.session.active,
+        controls && r->entry.host.alive && player_input.alt_fire,r->physics.state.position);
     r->contact.stream=s;r->contact.frame=frame;r->contact.source=r->entry.host.handle;r->contact.has_world=0;
     if(rf_scene_vehicle_enabled==1){scene_driller_weapon_backend weapon_backend={&r->contact,scene_driller_live_trace,scene_driller_live_damage,scene_driller_runtime_cut};
      status=scene_driller_weapon_tick(&s->driller_weapon,&s->driller->tags,r->physics.state.position,
