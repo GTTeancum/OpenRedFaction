@@ -168,6 +168,18 @@ int main(void)
       owner[0].position[0]=6;CHECK(!scene_shadows_draw(&stream,sink,NULL) && drawn==4 && scene_shadows.bodies[0].position[0]==3.5f);
       campaign_live_corpses.pool.active_mask=0;campaign_seeds.classes=NULL;campaign_seeds.class_count=0;campaign_seeds.items=NULL;campaign_seeds.records.count=0;}
      campaign_model_owners=NULL;campaign_model_owner_count=0;campaign_npc_bodies=NULL;campaign_npc_body_count=0;}
+    /* A clock on the wall, three hands; not in an unseen room, nor when hidden. */
+    {static rf_clutter_base_owner clock;static rf_clutter_class cls[2];rf_clutter_base_owner *bodies[1]={&clock};static rf_level_clutter entry[1];
+     rf_visibility_camera_parameters camera={{640,480,0,0,1,1,1000,1},{3,2,3},{1,0,0,0,1,0,0,0,1},.1f,1,1,1,0};CHECK(!rf_visibility_camera_setup(&camera,&stream.particle_camera));
+     cls[0].flags=0x100u;clock.state.definition=cls+1;clock.state.position[0]=3;clock.state.position[1]=2;clock.state.position[2]=6;
+     clock.matrix[0]=-1;clock.matrix[4]=1;clock.matrix[8]=-1;clock.attachment.radius=.5f;clock.state.first_word=1;
+     campaign_clutter_records.count=1;campaign_clutter_records.items=entry;campaign_clutter_bodies=bodies;campaign_blackout_now=75000;
+     scene_clocks_open(NULL,0);CHECK(!rf_scene_clocks[0]);clock.state.definition=cls;scene_clocks_open(NULL,0);CHECK(rf_scene_clocks[0]==1);
+     drawn=0;over=0;CHECK(!scene_clocks_draw(&stream,sink,NULL) && !drawn); /* no pictures here */
+     for(i=0;i<3;i++)scene_clock_images[i]=1;CHECK(!scene_clocks_draw(&stream,sink,NULL) && drawn==3 && rf_scene_clocks[1]==3);
+     clock.state.flags=0x4000u;CHECK(!scene_clocks_draw(&stream,sink,NULL) && drawn==3);clock.state.flags=0;
+     clock.state.position[2]=-6;CHECK(!scene_clocks_draw(&stream,sink,NULL) && drawn==3);
+     campaign_clutter_records.count=0;campaign_clutter_records.items=NULL;campaign_clutter_bodies=NULL;rf_scene_clocks[0]=0;}
     CHECK(!rf_scene_decals[7]);scene_decals_close();CHECK(!scene_decals);rf_geometry_collision_world_close(&world);
-    puts("PASS decals: records, placement, wrapping, limits, glass, authored light and tiling, crater burns, blood, shadows");return 0;
+    puts("PASS decals: records, placement, wrapping, limits, glass, authored light and tiling, crater burns, blood, shadows, clocks");return 0;
 }

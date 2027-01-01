@@ -4746,3 +4746,19 @@ int rf_prop_glass_shard(const float base[3],const float up[3],rf_random_state *r
     v.radius=.2f;v.gravity_scale=1;v.life=3;v.frame_count=1;v.color=0xffffffffu;v.color_destination=0x00ffffffu;v.flags=0x20c;
     *random=next;*out=v;return RF_OK;
 }
+int rf_clutter_clock_hand(const float position[3],const float basis[9],float radius,float seconds,uint32_t hand,
+    float vertices[4][3],float uv[4][2])
+{
+    static const struct {int32_t period;float part,length,half;} hands[3]={{60,.0166666675f,.75f,.0125f},{3600,.000277777785f,.75f,.025f},{216000,4.62962964e-06f,.5f,.025f}};
+    static const float corner[4][2]={{0,-1},{1,-1},{1,1},{0,1}},picture[4][2]={{0,0},{1,0},{1,1},{0,1}};
+    double angle,c,s;uint32_t i,k;
+    if(!position || !basis || !vertices || !uv || hand>2 || !isfinite(radius) || !isfinite(seconds) || seconds<0 || seconds>2147483000.f)return RF_RANGE;
+    angle=(double)(float)((double)((int32_t)seconds%hands[hand].period)*hands[hand].part*6.28318548f);c=cos(angle);s=sin(angle);
+    for(i=0;i<4;i++) {
+        double along=corner[i][0]*hands[hand].length*radius,across=corner[i][1]*hands[hand].half;
+        double x=along*s+across*c,y=across*s-along*c;
+        for(k=0;k<3;k++)vertices[i][k]=(float)((double)position[k]+basis[k]*x+basis[3+k]*y+basis[6+k]*.025f);
+        memcpy(uv[i],picture[i],8);
+    }
+    return RF_OK;
+}

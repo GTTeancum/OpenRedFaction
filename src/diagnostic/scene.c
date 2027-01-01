@@ -14782,6 +14782,7 @@ static int campaign_pickups_tick(scene_stream *stream,const float eye[3])
     return RF_OK;
 }
 #include "scene_mp_pickups.inc"
+#include "scene_drop_limit.inc"
 uint32_t rf_scene_terrain_edit_times[8][5]; /* frame,cut,bind,debris prepare,spawn; ms, latest8 attempts */
 static void scene_terrain_edit_mark(uint32_t row,uint32_t column,uint32_t *previous)
 {
@@ -18797,6 +18798,7 @@ static int campaign_combat_input_tick(scene_stream *stream,uint32_t frame,const 
     }
 
     scene_mark_tick(stream);
+    {int status=scene_drop_limit_tick(frame);if(status)return scene_player_failure_return(status,__LINE__,frame);}
     if(on_foot){status=scene_terrain_input(stream,position,orientation);if(status)return scene_player_failure_return(status,__LINE__,frame);}
     status=scene_rockets_tick(stream,frame);rf_scene_rockets[7]=(uint32_t)status;if(status)return scene_player_failure_return(status,__LINE__,frame);
     if(on_foot){
@@ -23005,6 +23007,7 @@ static int scene_weapon_submit(void *context,uint32_t model,const rf_weapon_hand
 #include "scene_decals.inc"
 #include "scene_blood_pools.inc"
 #include "scene_shadows.inc"
+#include "scene_clocks.inc"
 #include "scene_glass.inc"
 #include "scene_npc_fear.inc"
 #include "scene_security_camera.inc"
@@ -23502,7 +23505,7 @@ static int scene_pickups_draw(scene_stream *stream)
         model=campaign_weapon_models.weapons[drop->weapon].model;if(!model)continue;
         if(scene_view_sphere_outside(stream,drop->position,2.0f)){++rf_scene_view_culled[2];continue;}
         memcpy(pose.position,drop->position,12);scene_weapon_drop_lie(owner,drop,pose.basis);
-        c.fade=scene_mp_drop_alpha(i); /* 16d080 fade (+0x284) */
+        c.fade=rf_scene_mp[0]?scene_mp_drop_alpha(i):scene_drop_limit_alpha(owner->persistence_slot,0); /* 16d080 fade (+0x284) */
         if(c.fade){rf_scene_mp_fade_draw[0]=rf_scene_profile_stage[0];rf_scene_mp_fade_draw[1]=c.fade;
             if(rf_scene_crash_hold_enabled==1 && !rf_scene_crash_hold && c.fade<120){
                 /* Harness hold only when the drop is in the camera's cone with a clear sight ray. */
@@ -23522,7 +23525,7 @@ static int scene_pickups_draw(scene_stream *stream)
         c.resource=stream->pickup_resources?stream->pickup_resources+kind-1:NULL;
         status=scene_death_item_resource_admit(c.resource,drop->stable_definition_id);if(status)return status;
         memcpy(pose.position,drop->position,12);pose.basis[0]=pose.basis[4]=pose.basis[8]=1;
-        status=scene_weapon_submit(&c,0,&pose,state);if(status)return status;
+        c.fade=scene_drop_limit_alpha(i,1);status=scene_weapon_submit(&c,0,&pose,state);c.fade=0;if(status)return status;
     }
     rf_scene_pickups[6]=stream->mesh->count-start;return RF_OK;
 }
@@ -23978,6 +23981,7 @@ int rf_scene_draw_particles(rf_scene_particle_sink sink,void *context)
     workspace=stream->particle_workspace;row[0]=stream->particle_frame;
     if(campaign_spawn){status=scene_play_vclip_draw(stream,sink,context);if(status)goto done;}
     status=scene_shadows_draw(stream,sink,context);if(status)goto done;
+    status=scene_clocks_draw(stream,sink,context);if(status)goto done;
     ++decal_stamp;status=scene_decals_draw(stream,UINT32_MAX,decal_stamp,sink,context);if(status)goto done;
     for(room=0;room<stream->visibility.state.visible_count;room++) {
         uint32_t count=0;
@@ -26186,7 +26190,7 @@ static int scene_miner(const rf_level *level,int32_t uid,const char *meshes_path
         /* The level's own collision is only borrowed const by its readers. */
         if(campaign_spawn){status=scene_muzzle_flash_open(tables_path,maps,map_count);if(status)goto done;}
         if(campaign_spawn){status=scene_glass_open(stream,geometry,(rf_geometry_collision_world *)collision,maps,map_count);if(status)goto done;}
-        if(campaign_spawn){status=scene_decals_open(stream,geometry,level,maps,map_count);if(status)goto done;scene_blood_open(maps,map_count);scene_shadows_open(maps,map_count);}
+        if(campaign_spawn){status=scene_decals_open(stream,geometry,level,maps,map_count);if(status)goto done;scene_blood_open(maps,map_count);scene_shadows_open(maps,map_count);scene_clocks_open(maps,map_count);}
         scene_late_load_mark(60,materials);
         if(terrain_ui.stream) {
             rf_vpp identity_sources[9];

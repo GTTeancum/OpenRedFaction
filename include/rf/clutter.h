@@ -260,4 +260,10 @@ int rf_clutter_shared_static_base_open_accounted(rf_clutter_shared_static_model 
     const rf_clutter_create_descriptor *descriptor,rf_object_registry *registry,
     rf_object_list *objects,uint32_t *uid_cursor,uint32_t room,uint32_t parent_byte,
     uint32_t parent_group,const float material[3],uint32_t budget,rf_clutter_base_owner **out,const rf_prepare_memory *memory);
+/* 4111a0: a hand of a prop that "is_clock", 0 seconds, 1 minutes, 2 hours, on
+ * its face: .025 before the origin, their length by the prop's own radius. They
+ * hang down at zero and go by the level's time in whole seconds. The hour hand
+ * needs 60 hours for a turn, as in the original. */
+int rf_clutter_clock_hand(const float position[3],const float basis[9],float radius,float seconds,uint32_t hand,
+    float vertices[4][3],float uv[4][2]);
 #endif
