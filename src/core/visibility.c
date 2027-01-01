@@ -555,6 +555,44 @@ int rf_particle_world_billboard(const rf_visibility_camera *camera,const float p
     if(status)return status;
     return rf_particle_billboard_project(&view->projection,&view->clip,&packet,out);
 }
+int rf_particle_laser(const rf_visibility_camera *camera,const float head[3],float head_width,
+    const float tail[3],float tail_width,rf_particle_screen_polygon *out)
+{
+    const rf_visibility_projection *view;rf_particle_projected_point end[2]={{{0}}};const float *at[2]={head,tail};float width[2]={head_width,tail_width};
+    float across,down,length,widest,angle=0,turn[2],middle[2];uint32_t i,j,k;int status;
+    static const uint8_t corner[4][2]={{0,1},{1,1},{1,0},{0,0}}; /* the tail's end, the far side */
+    if(!camera || !head || !tail || !out || !isfinite(head_width) || !isfinite(tail_width))return RF_RANGE;
+    view=&camera->projection;
+    for(i=0;i<2;i++) {
+        float delta[3];
+        for(k=0;k<3;k++){if(!isfinite(at[i][k]))return RF_RANGE;delta[k]=at[i][k]-view->origin[k];}
+        for(j=0;j<3;j++)end[i].camera[j]=(float)(((double)view->matrix[j*3]*delta[0]+(double)view->matrix[j*3+1]*delta[1])+(double)view->matrix[j*3+2]*delta[2]);
+        if(!(view->perspective&255u))end[i].camera[2]=view->flat_depth;
+        status=rf_particle_project(&view->projection,end+i);if(status)return status;
+        if(end[i].flags&2u){*out=(rf_particle_screen_polygon){0};return RF_OK;}
+        width[i]=(float)((double)view->projection.half_width*width[i]*camera->view.scale[0]/end[i].camera[2]);
+    }
+    if(rf_particle_clip_code(&view->clip,end[0].camera)&rf_particle_clip_code(&view->clip,end[1].camera)){*out=(rf_particle_screen_polygon){0};return RF_OK;}
+    down=(float)((double)end[1].screen[1]-end[0].screen[1]);across=(float)((double)end[1].screen[0]-end[0].screen[0]);
+    length=(float)sqrt((double)down*down+(double)across*across);
+    widest=width[1]>width[0]?width[1]:width[0];if(widest<1)widest=1;
+    if(length<widest) {
+        float more=(float)((double)widest-length);
+        for(i=0;i<2;i++){width[i]=(float)((double)more+width[i]);if(width[i]>widest)width[i]=widest;}
+        if(fabsf(across)>.01f)angle=(float)atan2(down,across);
+        length=widest;
+    } else if(across!=0 || down!=0)angle=(float)atan2(down,across);
+    for(k=0;k<2;k++){middle[k]=(float)(((double)end[0].screen[k]+end[1].screen[k])*.5);if(width[k]<1)width[k]=1;}
+    turn[0]=(float)cos(angle);turn[1]=(float)sin(angle);
+    *out=(rf_particle_screen_polygon){0};out->count=4;
+    for(i=0;i<4;i++) {
+        uint32_t side=corner[i][0];float along=length*(side?.5f:-.5f),off=width[side]*(corner[i][1]?.5f:-.5f);rf_particle_screen_vertex *v=out->vertices+i;
+        memcpy(v->camera,end[side].camera,12);v->reciprocal_z=end[side].reciprocal_z;
+        v->screen[0]=(float)((double)along*turn[0]+(double)off*turn[1]+middle[0]);v->screen[1]=(float)((double)along*turn[1]-(double)off*turn[0]+middle[1]);
+        v->uv[0]=(float)side;v->uv[1]=(float)corner[i][1];
+    }
+    return RF_OK;
+}
 int rf_visibility_camera_setup(const rf_visibility_camera_parameters *p,rf_visibility_camera *out)
 {
     rf_visibility_camera value;rf_visibility_view_scale scales;uint32_t i,j;int status;

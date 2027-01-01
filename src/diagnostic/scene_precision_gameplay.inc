@@ -30,6 +30,15 @@ typedef struct scene_precision_round {
 #define SCENE_PRECISION_ROUND_CAPACITY 8u
 static scene_precision_round scene_precision_rounds[SCENE_PRECISION_ROUND_CAPACITY];
 static uint8_t scene_precision_human[SCENE_PRECISION_ROUND_CAPACITY]; /* which human's pass flies it */
+static uint32_t scene_precision_serials[SCENE_PRECISION_ROUND_CAPACITY];
+static uint32_t scene_precision_round_serial(uint32_t slot){return slot<SCENE_PRECISION_ROUND_CAPACITY?scene_precision_serials[slot]:0;}
+static uint32_t scene_precision_round_at(uint32_t slot,uint32_t serial,int32_t *weapon,float position[3],float path[3])
+{
+    const scene_precision_round *r=scene_precision_rounds+slot;uint32_t k;
+    if(slot>=SCENE_PRECISION_ROUND_CAPACITY || !r->active || !r->rail || scene_precision_serials[slot]!=serial)return 0;
+    for(k=0;k<3;k++){path[k]=r->path[k];position[k]=r->origin[k]+r->path[k]*r->flown_fraction;}
+    *weapon=r->weapon;return 1;
+}
 /* launched, completed, instant fallbacks, active */
 uint32_t rf_scene_precision_rounds[4];
 /* One step of a precision round. Sniper: the whole path from the origin, with
@@ -261,7 +270,8 @@ static int scene_precision_fire(scene_stream *stream,uint32_t frame,
     if(!rail){status=scene_sniper_penetration_begin(campaign_pistol.piercing_enabled,
         campaign_pistol.piercing_power,round.origin,round.path,&round.sniper);if(status)return status;}
     if(rail && weapon>=0 && weapon<64)round.sniper.power=scene_tracer_weapons[weapon].power;
-    if(rail)scene_rail_trail_fire(stream,weapon,position,round.path);
+    if(r)++scene_precision_serials[r-scene_precision_rounds];
+    if(rail)scene_rail_trail_fire(stream,weapon,position,round.path,r?(uint32_t)(r-scene_precision_rounds):UINT32_MAX);
     if(!r)return scene_precision_step(stream,frame,&round,0,1,&done);
     round.active=1;*r=round;scene_precision_human[r-scene_precision_rounds]=(uint8_t)scene_pass_human();++rf_scene_precision_rounds[0];return RF_OK;
 }

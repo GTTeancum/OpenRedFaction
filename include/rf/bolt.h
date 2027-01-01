@@ -25,4 +25,13 @@ void rf_bolt_tick(rf_bolt *bolt,int32_t now,float seconds,const float end[3],con
  * 0 for a strand that is not there. color is r,g,b,a. */
 uint32_t rf_bolt_ribbon(const rf_bolt *bolt,uint32_t strand,const float eye[3],rf_random_state *random,
     float pairs[RF_BOLT_PIECES+1][2][3],unsigned char color[4]);
+/* The Rail Driver's trail (4c2570, 4c2430, 4c2650): two long crossed triangles
+ * from the barrel to a tip that runs off while the slug flies, for .8 s. */
+#define RF_RAIL_TRAIL_SECONDS .8f
+typedef struct rf_rail_trail {float tip[3],base[3],basis[9],speed,age;} rf_rail_trail;
+int rf_rail_trail_start(const float muzzle[3],const float direction[3],float speed,rf_rail_trail *out);
+/* One frame; the original adds speed times age, whatever the frame's length. 0 when it is over. */
+uint32_t rf_rail_trail_step(rf_rail_trail *trail,float seconds,uint32_t flying);
+/* Two triangles with their tip first, at (.5,1); then (1,0) and (0,0). color is r,g,b,a. */
+void rf_rail_trail_shape(const rf_rail_trail *trail,float corners[2][3][3],unsigned char color[4]);
 #endif

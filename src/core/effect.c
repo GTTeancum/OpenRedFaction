@@ -2662,3 +2662,4 @@ int rf_vfx_geometry_asset_open(rf_vpp *archive,const char *name,uint32_t budget,
 done:
     free(scratch);rf_vfx_directory_close(&directory);rf_vfx_geometry_asset_close(&a);return status;
 }
+uint32_t rf_particle_clip_code(const rf_particle_clip_environment *clip,const float position[3]){return particle_clip_code(clip,position);}

@@ -102,7 +102,7 @@ static int scene_tracers_load(rf_vpp *tables)
         else if(!strncmp(p,"+Piercing Power:",16))scene_tracer_weapons[weapon].power=scene_tracer_number(value);
         else if(!strncmp(p,"+Ricochet Angle:",16))scene_tracer_weapons[weapon].ricochet=cosf(scene_tracer_number(value)*.0174533f);
         else if(!strncmp(p,"$Damage Type:",13))scene_tracer_weapons[weapon].bullet=strstr(value,"bullet")!=NULL; /* info+52c 1 or 2 */
-        else if(scene_decal_weapon_line(weapon,p,value) || scene_near_miss_line(weapon,p,value) || scene_sound_weapon_line(weapon,p,value) || scene_light_weapon_line(weapon,p,value)){}
+        else if(scene_decal_weapon_line(weapon,p,value) || scene_near_miss_line(weapon,p,value) || scene_sound_weapon_line(weapon,p,value) || scene_light_weapon_line(weapon,p,value) || scene_slug_weapon_line(weapon,p,value)){}
         else if(!strncmp(p,"$Lifetime:",10))scene_tracer_weapons[weapon].lifetime=scene_tracer_number(value);
     }
     free(text);return RF_OK;

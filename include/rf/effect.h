@@ -685,6 +685,8 @@ typedef struct rf_particle_projected_point {
  * coordinates retain the unbiased reciprocal. Finite input domain, no clip
  * polygon construction or raster depth conversion. Errors preserve point. */
 int rf_particle_project(const rf_particle_projection *projection,rf_particle_projected_point *point);
+/* 5475d0: which sides of the view a camera-space point is beyond. */
+uint32_t rf_particle_clip_code(const rf_particle_clip_environment *clip,const float position[3]);
 
 /* 54f160 render-state tail, after cache/texture-stage handling. State/value
  * numbers retain original D3D8 encoding; backends must translate explicitly.

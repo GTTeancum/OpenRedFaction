@@ -1,5 +1,6 @@
 #include "rf/bolt.h"
 #include "rf/level.h"
+#include "rf/entity.h"
 #include "rf/timer.h"
 #include <math.h>
 #include <string.h>
@@ -99,4 +100,27 @@ uint32_t rf_bolt_ribbon(const rf_bolt *b,uint32_t strand,const float eye[3],rf_r
         memcpy(before,p,12);
     }
     return b->pieces+1;
+}
+int rf_rail_trail_start(const float muzzle[3],const float direction[3],float speed,rf_rail_trail *out)
+{
+    rf_rail_trail t={0};uint32_t k;int status=rf_entity_navigation_basis(direction,(float (*)[3])t.basis);
+    if(status)return status;
+    for(k=0;k<3;k++){float back=(float)((double)direction[k]*.5);t.tip[k]=muzzle[k];t.base[k]=(float)((double)muzzle[k]-back);}
+    t.speed=speed;*out=t;return RF_OK;
+}
+uint32_t rf_rail_trail_step(rf_rail_trail *t,float seconds,uint32_t flying)
+{
+    uint32_t k;float by;
+    t->age=(float)((double)seconds+t->age);by=(float)((double)t->speed*t->age);
+    if(flying)for(k=0;k<3;k++)t->tip[k]=(float)((double)t->tip[k]+(float)((double)t->basis[6+k]*by));
+    return t->age<RF_RAIL_TRAIL_SECONDS;
+}
+void rf_rail_trail_shape(const rf_rail_trail *t,float corners[2][3][3],unsigned char color[4])
+{
+    uint32_t i,k;float done=(float)((double)t->age*1.25),wide=(float)((double)done*.167f+.333f);
+    for(i=0;i<2;i++) {
+        memcpy(corners[i][0],t->tip,12);
+        for(k=0;k<3;k++){float side=(float)((double)t->basis[i*3+k]*wide);corners[i][1][k]=(float)((double)t->base[k]+side);corners[i][2][k]=(float)((double)t->base[k]-side);}
+    }
+    color[0]=0x80;color[1]=color[2]=255;color[3]=(unsigned char)(int)((1.0-(double)done)*255.0);
 }

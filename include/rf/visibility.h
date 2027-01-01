@@ -270,6 +270,12 @@ int rf_visibility_camera_setup(const rf_visibility_camera_parameters *parameters
  * particles use a different original path and must not use this helper. */
 int rf_particle_world_billboard(const rf_visibility_camera *camera,const float position[3],
     float angle,float radius,uint32_t width,uint32_t height,rf_particle_screen_polygon *polygon);
+/* 555dc0: a streak between two points, as wide at each end as given there and
+ * never thinner than a pixel. It lies flat on the screen; one shorter than it
+ * is wide is drawn as long as wide. Empty when an end is behind the eye or both
+ * are off the same side. */
+int rf_particle_laser(const rf_visibility_camera *camera,const float head[3],float head_width,
+    const float tail[3],float tail_width,rf_particle_screen_polygon *polygon);
 /* Original558d40 four-vertex world transform, clipping and projection.
  * Shared by stretched particles and corpse surface quads. No depth override,
  * color conversion, texture binding or allocation. Errors preserve output. */

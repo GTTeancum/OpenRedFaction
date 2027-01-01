@@ -1173,6 +1173,7 @@ static void scene_decal_weapons_reset(void);
 static int scene_decal_weapon_line(int32_t,const char *,const char *);
 /* scene_moving_lights.inc: lights of projectiles and of the player's shots. */
 static int scene_light_weapon_line(int32_t,const char *,const char *);
+static int scene_slug_weapon_line(int32_t,const char *,const char *);
 static void scene_light_weapons_reset(void);
 static void scene_moving_light_shot(uint32_t,int32_t,const float *,uint32_t);
 static int scene_moving_lights_tick(scene_stream *,float);
