@@ -14,7 +14,7 @@
  *          unturned, at its own model's muzzle_1.
  *   4888d2..488a9c vehicles show their weapon's glare there as well.
  *   414520 draws one glare: beam and corona (rf_glare_muzzle_prepare).
- * "$Muzzle Flash Light" is parsed (4c4207) but nothing reads it. */
+ * The same timer lights the player's surroundings: scene_moving_lights.inc. */
 enum {SCENE_FLASH_NAMES=16,SCENE_FLASH_SOURCES=32,SCENE_FLASH_CLASSES=192};
 typedef struct scene_muzzle_source {
     uint32_t handle,npc,vehicle;int32_t weapon,glare;float left,position[3],forward[3]; /* glare: the class's own */
@@ -135,6 +135,7 @@ static void scene_muzzle_flash_vehicle(uint32_t handle,uint32_t profile,const fl
 static void scene_muzzle_flash_player(const scene_stream *s)
 {
     uint32_t human=scene_pass_human();int32_t weapon=campaign_selected_weapon();
+    scene_moving_light_shot(human,weapon,scene_actor_body.state.position,rf_scene_player_swim[2]);
     if(!scene_flash.ready || weapon<0 || weapon>=64 || scene_flash.image[weapon][0]<0)return;
     if(campaign_equipped_slot==2)return; /* the taser has its own rule */
     if(campaign_equipped_slot==16 && s->undercover && s->undercover->mode.attached)return;

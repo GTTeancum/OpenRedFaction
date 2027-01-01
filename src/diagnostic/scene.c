@@ -1169,6 +1169,11 @@ static void scene_glass_checkpoint_close(void);
 /* scene_decals.inc: marks on surfaces. */
 static void scene_decal_weapons_reset(void);
 static int scene_decal_weapon_line(int32_t,const char *,const char *);
+/* scene_moving_lights.inc: lights of projectiles and of the player's shots. */
+static int scene_light_weapon_line(int32_t,const char *,const char *);
+static void scene_light_weapons_reset(void);
+static void scene_moving_light_shot(uint32_t,int32_t,const float *,uint32_t);
+static int scene_moving_lights_tick(scene_stream *,float);
 static uint32_t scene_decal_ready(int32_t);
 static void scene_decal_weapon_mark(scene_stream *,int32_t,const float *,const float *,const float *,uint32_t,uint32_t);
 static void scene_decal_glass(scene_stream *,int32_t,const float *,const float *,const float *,uint32_t);
@@ -15069,6 +15074,8 @@ static int scene_terrain_shadow_lighting(scene_stream *s,const rf_geomod_terrain
         float p=terrain->mesh.vertices[i].position[k];lo[k]=fminf(lo[k],p);hi[k]=fmaxf(hi[k],p);
     }
     status=rf_vfx_lights_box(s->lights->pool.sources,s->lights->pool.capacity,lo,hi,1,1,ids,1100,&count);if(status)return status;
+    for(i=j=0;i<count;i++)if(ids[i]<s->lights->count)ids[j++]=ids[i]; /* moving lights are laid over this, never baked */
+    count=j;
     if(count>63)return RF_RANGE;
     status=rf_level_owned_light_shadow_modes(s->lights,ids,count,modes,63);if(status)return status;
     for(i=0;i<count;i++)sources[i]=s->lights->pool.sources[ids[i]].source;
@@ -15131,7 +15138,8 @@ static int scene_terrain_dynamic_lighting(scene_stream *s,const rf_geomod_terrai
     }
     if(count>63)return RF_RANGE;
     for(i=0;i<count;i++)sources[i]=s->lights->pool.sources[ids[i]].source;
-    for(i=0;i<SCENE_ROCKETS;i++)if(s->rockets[i].active && campaign_rocket.glow) {
+    /* With a light pool the rockets are in it (scene_moving_lights.inc). */
+    if(!s->lights)for(i=0;i<SCENE_ROCKETS;i++)if(s->rockets[i].active && campaign_rocket.glow) {
         rf_vfx_light_source light;
         status=rf_weapon_projectile_light(&campaign_rocket,s->rockets+i,&light);if(status)return status;
         if(count==63)return RF_RANGE;
@@ -24034,6 +24042,7 @@ done:
     if(c.snapshot_owned)free(c.snapshot.objects);if(status)++rf_scene_volume_draw[7];return status;
 }
 #include "scene_muzzle_flash.inc"
+#include "scene_moving_lights.inc"
 #include "scene_pieces.inc"
 #include "scene_object_emitters.inc"
 #include "scene_vehicle_death.inc"
@@ -24607,7 +24616,7 @@ static int scene_frame(void *context,uint32_t frame,rf_preview_mesh *actor)
             step_profile_mark(1,&step_clock); if(!frame)rf_scene_frame0_ms[9]=profile_clock?profile_clock():0;
             /* 433260 dispatches authored light timers after physics, before events.
              * Owned replay timing; complete original frame gates/RNG order remain. */
-            if(campaign_spawn){status=scene_lights_tick(stream,scene_step_seconds);if(status)return scene_frame_late_failure(status,__LINE__,frame);}
+            if(campaign_spawn){status=scene_lights_tick(stream,scene_step_seconds);if(!status)status=scene_moving_lights_tick(stream,scene_step_seconds);if(status)return scene_frame_late_failure(status,__LINE__,frame);}
             step_profile_mark(2,&step_clock);
             if(campaign_spawn) {
                 rf_startup_events_report tick_report;uint32_t pending,j,words[9];
@@ -26319,7 +26328,7 @@ done:
     scene_hearing_view_set(NULL); /* the stream and its room flags go away; the next rendered frame sets it again */
     rf_level_visibility_close(&stream->visibility);
     free(stream->light_scratch_memory);
-    scene_glass_close(stream);scene_decals_close();scene_prop_lights_close();scene_floor_lightmaps=NULL;memset(scene_player_lights,0,sizeof(scene_player_lights));
+    scene_glass_close(stream);scene_decals_close();scene_prop_lights_close();scene_moving_lights_close();scene_floor_lightmaps=NULL;memset(scene_player_lights,0,sizeof(scene_player_lights));
     scene_muzzle_flash_close();scene_pieces_close();scene_vclips_close();scene_steam_close();
     scene_light_regeneration_close(stream);
     rf_lightmap_rgb_close(&stream->light_rgb);free(stream->light_overlay_work);
