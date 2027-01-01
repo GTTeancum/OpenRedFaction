@@ -275,6 +275,8 @@ int rf_vclip_particle(const rf_vclip_definition *clip,const float position[3],co
  * Bitmap (bubble01_A.tga) is the caller's. */
 float rf_bullet_bubbles(const float origin[3],const float start[3],const float end[3]);
 int rf_bullet_bubble(const float start[3],const float end[3],float bubbles,uint32_t index,rf_random_state *random,rf_particle_spawn *out);
+/* One of the thirty that leave the barrel of a gun fired under water (4c96f0). */
+int rf_muzzle_bubble(const float muzzle[3],rf_random_state *random,rf_particle_spawn *out);
 /* 4100c6: one of the 16 splinters a shot lamp throws, from its "light_prop" tag
  * or else its centre (base), along its up axis (object +54). Bitmap (glasshard_A.tga) is the caller's. */
 int rf_prop_glass_shard(const float base[3],const float up[3],rf_random_state *random,rf_particle_spawn *out);

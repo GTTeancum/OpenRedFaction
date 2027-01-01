@@ -1237,7 +1237,7 @@ static int scene_pieces_tick(scene_stream *,uint32_t);
 static void scene_muzzle_flash_shot(uint32_t,int32_t,int32_t,uint32_t,uint32_t,const float *,const float *);
 static void scene_muzzle_flash_npc(uint32_t);
 static void scene_muzzle_flash_vehicle(uint32_t,uint32_t,const float *);
-static void scene_muzzle_flash_player(const scene_stream *);
+static void scene_muzzle_flash_player(scene_stream *);
 static void scene_muzzle_flash_pose(uint32_t);
 static void scene_muzzle_flash_tick(void);
 static int scene_driller_damage_source(uint32_t,uint32_t *);
@@ -23001,6 +23001,7 @@ static int scene_weapon_submit(void *context,uint32_t model,const rf_weapon_hand
 #include "scene_remote_gameplay.inc"
 #include "scene_decals.inc"
 #include "scene_blood_pools.inc"
+#include "scene_shadows.inc"
 #include "scene_glass.inc"
 #include "scene_npc_fear.inc"
 #include "scene_security_camera.inc"
@@ -23973,6 +23974,7 @@ int rf_scene_draw_particles(rf_scene_particle_sink sink,void *context)
     ++rf_scene_volume_draw[0];
     workspace=stream->particle_workspace;row[0]=stream->particle_frame;
     if(campaign_spawn){status=scene_play_vclip_draw(stream,sink,context);if(status)goto done;}
+    status=scene_shadows_draw(stream,sink,context);if(status)goto done;
     ++decal_stamp;status=scene_decals_draw(stream,UINT32_MAX,decal_stamp,sink,context);if(status)goto done;
     for(room=0;room<stream->visibility.state.visible_count;room++) {
         uint32_t count=0;
@@ -26181,7 +26183,7 @@ static int scene_miner(const rf_level *level,int32_t uid,const char *meshes_path
         /* The level's own collision is only borrowed const by its readers. */
         if(campaign_spawn){status=scene_muzzle_flash_open(tables_path,maps,map_count);if(status)goto done;}
         if(campaign_spawn){status=scene_glass_open(stream,geometry,(rf_geometry_collision_world *)collision,maps,map_count);if(status)goto done;}
-        if(campaign_spawn){status=scene_decals_open(stream,geometry,level,maps,map_count);if(status)goto done;scene_blood_open(maps,map_count);}
+        if(campaign_spawn){status=scene_decals_open(stream,geometry,level,maps,map_count);if(status)goto done;scene_blood_open(maps,map_count);scene_shadows_open(maps,map_count);}
         scene_late_load_mark(60,materials);
         if(terrain_ui.stream) {
             rf_vpp identity_sources[9];

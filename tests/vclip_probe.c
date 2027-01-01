@@ -23,6 +23,21 @@ static int bubbles(void)
     }
     return 0;
 }
+/* case: seed; muzzle */
+static int muzzle(void)
+{
+    uint32_t seed;float v[3];
+    while(fread(&seed,4,1,stdin)==1) {
+        rf_random_state random={seed};rf_particle_spawn p;uint32_t i;
+        if(fread(v,sizeof(v),1,stdin)!=1)return 2;
+        for(i=0;i<30;i++) {
+            if(rf_muzzle_bubble(v,&random,&p))return 1;
+            fwrite(p.position,44,1,stdout);fwrite(&p.frame_count,16,1,stdout);
+        }
+        fwrite(&random,4,1,stdout);
+    }
+    return 0;
+}
 int main(int count,char **arguments)
 {
     uint32_t head[5];float v[21];
@@ -30,6 +45,7 @@ int main(int count,char **arguments)
     _setmode(_fileno(stdin),_O_BINARY);_setmode(_fileno(stdout),_O_BINARY);
 #endif
     if(count>1 && !strcmp(arguments[1],"bubbles"))return bubbles();
+    if(count>1 && !strcmp(arguments[1],"muzzle"))return muzzle();
     while(fread(head,sizeof(head),1,stdin)==1) {
         static rf_vclip_definition clip;rf_random_state random={head[0]};rf_particle_spawn p;uint32_t n,i;
         if(fread(v,sizeof(v),1,stdin)!=1)return 2;

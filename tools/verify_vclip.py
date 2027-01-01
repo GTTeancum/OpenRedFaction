@@ -74,4 +74,18 @@ for n, (want, state) in enumerate(expected):
         assert a[11:] == b[11:], (n, a, b)
         for x, y in zip(a[:11], b): worst = max(worst, abs(x-y)/max(1, abs(y))); assert abs(x-y) <= 1e-6*max(1, abs(y)), (n, a, b)
     assert out[at:at+4] == state, n; at += 4
-print(dict(result='PASS', cases=1500, particles=births, trails=1500, bubbles=trail, worst=worst))
+# 4c96f0, a gun fired under water
+commands, expected = [], []
+for case in range(300):
+    seed = rng.getrandbits(32); at = vec(100); u.mem_write(shot, f(*at)); u.mem_write(thread+0x14, w(seed)); made.clear()
+    u.mem_write(stack, w(stop, shot, 0)); u.reg_write(UC_X86_REG_ESP, stack); u.reg_write(UC_X86_REG_FPCW, 0x27f)
+    u.emu_start(0x4c96f0, stop, count=2000000); assert u.reg_read(UC_X86_REG_EIP) == stop and len(made) == 30
+    expected.append((list(made), u.mem_read(thread+0x14, 4))); commands.append(w(seed)+f(*at))
+out = subprocess.check_output([str(root/'build/pc/Release/rf_vclip_probe.exe'), 'muzzle'], input=b''.join(commands)); at = 0
+for n, (want, state) in enumerate(expected):
+    for row in want:
+        a, b = struct.unpack_from('<11f4I', out, at), struct.unpack('<11f4I', row); at += 60
+        assert a[11:] == b[11:], (n, a, b)
+        for x, y in zip(a[:11], b): worst = max(worst, abs(x-y)/max(1, abs(y))); assert abs(x-y) <= 1e-6*max(1, abs(y)), (n, a, b)
+    assert out[at:at+4] == state, n; at += 4
+print(dict(result='PASS', cases=1500, particles=births, trails=1500, bubbles=trail, barrels=len(expected), worst=worst))

@@ -119,8 +119,12 @@ static void scene_muzzle_flash_shot(uint32_t handle,int32_t weapon,int32_t class
     if(position)memcpy(f->position,position,12);if(forward)memcpy(f->forward,forward,12);
     ++rf_scene_muzzle_flash[1];
 }
+static uint32_t scene_flash_npc_weapon(uint32_t slot,int32_t weapon,float position[3],float forward[3]);
 static void scene_muzzle_flash_npc(uint32_t slot)
 {
+    float muzzle[3],forward[3];double surface;scene_stream *s=scene_actor_collision_owner;
+    if(slot<campaign_npc_body_count && s && s->liquid_rooms && scene_flash_npc_weapon(slot,campaign_npc_bodies[slot].view.weapons[0],muzzle,forward) &&
+       scene_water_surface(s,muzzle,&surface) && muzzle[1]<surface)scene_water_muzzle(s,muzzle); /* port: by the barrel, no eye is kept */
     if(slot<campaign_npc_body_count)scene_muzzle_flash_shot(campaign_npc_bodies[slot].registration.handle,campaign_npc_bodies[slot].view.weapons[0],
         (int32_t)campaign_seeds.items[slot].class_index,slot,0,NULL,NULL);
 }
@@ -133,9 +137,14 @@ static void scene_muzzle_flash_vehicle(uint32_t handle,uint32_t profile,const fl
     scene_muzzle_flash_shot(handle,rf_weapon_name_find(&campaign_weapon_supply.names,scene_vehicle_loadout_weapon(profile,0)),cls,UINT32_MAX,1,pose+9,pose+6);
 }
 /* The player's own shot counter moved (called once per view-model step). */
-static void scene_muzzle_flash_player(const scene_stream *s)
+static void scene_muzzle_flash_player(scene_stream *s)
 {
     uint32_t human=scene_pass_human();int32_t weapon=campaign_selected_weapon();
+    if(rf_scene_player_swim[2] && scene_player_muzzle_slot!=UINT32_MAX) {
+        const rf_visibility_view *view=&s->particle_camera.view;const float *eye=scene_player_muzzle_eye;float muzzle[3];uint32_t k;
+        for(k=0;k<3;k++)muzzle[k]=view->origin[k]+view->basis[k]*eye[0]+view->basis[3+k]*eye[1]+view->basis[6+k]*eye[2];
+        scene_water_muzzle(s,muzzle);
+    }
     scene_moving_light_shot(human,weapon,scene_actor_body.state.position,rf_scene_player_swim[2]);
     if(!scene_flash.ready || weapon<0 || weapon>=64 || scene_flash.image[weapon][0]<0)return;
     if(campaign_equipped_slot==2 && !rf_scene_riot[0])return; /* only the taser flashes, by its own rule */

@@ -254,6 +254,19 @@ static int scene_water_bubbles(scene_stream *s,int32_t weapon,const float origin
     }
     return RF_OK;
 }
+/* 4268b3..426946: a gun fired with the shooter's eyes under water. */
+static void scene_water_muzzle(scene_stream *s,const float muzzle[3])
+{
+    rf_collision_room_location at;double surface;uint32_t i,id;rf_particle_spawn p;
+    if(!s || !s->collision || !s->particles.state || !scene_vclips.bubble.count)return;
+    if(!scene_water_surface(s,muzzle,&surface) || rf_geometry_collision_world_locate(s->collision,muzzle,&at) || at.room==UINT32_MAX)return;
+    for(i=0;i<30;i++) {
+        if(rf_muzzle_bubble(muzzle,&scene_vclips.random,&p))return;
+        p.bitmap=SCENE_CLIP_TAG+SCENE_CLIPS*2;
+        if(rf_particle_pool_create(&s->particles.state->particles,0,&p,UINT32_MAX,at.room+1,0,&scene_vclips.random,&id))return;
+        ++rf_scene_vclips[5];
+    }
+}
 /* 4c4b50 and 4c7251 for a round the port resolves along its line: the splash
  * where it enters water and, for bullets, the bubbles behind it from there or
  * from a shooter under water. from..to are fractions of delta. */

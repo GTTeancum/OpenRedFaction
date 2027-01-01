@@ -1,7 +1,7 @@
 /* Marks in a small synthetic room: bullet marks on a wall and in a corner,
  * their limits and removal, a pane that breaks, an authored mark with its
  * light, tiling and drawing, a crater burn on a wall that is cut away, and
- * the blood that spreads under a body. */
+ * the blood that spreads under a body, and the shadow under it. */
 #include "../src/diagnostic/scene.c"
 #define CHECK(x) do{if(!(x)){fprintf(stderr,"decals line%d: %s\n",__LINE__,#x);return 1;}}while(0)
 static unsigned char level_bytes[4096];static uint32_t at;
@@ -20,13 +20,13 @@ static void face(uint32_t index,uint32_t owner,const uint32_t v[4],const float n
     put(0);put(0);put(0);put(0);put(0);put(owner);put(4);
     for(uint32_t i=0;i<4;i++){put(v[i]);putf(uv[i][0]);putf(uv[i][1]);}
 }
-static uint32_t drawn,glow;static float low_u,high_u;
+static uint32_t drawn,glow,over;static float low_u,high_u;
 static int sink(void *context,const rf_particle_draw_vertex *v,uint32_t count,const rf_image *image,uint32_t mode)
 {
     uint32_t i;(void)context;if(!image->rgba || count<3 || count>12)return RF_RANGE;
     if(mode==RF_PARTICLE_GLOW_MODE)++glow;else if(mode==RF_PARTICLE_NORMAL_MODE)++drawn;else return RF_FORMAT;
     for(i=0;i<count;i++){low_u=fminf(low_u,v[i].uv[0]);high_u=fmaxf(high_u,v[i].uv[0]);
-        if(!(v[i].uv[0]>=-1e-3f && v[i].uv[0]<=1.001f && v[i].uv[1]>=-1e-3f && v[i].uv[1]<=1.001f))return RF_RANGE;}
+        if(!over && !(v[i].uv[0]>=-1e-3f && v[i].uv[0]<=1.001f && v[i].uv[1]>=-1e-3f && v[i].uv[1]<=1.001f))return RF_RANGE;}
     return RF_OK;
 }
 static unsigned char section[1024];static uint32_t used;
@@ -147,7 +147,27 @@ int main(void)
      for(k=1,i=0;i<8 && scene_blood_pools.active->next;i++){const rf_corpse_surface_effect *e=scene_blood_pools.active;for(k=1;e->next!=scene_blood_pools.active;k++)e=e->next;}
      CHECK(k==8);scene_blood_carve((const float[3]){3,0,6},1);CHECK(scene_blood_pools.active);
      scene_blood_carve((const float[3]){3,0,4},1);CHECK(!scene_blood_pools.active && scene_blood_pools.free && rf_scene_blood_pools[3]==8);
+     /* The shadow under the same body: on the floor around its root bone, for humans, near the eye, where it can be seen. */
+     {static rf_entity_seed_class cls[1];static rf_entity_seed item[1];static uint32_t order[1];rf_entity_view view={0};
+      float low=9,high=-9;
+      campaign_seeds.classes=cls;campaign_seeds.class_count=1;campaign_seeds.items=item;campaign_seeds.records.count=1;
+      skeleton.bones[0].parent=-1;memcpy(owner[0].basis,upright,36);owner[0].position[0]=3.5f;owner[0].position[1]=.9f;owner[0].position[2]=3;
+      body[0].registration.view=&view;body[0].model_radius_78=.8f;stream.visibility.state.order=order;stream.visibility.state.visible_count=1;
+      scene_shadows_open(NULL,0);CHECK(!scene_shadows.image);scene_shadows.image=1;drawn=0;over=1; /* its edge may pass the picture's, which is clear there */
+      CHECK(!scene_shadows_draw(&stream,sink,NULL) && !drawn);cls[0].physics.flags=0x20000u;low_u=9;high_u=-9;
+      CHECK(!scene_shadows_draw(&stream,sink,NULL) && drawn==2 && rf_scene_shadows[0]==1 && rf_scene_shadows[1]==1);
+      low=low_u;high=high_u;CHECK(low<0 && low>-.4f && high>1 && high<1.4f);
+      body[0].object_flags=2;CHECK(!scene_shadows_draw(&stream,sink,NULL) && drawn==2);body[0].object_flags=0;
+      owner[0].room=1;CHECK(!scene_shadows_draw(&stream,sink,NULL) && drawn==2);owner[0].room=0;
+      owner[0].position[1]=2.9f;CHECK(!scene_shadows_draw(&stream,sink,NULL) && drawn==2 && rf_scene_shadows[0]==2);owner[0].position[1]=.9f; /* too high above the floor */
+      stream.particle_camera.projection.origin[0]=-10;CHECK(!scene_shadows_draw(&stream,sink,NULL) && drawn==2 && rf_scene_shadows[0]==2);
+      stream.particle_camera.projection.origin[0]=3;
+      /* Its body keeps the place where death found it. */
+      owner[0].owned=(rf_entity_owned_pose *)&pose;campaign_live_corpses.pool.active_mask=1;campaign_live_corpses.slots[0].corpse.update.model=1;
+      CHECK(!scene_shadows_draw(&stream,sink,NULL) && drawn==2);campaign_live_corpses.slots[0].corpse.update.fade.flags_29c=0x80u;
+      owner[0].position[0]=6;CHECK(!scene_shadows_draw(&stream,sink,NULL) && drawn==4 && scene_shadows.bodies[0].position[0]==3.5f);
+      campaign_live_corpses.pool.active_mask=0;campaign_seeds.classes=NULL;campaign_seeds.class_count=0;campaign_seeds.items=NULL;campaign_seeds.records.count=0;}
      campaign_model_owners=NULL;campaign_model_owner_count=0;campaign_npc_bodies=NULL;campaign_npc_body_count=0;}
     CHECK(!rf_scene_decals[7]);scene_decals_close();CHECK(!scene_decals);rf_geometry_collision_world_close(&world);
-    puts("PASS decals: records, placement, wrapping, limits, glass, authored light and tiling, crater burns, blood");return 0;
+    puts("PASS decals: records, placement, wrapping, limits, glass, authored light and tiling, crater burns, blood, shadows");return 0;
 }

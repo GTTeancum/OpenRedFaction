@@ -112,17 +112,13 @@ static uint32_t scene_decal_signature(const rf_geometry_collision_world *w,const
     return hash;
 }
 typedef int (*scene_decal_visit)(void *,const rf_collision_face *,uint32_t face);
-/* 4d5da0/4d6910: both rooms and their detail rooms, by node bounds. */
-static int scene_decal_faces(const rf_geometry_collision_world *w,const scene_decal *d,scene_decal_visit visit,void *context)
+/* A room and its detail rooms, by node bounds. */
+static int scene_decal_room_faces(const rf_geometry_collision_world *w,uint32_t room,const float low[3],const float high[3],
+    scene_decal_visit visit,void *context)
 {
-    const float *low=d->shape.minimum,*high=d->shape.maximum;uint32_t r,i,stack[64];
-    if(d->mover!=SCENE_DECAL_WORLD) {
-        const rf_geometry_collision_flat *flat=campaign_movers.owned+d->mover;
-        for(i=0;i<flat->count;i++){int status=visit(context,flat->faces+i,i);if(status)return status;}
-        return RF_OK;
-    }
-    for(r=0;r<2;r++)if(d->rooms[r]<w->room_count && !(r && d->rooms[1]==d->rooms[0]))for(i=0;i<=w->views[d->rooms[r]].child_count;i++) {
-        const rf_collision_tree *t=&w->rooms[i?w->children[w->views[d->rooms[r]].first_child+i-1]:d->rooms[r]].tree;uint32_t depth=0;
+    uint32_t i,stack[64];
+    for(i=0;i<=w->views[room].child_count;i++) {
+        const rf_collision_tree *t=&w->rooms[i?w->children[w->views[room].first_child+i-1]:room].tree;uint32_t depth=0;
         if(t->node_count)stack[depth++]=0;
         while(depth) {
             const rf_collision_node *node=t->nodes+stack[--depth];uint32_t k,f;
@@ -134,6 +130,20 @@ static int scene_decal_faces(const rf_geometry_collision_world *w,const scene_de
                 int status=visit(context,t->faces+f,t->source_indices[f]);if(status)return status;
             }
         }
+    }
+    return RF_OK;
+}
+/* 4d5da0/4d6910: both rooms. */
+static int scene_decal_faces(const rf_geometry_collision_world *w,const scene_decal *d,scene_decal_visit visit,void *context)
+{
+    uint32_t r,i;
+    if(d->mover!=SCENE_DECAL_WORLD) {
+        const rf_geometry_collision_flat *flat=campaign_movers.owned+d->mover;
+        for(i=0;i<flat->count;i++){int status=visit(context,flat->faces+i,i);if(status)return status;}
+        return RF_OK;
+    }
+    for(r=0;r<2;r++)if(d->rooms[r]<w->room_count && !(r && d->rooms[1]==d->rooms[0])) {
+        int status=scene_decal_room_faces(w,d->rooms[r],d->shape.minimum,d->shape.maximum,visit,context);if(status)return status;
     }
     return RF_OK;
 }
