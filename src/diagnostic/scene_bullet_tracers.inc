@@ -47,8 +47,9 @@ static scene_npc_round scene_npc_rounds[SCENE_NPC_ROUND_CAPACITY];
 static float scene_npc_round_player_eye[3];static uint32_t scene_npc_round_player_eye_valid;
 /* Tracer01.VFX with its textures merged into the stream materials. */
 static scene_rocket_visual *scene_tracer_visual;static float scene_tracer_loop_frames;
+/* impact_delay: a character's round leaves this long after it attacks (4261a5). */
 /* speed: tracer flight (0.275 x $Velocity); velocity/lifetime: the round itself. */
-static struct {uint8_t enabled,bullet,pierces,pierces_all;float power,ricochet;int32_t frequency;float speed,velocity,lifetime;} scene_tracer_weapons[64];
+static struct {uint8_t enabled,bullet,pierces,pierces_all;float power,ricochet;int32_t frequency;float speed,velocity,lifetime,impact_delay;} scene_tracer_weapons[64];
 /* Where the round being resolved in parts left its barrel; NULL: at the part's own start. */
 static const float *scene_shot_origin;
 static char scene_near_miss_sounds[64][2][64]; /* info+1f0, +1f4: scene_near_miss.inc */
@@ -103,6 +104,7 @@ static int scene_tracers_load(rf_vpp *tables)
         else if(!strncmp(p,"+Ricochet Angle:",16))scene_tracer_weapons[weapon].ricochet=cosf(scene_tracer_number(value)*.0174533f);
         else if(!strncmp(p,"$Damage Type:",13))scene_tracer_weapons[weapon].bullet=strstr(value,"bullet")!=NULL; /* info+52c 1 or 2 */
         else if(scene_decal_weapon_line(weapon,p,value) || scene_near_miss_line(weapon,p,value) || scene_sound_weapon_line(weapon,p,value) || scene_light_weapon_line(weapon,p,value) || scene_slug_weapon_line(weapon,p,value)){}
+        else if(!strncmp(p,"$Impact Delay:",14))scene_tracer_weapons[weapon].impact_delay=scene_tracer_number(value);
         else if(!strncmp(p,"$Lifetime:",10))scene_tracer_weapons[weapon].lifetime=scene_tracer_number(value);
     }
     free(text);return RF_OK;

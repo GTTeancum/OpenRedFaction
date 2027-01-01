@@ -113,6 +113,9 @@ typedef struct rf_grenade_lifecycle {
 } rf_grenade_lifecycle;
 int rf_grenade_lifecycle_tick(rf_grenade_lifecycle *,float dt,uint32_t *detonate);
 int rf_grenade_lifecycle_contact(rf_grenade_lifecycle *,uint32_t *response);
+/* 4093e9..4094d9: which way a character throws a grenade. Along its look, and
+ * the further up the closer its target is; draw is 57312d's. */
+void rf_grenade_character_aim(const float look[9],const float from[3],const float target[3],uint32_t draw,float direction[3]);
 
 typedef struct rf_weapon_liquid_state {
     float life;

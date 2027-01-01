@@ -15,7 +15,7 @@ static int enemy_scheduler_launch(void)
     CHECK(!rf_entity_view_register(&campaign_registry,&campaign_entities,&campaign_player_view,&campaign_player_object));
     campaign_player_damage.state.effects.health=campaign_player_damage.state.effects.class_health=100;
     owner.damage.effects.health=100;owner.view.linked_handle=-1;owner.view.weapons[0]=5;
-    owner.inventory.owned[5]=1;owner.inventory.reserve[5]=2;owner.look.orientation[8]=1;
+    owner.inventory.owned[5]=1;owner.inventory.reserve[5]=2;owner.look.orientation[0]=owner.look.orientation[4]=owner.look.orientation[8]=1;
     owner.combat_alert=1;owner.combat_target=campaign_player_object.handle;owner.combat_navigation_due=1000;
     owner.pain.animation_lock=-1;
     campaign_pistol_id=0;campaign_rifle_id=1;campaign_riot_id=2;campaign_shotgun_id=3;
@@ -60,13 +60,13 @@ static int enemy_scheduler_launch(void)
 int main(void)
 {
     campaign_npc_body owner={0};float target[3]={0,0,5},direction[3];uint32_t i;
-    CHECK(!scene_ai_grenade_aim(target,10,9.8f,direction));
-    {float time=5/(10*direction[2]);CHECK(fabsf(10*direction[1]*time-.5f*9.8f*time*time)<.001f);}
-    target[2]=100;CHECK(scene_ai_grenade_aim(target,10,9.8f,direction)==RF_NOT_FOUND);target[2]=5;
+    const float look[9]={1,0,0,0,1,0,0,0,1},here[3]={0,0,0};
+    rf_grenade_character_aim(look,here,target,4,direction);CHECK(fabsf(direction[1]/direction[2]-9.f/34)<1e-5f); /* 34/(5+4) */
+    target[2]=100;rf_grenade_character_aim(look,here,target,4,direction);CHECK(fabsf(direction[1]-direction[2])<1e-6f);target[2]=5;
     campaign_grenade_id=5;campaign_weapon_supply.definitions[5].ammo_type=5;
     campaign_grenade.speed=10;campaign_grenade.collision_radius=.15f;campaign_grenade.lifetime=5;
     campaign_primary[5].damage=150;campaign_primary[5].ai_damage_scale[0]=1;scene_gravity.vector[1]=-9.8f;
-    owner.registration.handle=123;owner.inventory.owned[5]=1;owner.inventory.reserve[5]=9;
+    owner.registration.handle=123;owner.inventory.owned[5]=1;owner.inventory.reserve[5]=9;memcpy(owner.look.orientation,look,36);
     scene_ai_grenade_reset();CHECK(!scene_ai_grenade_launch(&owner,target));
     CHECK(owner.inventory.reserve[5]==8 && scene_ai_grenades[0].source==123 && scene_ai_grenades[0].damage==150);
     CHECK(scene_ai_grenades[0].projectile.flight.velocity[1]>0 && scene_ai_grenades[0].projectile.flight.lifecycle.active);
@@ -74,6 +74,14 @@ int main(void)
     CHECK(scene_ai_grenade_launch(&owner,target)==RF_NOT_FOUND && owner.inventory.reserve[5]==1);
     scene_ai_grenade_reset();owner.inventory.reserve[5]=0;
     CHECK(scene_ai_grenade_launch(&owner,target)==RF_NOT_FOUND);
+    /* It goes off at the first touch, and leaves the hand after the impact delay. */
+    {static scene_stream none;campaign_npc_bodies=&owner;campaign_npc_body_count=1;owner.registration.view=&owner.view;owner.view.weapons[0]=5;owner.damage.effects.health=100;rf_tick_frames=1;
+     scene_ai_grenade_reset();owner.inventory.reserve[5]=2;scene_tracer_weapons[5].impact_delay=.5f;(void)none;
+     CHECK(!scene_ai_grenade_launch(&owner,target) && owner.inventory.reserve[5]==1 && !rf_scene_ai_grenades[0] && scene_ai_grenade_pending());
+     for(i=0;i<29;i++)CHECK(!scene_ai_grenade_hands_tick() && !rf_scene_ai_grenades[0]);
+     CHECK(!scene_ai_grenade_hands_tick() && rf_scene_ai_grenades[0]==1 && (scene_ai_grenades[0].projectile.flight.lifecycle.instance_flags&0x10u));
+     CHECK(!scene_ai_grenade_launch(&owner,target));owner.damage.effects.health=0;for(i=0;i<40;i++)CHECK(!scene_ai_grenade_hands_tick());CHECK(rf_scene_ai_grenades[0]==1 && owner.inventory.reserve[5]==0);
+     scene_tracer_weapons[5].impact_delay=0;owner=(campaign_npc_body){0};}
     CHECK(!enemy_scheduler_launch());
     puts("NPC grenade ballistic launch, finite reserve and fixed-pool admission");return 0;
 }

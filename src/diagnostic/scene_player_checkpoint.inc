@@ -146,7 +146,7 @@ static int scene_checkpoint_player_state_scope(const scene_stream *s,uint32_t li
        (rf_scene_actor_landing[1]!=1&&!(modes==2&&rf_scene_actor_landing[1]==4))|| /* 4: swimming, restored by position */
        ((!rocket_trigger)&&!drop_trigger&&(combat_trigger.cooldown||combat_trigger.held))||
        (!drop_trigger&&(combat_trigger.remaining||combat_trigger.delay))||(rf_scene_combat[6]&&modes!=2)||
-       (!modes&&(rf_scene_rockets[3]||scene_ai_grenade_pending()||scene_ai_rocket_pending()))||(modes!=2&&scene_fusion_save_pending())||(modes!=2&&scene_burning_save_pending())||(modes!=2&&(scene_flame_input_pending()||scene_flame_canister_save_pending()))){rf_scene_player_save_block=__LINE__;return RF_RANGE;}
+       scene_ai_grenade_hand_pending()||(!modes&&(rf_scene_rockets[3]||scene_ai_grenade_pending()||scene_ai_rocket_pending()))||(modes!=2&&scene_fusion_save_pending())||(modes!=2&&scene_burning_save_pending())||(modes!=2&&(scene_flame_input_pending()||scene_flame_canister_save_pending()))){rf_scene_player_save_block=__LINE__;return RF_RANGE;}
     /* Look motion is input, not saved state: the save keeps body/eye angles and
      * the world load clears command, angular velocity and pending pitch/yaw. */
     for(i=0;i<3;i++)if(!isfinite(scene_actor_body.state.velocity[i])||fabsf(scene_actor_body.state.velocity[i])>32.f){rf_scene_player_save_block=__LINE__;return RF_RANGE;}

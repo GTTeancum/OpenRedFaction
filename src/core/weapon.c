@@ -124,6 +124,15 @@ int rf_grenade_lifecycle_contact(rf_grenade_lifecycle *state,uint32_t *response)
     else *response=2;
     return RF_OK;
 }
+void rf_grenade_character_aim(const float look[9],const float from[3],const float target[3],uint32_t draw,float direction[3])
+{
+    volatile float away=(float)(fabs((double)target[0]-from[0])+fabs((double)target[2]-from[2])),flat,part;double length=0;uint32_t i;
+    flat=away>30?1:away<3?5:(float)(34.0/((double)away+4)); /* up is a part of this */
+    flat=(float)(((double)((int32_t)(draw%9)-4)*.0625+1.0)*flat);
+    for(i=0;i<3;i++){part=look[3+i]/flat;direction[i]=look[6+i]+part;length+=(double)direction[i]*direction[i];}
+    length=1.0/sqrt(length);
+    for(i=0;i<3;i++)direction[i]=(float)(length*direction[i]);
+}
 /* Ordinary entity branch489010: stored float delta, extended intermediates,
  * no subtraction of collision-sphere radius. Cover belongs to the caller. */
 int rf_weapon_blast_amount(const float origin[3],const float position[3],float damage,float radius,float *out)

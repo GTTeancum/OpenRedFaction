@@ -2971,6 +2971,7 @@ static uint32_t scene_player_riot_save_pending(void)
     scene_riot_alternate_save_pending(&scene_player_riot_alternate_owner);}
 static uint32_t scene_flame_active;
 static uint32_t scene_ai_grenade_pending(void);
+static uint32_t scene_ai_grenade_hand_pending(void);
 static uint32_t scene_apc_primary_pending(const scene_stream *);
 static uint32_t scene_apc_secondary_pending(const scene_stream *);
 static int32_t campaign_extra_ids[4]={-1,-1,-1,-1};
