@@ -4,78 +4,70 @@
 #include "../src/diagnostic/scene_ai_drop_supply.inc"
 #include "../src/diagnostic/scene_precision_drop_demand.inc"
 #define CHECK(x) do{if(!(x)){fprintf(stderr,"NPC drops line%d: %s\n",__LINE__,#x);return 1;}}while(0)
-static int scene_emission(uint32_t exhausted,uint32_t weapon)
+static unsigned char bytes[512];static uint32_t at;
+static void put(uint32_t v){memcpy(bytes+at,&v,4);at+=4;}
+static void putf(float v){memcpy(bytes+at,&v,4);at+=4;}
+static int floor_world(rf_geometry_collision_world *world)
 {
-    campaign_npc_body owner={0};rf_geometry_collision_world world={0};
-    rf_collision_solid_view floor={0};rf_collision_face face={0};rf_campaign_weapon_drop saved;
-    rf_weapon_inventory before;uint32_t i;scene_stream scene={0};float eye[3]={0,1,0};
-    uint32_t ammo=weapon==2?5:weapon;
-    uint32_t expected=exhausted?0:weapon==5?1:3;
-    float vertices[4][3]={{-2,0,-2},{-2,0,2},{2,0,2},{2,0,-2}};
-    /* Independent persistence/player stores for the empty and three-round cases. */
+    static const float corner[4][3]={{-2,0,-2},{-2,0,2},{2,0,2},{2,0,-2}};static rf_geometry g;static uint32_t room,face;uint32_t i,k;
+    room=at;put(1);putf(-2);putf(0);putf(-2);putf(2);putf(4);putf(2);at=36;putf(-1);at+=2;
+    g.vertices=4;g.vertices_offset=at;for(i=0;i<4;i++)for(k=0;k<3;k++)putf(corner[i][k]);
+    face=at;putf(0);putf(1);putf(0);putf(0);put(0);put(UINT32_MAX);put(0);for(i=0;i<6;i++)put(0);put(4);
+    for(i=0;i<4;i++){put(i);putf(0);putf(0);}
+    g.data=bytes;g.bytes=at;g.rooms=1;g.room_offsets=&room;g.faces=1;g.face_offsets=&face;g.corners=4;g.textures=1;
+    return rf_geometry_collision_world_open(&g,1<<20,world);
+}
+/* kind 0: rounds left, 1: none, 2: on a mover, 3: no hand to hold it, 4: nothing below. */
+static int scene_emission(rf_geometry_collision_world *world,uint32_t kind,uint32_t weapon)
+{
+    campaign_npc_body owner={0};rf_campaign_weapon_drop saved;rf_weapon_inventory before;uint32_t i;scene_stream scene={0};float eye[3]={0,1,0},basis[9];
+    uint32_t ammo=weapon==2?5:weapon,drops=!kind && weapon!=5;int32_t clip=weapon==2?100:weapon==8?0:6;
+    /* Independent persistence/player stores for each case. */
     memset(&rf_scene_defeated_actors,0,sizeof(rf_scene_defeated_actors));
     memset(&campaign_player_inventory,0,sizeof(campaign_player_inventory));
     memset(&campaign_weapon_supply,0,sizeof(campaign_weapon_supply));
-    memset(rf_scene_weapon_drops,0,sizeof(rf_scene_weapon_drops));
+    memset(rf_scene_weapon_drops,0,sizeof(rf_scene_weapon_drops));scene_weapon_drops_close();
     campaign_pistol_id=0;campaign_rifle_id=1;campaign_riot_id=2;campaign_shotgun_id=3;
     campaign_rocket_id=4;campaign_grenade_id=5;campaign_sniper_id=6;campaign_rail_id=7;
-    campaign_weapon_supply.names.count=8;
-    for(i=0;i<8;i++)strcpy(campaign_weapon_supply.names.names[i],campaign_weapon_names[i]);
-    for(i=0;i<8;i++){campaign_weapon_supply.definitions[i].ammo_type=i;campaign_weapon_supply.definitions[i].magazine=6;}
-    if(weapon==2)campaign_weapon_supply.definitions[weapon]=(rf_weapon_acquire_definition){5,900,100};
-    if(weapon==5)campaign_weapon_supply.definitions[weapon]=(rf_weapon_acquire_definition){5,5,0};
-    CHECK(!rf_campaign_actor_register(&rf_scene_defeated_actors,"test.rfl",exhausted?123:124,&owner.persistence_slot));
+    campaign_weapon_supply.names.count=9;
+    for(i=0;i<9;i++)strcpy(campaign_weapon_supply.names.names[i],campaign_weapon_names[i]);
+    for(i=0;i<9;i++){campaign_weapon_supply.definitions[i].ammo_type=i;campaign_weapon_supply.definitions[i].magazine=6;campaign_weapon_supply.definitions[i].capacity=36;}
+    campaign_weapon_supply.definitions[2]=(rf_weapon_acquire_definition){5,900,100};
+    campaign_weapon_supply.definitions[5]=(rf_weapon_acquire_definition){5,5,0};campaign_weapon_supply.definitions[8]=(rf_weapon_acquire_definition){8,8,0};
+    CHECK(!rf_campaign_actor_register(&rf_scene_defeated_actors,"test.rfl",123+kind,&owner.persistence_slot));
     owner.persistence_registered=1;owner.view.weapons[0]=(int32_t)weapon;owner.inventory.owned[weapon]=1;
-    owner.body.state.position[1]=1;
-    face.vertices=vertices;face.count=4;face.plane[1]=1;
-    face.minimum[0]=face.minimum[2]=-2;face.maximum[0]=face.maximum[2]=2;
-    floor.flat_faces=&face;floor.flat_count=1;
-    for(i=0;i<3;i++){floor.input_matrix[i][i]=floor.output_matrix[i][i]=1;floor.minimum[i]=-2;floor.maximum[i]=2;}
-    campaign_movers.views=&floor;campaign_movers.count=1;campaign_trigger_collision=&world;
-    if(!exhausted){owner.inventory.loaded[weapon]=weapon==5?0:2;owner.inventory.reserve[ammo]=1;}
+    owner.body.state.position[1]=1;owner.death_item_extent_7c4=kind==4?.2f:1;owner.weapon_hand_count=kind!=3;
+    if(kind==2)owner.body.state.flags|=0x400000u;
+    campaign_npc_bodies=&owner;campaign_npc_body_count=1;campaign_trigger_collision=world;
+    if(kind!=1)owner.inventory.reserve[ammo]=1;
     before=owner.inventory;
     CHECK(!campaign_weapon_drop_emit(&owner));
     saved=rf_scene_defeated_actors.drops[owner.persistence_slot];
-    CHECK(saved.state==1 && saved.weapon==(int32_t)weapon && saved.quantity==expected);
-    CHECK(rf_scene_weapon_drops[0]==1);
-    CHECK(saved.position[1]>.09f && saved.position[1]<.11f);
-    CHECK(!memcmp(&before,&owner.inventory,sizeof(before)));
-    owner.inventory.loaded[weapon]=weapon==5?0:6;owner.inventory.reserve[ammo]=30;
+    CHECK(saved.state==drops && rf_scene_weapon_drops[0]==drops && !memcmp(&before,&owner.inventory,sizeof(before)));
+    if(!drops)return 0;
+    /* A clip less up to a fifth, whatever its owner had left; four at least. */
+    CHECK(saved.weapon==(int32_t)weapon && saved.quantity<=(clip<4?4:clip) && saved.quantity>=(clip<4?4:clip-clip/5));
+    CHECK(fabsf(saved.position[1])<.11f);
+    scene_weapon_drop_lie(&owner,&saved,basis);CHECK(fabsf(basis[1]+1)<1e-5f && fabsf(basis[4])<1e-5f); /* on its side */
+    scene_weapon_drops_close();scene_weapon_drop_lie(&owner,&saved,basis);CHECK(fabsf(basis[1]+1)<1e-5f);   /* and after a restore */
+    owner.inventory.loaded[weapon]=6;
     CHECK(!campaign_weapon_drop_emit(&owner));
     CHECK(!memcmp(&saved,&rf_scene_defeated_actors.drops[owner.persistence_slot],sizeof(saved)));
     CHECK(rf_scene_weapon_drops[0]==1);
     /* Collect through the scene, including visibility and persistent retirement. */
-    scene.collision=&world;campaign_npc_bodies=&owner;campaign_npc_body_count=1;
+    scene.collision=world;
     scene_actor_body.state.position[1]=1;campaign_player_damage.state.effects.health=100;
-    campaign_weapon_supply.definitions[weapon].capacity=36;
-    if(!expected){
-        /* No ammunition and no new ownership: leave the persistent pickup live. */
-        campaign_player_inventory.owned[weapon]=1;before=campaign_player_inventory;
-        CHECK(!campaign_weapon_drops_tick(&scene,eye));
-        CHECK(!memcmp(&before,&campaign_player_inventory,sizeof(before)));
-        CHECK(!memcmp(&saved,&rf_scene_defeated_actors.drops[owner.persistence_slot],sizeof(saved)));
-        CHECK(rf_scene_weapon_drops[1]==0 && rf_scene_weapon_drops[2]==0);
-        campaign_player_inventory.owned[weapon]=0;
-    }
     CHECK(!campaign_weapon_drops_tick(&scene,eye));
     CHECK(campaign_player_inventory.owned[weapon]);
-    CHECK(campaign_player_inventory.loaded[weapon]==(weapon==5?0:expected));
-    CHECK(campaign_player_inventory.reserve[ammo]==(weapon==5?expected:0));
-    if(!expected){
-        /* Ownership is the only benefit; no unrelated pool gains invented ammo. */
-        for(i=0;i<64;i++)CHECK(campaign_player_inventory.loaded[i]==0);
-        for(i=0;i<32;i++)CHECK(campaign_player_inventory.reserve[i]==0);
-    }
+    CHECK(campaign_player_inventory.loaded[weapon]+campaign_player_inventory.reserve[ammo]==saved.quantity);
     CHECK(rf_scene_defeated_actors.drops[owner.persistence_slot].state==2);
-    CHECK(rf_scene_weapon_drops[1]==1 && rf_scene_weapon_drops[2]==expected);
+    CHECK(rf_scene_weapon_drops[1]==1 && rf_scene_weapon_drops[2]==(uint32_t)saved.quantity);
     before=campaign_player_inventory;
     CHECK(!campaign_weapon_drops_tick(&scene,eye));
     CHECK(!memcmp(&before,&campaign_player_inventory,sizeof(before)));
-    CHECK(rf_scene_weapon_drops[1]==1 && rf_scene_weapon_drops[2]==expected);
-    owner.inventory.loaded[weapon]=weapon==5?0:6;
     CHECK(!campaign_weapon_drop_emit(&owner));
     CHECK(rf_scene_defeated_actors.drops[owner.persistence_slot].state==2);
-    CHECK(rf_scene_weapon_drops[0]==1);
+    CHECK(rf_scene_weapon_drops[0]==1);scene_weapon_drops_close();
     return 0;
 }
 static int precision_demand(void)
@@ -116,50 +108,13 @@ static int precision_demand(void)
     owners[0].persistence_slot=RF_CAMPAIGN_ACTOR_SLOTS;CHECK(!scene_enemy_drop_resource_mask());
     campaign_npc_bodies=NULL;campaign_npc_body_count=0;return 0;
 }
-static int installed_riot(const char *path)
+int main(void)
 {
-    rf_vpp tables={0};rf_weapon_supply_catalog supply;rf_weapon_inventory inventory={0};int32_t id,ammo,quantity;
-    CHECK(!rf_vpp_open(&tables,path));CHECK(!rf_weapon_supply_load(&tables,128*1024,&supply));rf_vpp_close(&tables);
-    id=rf_weapon_name_find(&supply.names,"Riot Stick");CHECK(id>=0&&id<64);ammo=supply.definitions[id].ammo_type;
-    CHECK(ammo==5&&supply.definitions[id].magazine==100&&supply.definitions[id].capacity==900);
-    inventory.owned[id]=1;CHECK(!campaign_enemy_drop_supply(&inventory,&supply,id,&quantity)&&quantity==0);
-    inventory.loaded[id]=100;inventory.reserve[ammo]=900;
-    CHECK(!campaign_enemy_drop_supply(&inventory,&supply,id,&quantity)&&quantity==100);
-    inventory.loaded[id]=2;inventory.reserve[ammo]=1;
-    CHECK(!campaign_enemy_drop_supply(&inventory,&supply,id,&quantity)&&quantity==3);
-    return 0;
-}
-int main(int argc,char **argv)
-{
-    rf_weapon_inventory inventory={0},saved;rf_weapon_supply_catalog supply={0};
-    int32_t quantity=99;uint32_t i;
-    supply.names.count=18;
-    for(i=0;i<18;i++){strcpy(supply.names.names[i],campaign_weapon_names[i]);supply.definitions[i].ammo_type=i;supply.definitions[i].magazine=6;inventory.owned[i]=1;}
-    supply.definitions[2]=(rf_weapon_acquire_definition){2,900,100};
-    supply.definitions[5]=(rf_weapon_acquire_definition){5,5,0};supply.definitions[8]=(rf_weapon_acquire_definition){8,8,0};
-    inventory.loaded[0]=2;saved=inventory;
-    CHECK(!campaign_enemy_drop_supply(&inventory,&supply,0,&quantity) && quantity==2);
-    CHECK(!memcmp(&inventory,&saved,sizeof(saved)));
-    inventory.reserve[0]=10;
-    CHECK(!campaign_enemy_drop_supply(&inventory,&supply,0,&quantity) && quantity==6);
-    inventory.reserve[0]=1;
-    CHECK(!campaign_enemy_drop_supply(&inventory,&supply,0,&quantity) && quantity==3);
-    inventory.loaded[0]=inventory.reserve[0]=0;
-    CHECK(!campaign_enemy_drop_supply(&inventory,&supply,0,&quantity) && quantity==0);
-    for(i=0;i<18;i++) {
-        if(i==9 || i==11 || i==17){CHECK(campaign_enemy_drop_supply(&inventory,&supply,i,&quantity)==RF_NOT_FOUND);continue;}
-        CHECK(scene_enemy_drop_weapon_slot(&supply.names,i)==(int32_t)i);
-        if(i==5 || i==8){inventory.reserve[i]=4;CHECK(!campaign_enemy_drop_supply(&inventory,&supply,i,&quantity)&&quantity==1);
-            inventory.reserve[i]=0;CHECK(!campaign_enemy_drop_supply(&inventory,&supply,i,&quantity)&&quantity==0);continue;}
-        inventory.loaded[i]=2;inventory.reserve[i]=1;
-        CHECK(!campaign_enemy_drop_supply(&inventory,&supply,i,&quantity)&&quantity==3);
-        inventory.reserve[i]=100;CHECK(!campaign_enemy_drop_supply(&inventory,&supply,i,&quantity)&&quantity==supply.definitions[i].magazine);
-    }
-    inventory.owned[6]=0;CHECK(campaign_enemy_drop_supply(&inventory,&supply,6,&quantity)==RF_NOT_FOUND);
-    inventory.reserve[5]=-1;quantity=99;CHECK(campaign_enemy_drop_supply(&inventory,&supply,5,&quantity)==RF_RANGE&&quantity==99);
-    for(i=0;i<2;i++){CHECK(!scene_emission(i,6));CHECK(!scene_emission(i,4));CHECK(!scene_emission(i,5));}
-    CHECK(!scene_emission(1,2));CHECK(!scene_emission(0,2));
-    CHECK(argc==2&&!installed_riot(argv[1]));
-    CHECK(!precision_demand());
-    puts("NPC drops retain empty weapons, grant ownership without invented ammo, and preserve finite three-round drops");return 0;
+    static rf_geometry_collision_world world;rf_weapon_names names={0};uint32_t i,k;
+    names.count=18;for(i=0;i<18;i++)strcpy(names.names[i],campaign_weapon_names[i]);
+    for(i=0;i<18;i++)CHECK(scene_enemy_drop_weapon_slot(&names,(int32_t)i)==(i==9 || i==11 || i==17?-1:(int32_t)i));
+    CHECK(!floor_world(&world));
+    for(k=0;k<5;k++)for(i=0;i<9;i++)CHECK(!scene_emission(&world,k,i));
+    CHECK(!precision_demand());rf_geometry_collision_world_close(&world);
+    puts("NPC drops: a clip less up to a fifth, on their side on the floor, none from empty hands");return 0;
 }

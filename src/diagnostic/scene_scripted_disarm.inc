@@ -77,7 +77,6 @@ static int campaign_drop_npc_weapon(void *context,uint32_t handle)
     status=rf_weapon_reset(&firing,weapon,campaign_weapon_reset.definitions,&reset,&playback,model->resources,model->count,NULL,NULL);if(status)goto fail;
     if(o->view.weapons[1]!=weapon){status=rf_weapon_reset(&firing,o->view.weapons[1],campaign_weapon_reset.definitions,&reset,&playback,model->resources,model->count,NULL,NULL);if(status)goto fail;}
     if(weapon>=0 && o->inventory.owned[weapon]){
-        reason=3;status=campaign_enemy_drop_supply(&o->inventory,&campaign_weapon_supply,weapon,&quantity);if(status)goto fail;
         reason=4;
         if(!o->persistence_registered || o->persistence_slot>=rf_scene_defeated_actors.count){status=RF_NOT_FOUND;goto fail;}
         drop=rf_scene_defeated_actors.drops+o->persistence_slot;
@@ -85,8 +84,8 @@ static int campaign_drop_npc_weapon(void *context,uint32_t handle)
          * outside this slice; do not erase a second gun without its pickup. */
         if(drop->state){status=RF_NOT_FOUND;goto fail;}
         reason=5;status=campaign_weapon_drop_emit(o);if(status)goto fail;
-        if(drop->state!=1){status=RF_NOT_FOUND;goto fail;} /* No grounded hit. */
-        ++rf_scene_scripted_disarm[2];
+        /* Nothing to drop, or nowhere: the weapon is gone all the same. */
+        if(drop->state==1){quantity=drop->quantity;++rf_scene_scripted_disarm[2];}else drop=NULL;
     }
     /* All fallible work completed. Inventory/model publication cannot fail. */
     status=scene_medic_syringe_delete(o);if(status)goto fail;

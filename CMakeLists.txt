@@ -896,7 +896,7 @@ add_test(NAME scene_ai_melee_contact COMMAND rf_scene_ai_melee_contact_tests)
 
 add_executable(rf_scene_ai_drop_supply_tests tests/scene_ai_drop_supply_tests.c src/diagnostic/animation.c)
 target_link_libraries(rf_scene_ai_drop_supply_tests PRIVATE rf_core)
-add_test(NAME scene_ai_drop_supply COMMAND rf_scene_ai_drop_supply_tests "${CMAKE_CURRENT_SOURCE_DIR}/Installed_Game/tables.vpp")
+add_test(NAME scene_ai_drop_supply COMMAND rf_scene_ai_drop_supply_tests)
 add_executable(rf_event_ai_mode_tests tests/event_ai_mode_tests.c)
 target_link_libraries(rf_event_ai_mode_tests PRIVATE rf_core)
 add_test(NAME event_ai_mode COMMAND rf_event_ai_mode_tests)

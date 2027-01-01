@@ -825,6 +825,7 @@ static int weapon_drop_basis(float basis[9],const float normal[3])
     for(i=0;i<9;++i)if(!isfinite(value[i]))return RF_RANGE;
     memcpy(basis,value,36);return RF_OK;
 }
+int rf_weapon_drop_lie(float basis[9],const float normal[3]){return basis && normal?weapon_drop_basis(basis,normal):RF_RANGE;}
 int rf_weapon_drop_sp(rf_weapon_drop_source *s,rf_weapon_inventory *inventory,const rf_weapon_drop_definition definitions[64],
     int32_t excluded,uint32_t parameter,rf_random_state *random,const rf_weapon_drop_backend *b,rf_entity_death_drop_item **result)
 {

@@ -12814,26 +12814,7 @@ static int combat_death_sound(void *context,uint32_t handle,const char *name)
     ++rf_scene_live_death_audio[status?3:rf_scene_npc_action_audio[2]>played?1:2];return RF_OK;
 }
 uint32_t rf_scene_weapon_drops[8]; /* emitted,collected,rounds,last UID,available,state hash,bytes,status */
-/* Practical live adapter, not exact42ae10: remaining ammunition capped at
- * one magazine with empty-weapon acquisition, floor ray placement and fixed
- * persistent owner. Original Grenade/moving-support physics-bit 0x400000
- * exclusions and physical tumbling remain deferred, not an authored flag. */
 #include "scene_ai_drop_supply.inc"
-static int campaign_weapon_drop_emit(campaign_npc_body *owner)
-{
-    int32_t id=owner->view.weapons[0],quantity;uint32_t found=0;int status;
-    float start[3],end[3];rf_collision_solid_hit hit;
-    if(!owner->persistence_registered || owner->persistence_slot>=rf_scene_defeated_actors.count || id<0 || id>=64 || !owner->inventory.owned[id])return RF_OK;
-
-    if(rf_scene_defeated_actors.drops[owner->persistence_slot].state)return RF_OK;
-    status=campaign_enemy_drop_supply(&owner->inventory,&campaign_weapon_supply,id,&quantity);
-    if(status==RF_NOT_FOUND)return RF_OK;if(status)return status;
-    memcpy(start,owner->body.state.position,12);start[1]+=.3f;memcpy(end,start,12);end[1]-=4;
-    status=rf_geometry_collision_ray(campaign_trigger_collision,&campaign_movers,start,end,1,&hit,&found);if(status)return status;
-    if(!found)return RF_OK;hit.hit.point[1]+=.1f;
-    status=rf_campaign_actor_drop_emit(&rf_scene_defeated_actors,owner->persistence_slot,id,quantity,hit.hit.point);
-    if(!status)++rf_scene_weapon_drops[0];return status;
-}
 #include "scene_authored_death_item_runtime.inc"
 static int32_t combat_death_requested=-1; /* 83c: scripted death action for the next death only */
 static int combat_death_start(uint32_t slot)
@@ -14689,6 +14670,7 @@ static int campaign_weapon_drops_tick(scene_stream *stream,const float eye[3])
         if(drop->state==1 && campaign_player_damage.state.effects.health>0) {
             for(k=0;k<3;k++){float d=drop->position[k]-scene_actor_body.state.position[k];distance+=d*d;delta[k]=drop->position[k]-eye[k];}
             if(distance<=4) {
+                delta[1]+=.1f; /* it lies on the floor, which is no cover */
                 status=combat_shot_obstructed(stream,eye,delta,1,&blocked);if(status)return status;
                 if(!blocked) {
                     scene_armed_pickup_request pickup_selection={campaign_player_object.handle,
@@ -23466,7 +23448,7 @@ static int scene_pickups_draw(scene_stream *stream)
         if(!owner->persistence_registered)continue;drop=rf_scene_defeated_actors.drops+owner->persistence_slot;if(drop->state!=1)continue;
         model=campaign_weapon_models.weapons[drop->weapon].model;if(!model)continue;
         if(scene_view_sphere_outside(stream,drop->position,2.0f)){++rf_scene_view_culled[2];continue;}
-        memcpy(pose.position,drop->position,12);pose.basis[0]=pose.basis[4]=pose.basis[8]=1;
+        memcpy(pose.position,drop->position,12);scene_weapon_drop_lie(owner,drop,pose.basis);
         c.fade=scene_mp_drop_alpha(i); /* 16d080 fade (+0x284) */
         if(c.fade){rf_scene_mp_fade_draw[0]=rf_scene_profile_stage[0];rf_scene_mp_fade_draw[1]=c.fade;
             if(rf_scene_crash_hold_enabled==1 && !rf_scene_crash_hold && c.fade<120){
@@ -26332,7 +26314,7 @@ done:
     scene_hearing_view_set(NULL); /* the stream and its room flags go away; the next rendered frame sets it again */
     rf_level_visibility_close(&stream->visibility);
     free(stream->light_scratch_memory);
-    scene_glass_close(stream);scene_decals_close();scene_prop_lights_close();scene_moving_lights_close();scene_fire_close();scene_floor_lightmaps=NULL;memset(scene_player_lights,0,sizeof(scene_player_lights));
+    scene_glass_close(stream);scene_decals_close();scene_prop_lights_close();scene_moving_lights_close();scene_fire_close();scene_weapon_drops_close();scene_floor_lightmaps=NULL;memset(scene_player_lights,0,sizeof(scene_player_lights));
     scene_muzzle_flash_close();scene_pieces_close();scene_vclips_close();scene_steam_close();
     scene_light_regeneration_close(stream);
     rf_lightmap_rgb_close(&stream->light_rgb);free(stream->light_overlay_work);

@@ -514,6 +514,8 @@ typedef struct rf_weapon_drop_backend {
  * reread for mapping/quantity. RNG/order and prior changes survive later errors.
  * Created item remains exposed on a bounds failure. No implicit allocation,
  * model evaluation, global RNG or live death dispatch. */
+/* 42b0dd..42b1c5 alone: a held pose laid on its side on a surface. */
+int rf_weapon_drop_lie(float basis[9],const float normal[3]);
 int rf_weapon_drop_sp(rf_weapon_drop_source *,rf_weapon_inventory *,const rf_weapon_drop_definition definitions[64],
     int32_t excluded,uint32_t parameter,rf_random_state *,const rf_weapon_drop_backend *,rf_entity_death_drop_item **);
 
