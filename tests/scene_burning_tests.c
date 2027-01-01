@@ -36,10 +36,19 @@ static uint32_t combat_play(void *c,uint32_t t){(void)c;(void)t;return 0;}
 static int rf_scene_npc_damage(uint32_t h,const rf_damage_request *r,float d,uint32_t clock,const rf_damage_effect_backend *be,float *out)
 {uint32_t i;for(i=0;i<2;i++)if(actors[i].registration.handle==h)return rf_entity_damage_sp(&actors[i].damage,r->amount,r->kind,r->source,-1,d,clock,be,out);return RF_NOT_FOUND;}
 static int rf_scene_npc_death_entry(uint32_t h,uint32_t *entered){(void)h;*entered=1;return RF_OK;}
-static int combat_death_start(uint32_t i){(void)i;++deaths;return RF_OK;}
+static int32_t scene_burning_death(uint32_t);static int32_t last_action;
+static int combat_death_start(uint32_t i){last_action=scene_burning_death(actors[i].registration.handle);++deaths;return RF_OK;}
 static int test_locate(void *w,const float *p,rf_collision_room_location *l){(void)w;(void)p;memset(l,0,sizeof(*l));return RF_OK;}
 #define rf_geometry_collision_world_locate test_locate
+#define scene_step_seconds (1.f/60)
+static rf_random_state combat_pain_random={1};static uint32_t fires[8],refuse,bodies;
 #include "../src/diagnostic/scene_burning.inc"
+/* The flames' side, scene_burning_visual.inc: only its rows are kept here. */
+static uint32_t scene_fire_light(uint32_t slot,uint32_t actor){if(refuse || fires[slot])return 0;fires[slot]=actor+1;return 1;}
+static uint32_t scene_fire_busy(uint32_t slot){return slot<8 && fires[slot];}
+static void scene_fire_out(uint32_t slot){fires[slot]=0;}
+static void scene_fire_died(uint32_t slot){++bodies;fires[slot]=99;}
+static void scene_fire_reset(void){memset(fires,0,sizeof(fires));}
 static void prepare(void)
 {
     uint32_t i;scene_burning_reset();memset(actors,0,sizeof(actors));retired=deaths=0;
@@ -63,16 +72,21 @@ int main(void)
     scene_stream stream={0};uint32_t frame;float health;
     prepare();CHECK(!ignite(0) && actors[0].damage.effects.burn && scene_burning_save_pending());
     CHECK(!ignite(0) && rf_scene_burning[0]==1);health=actors[0].damage.effects.health;
-    for(frame=0;frame<15;frame++)CHECK(!scene_burning_tick(&stream,frame));
-    CHECK(fabsf(actors[0].damage.effects.health-(health-100*.25f/6.5f))<.001f);
+    /* Every frame costs between an eighth and a fifth of full health a second. */
+    for(frame=0;frame<60;frame++)CHECK(!scene_burning_tick(&stream,frame));
+    CHECK(rf_scene_burning[1]==60 && actors[0].damage.effects.health<health-100/8.f && actors[0].damage.effects.health>health-100/5.f);
     for(;frame<300;frame++)CHECK(!scene_burning_tick(&stream,frame));
-    CHECK(!scene_burning_save_pending() && !actors[0].damage.effects.burn && rf_scene_burning[1]==20);
-    CHECK(!ignite(0));scene_burning_extinguish(1);CHECK(!scene_burning_save_pending());
-    CHECK(!ignite(0));actors[0].damage.effects.health=1;
-    for(frame=0;frame<15;frame++)CHECK(!scene_burning_tick(&stream,frame));
-    CHECK(deaths==1 && !scene_burning_save_pending() && !actors[0].damage.effects.burn);
+    CHECK(scene_burning_save_pending() && actors[0].damage.effects.burn && actors[0].damage.effects.health>0 && !deaths); /* no time limit */
+    for(;frame<480 && !deaths;frame++)CHECK(!scene_burning_tick(&stream,frame));
+    CHECK(deaths==1 && frame>330 && frame<440 && !scene_burning_save_pending() && !actors[0].damage.effects.burn);
+    CHECK(bodies==1 && fires[0]==99 && (last_action==5 || last_action==14 || last_action==15));
+    /* The body keeps its place; eight fires are all there are. */
+    actors[0].damage.effects.health=100;CHECK(!ignite(0) && actors[0].damage.effects.burn==2);scene_burning_extinguish(1);CHECK(!scene_burning_save_pending() && !fires[1]);
+    for(frame=1;frame<8;frame++)fires[frame]=99;
+    CHECK(!ignite(0) && !actors[0].damage.effects.burn && rf_scene_burning[4]==1);
+    prepare();refuse=1;CHECK(!ignite(0) && !actors[0].damage.effects.burn && !scene_burning_save_pending());refuse=0; /* no such bones */
     prepare();CHECK(!ignite(0));{rf_liquid_room water={0,2,0};stream.collision=&stream;stream.liquid_rooms=&water;stream.swim_room_count=1;
-        CHECK(!scene_burning_tick(&stream,0));CHECK(!scene_burning_save_pending() && actors[0].damage.effects.health==100);}
+        CHECK(!scene_burning_tick(&stream,0));CHECK(scene_burning_save_pending() && actors[0].damage.effects.health<100);} /* nor does water */
     stream=(scene_stream){0};prepare();CHECK(!ignite(0));retired=1;CHECK(!scene_burning_tick(&stream,0) && !scene_burning_save_pending());
-    puts("burn ignition, timed damage, expiry, explicit/water cleanup, death and stale identity passed");return 0;
+    puts("burn ignition, damage until death, eight fires, explicit cleanup and stale identity passed");return 0;
 }

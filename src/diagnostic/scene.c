@@ -3015,6 +3015,7 @@ static uint32_t scene_player_shield_bash_save_pending(void);
 static void scene_player_shield_bash_restore_reset(void);
 static uint32_t scene_burning_create(uint32_t,uint32_t);
 static void scene_burning_extinguish(uint32_t);
+static int32_t scene_burning_death(uint32_t);static int scene_burning_visual_tick(scene_stream *,uint32_t);
 static void scene_burning_release_all(void);
 static uint32_t scene_flame_canister_model;
 static uint32_t scene_flame_canister_save_pending(void);
@@ -12441,10 +12442,13 @@ static int combat_source(void *c,uint32_t handle,uint32_t *affiliation)
     *affiliation=0;return 0;
 }
 static uint32_t combat_burn(void *c,uint32_t a,uint32_t d){(void)c;return scene_burning_create(a,d);}
-static float combat_random(void *c,float low,float high){(void)c;return (low+high)*.5f;}
+static float combat_random(void *c,float low,float high);
 uint32_t rf_scene_enemy_retaliation[5]; /* reactions, last victim, last source, preserved authored orders, same-side hits ignored */
 typedef struct combat_feedback {int32_t now;int status;} combat_feedback;
 static rf_random_state combat_pain_random={1};
+/* 504e40 */
+static float combat_random(void *c,float low,float high)
+{uint32_t draw=0;(void)c;rf_random_next(&combat_pain_random,&draw);return (float)((double)low+(double)draw/32768.0*((double)high-low));}
 uint32_t rf_scene_combat_pain[8]; /* animation/sound notifications, starts/plays, target, clock, RNG, status */
 uint32_t rf_scene_pain_attack_gate[6]; /* due checks, blocked, actor UID, lock, clock, status */
 #include "scene_robot_death_audio.inc"
@@ -12840,7 +12844,7 @@ static int combat_death_start(uint32_t slot)
     rf_scene_death_motion_ops ops={combat_death_select,combat_death_sound,&death_context};
     scene_patrol_dwell_clear(owner);
     death_context.world=campaign_trigger_collision;death_context.random=&combat_pain_random;
-    scene_burning_extinguish(owner->registration.handle);
+    {const int32_t burnt=scene_burning_death(owner->registration.handle);if(burnt>=0 && owner->death.action_824==-1)owner->death.action_824=burnt;}
     status=campaign_actor_pose(slot,&pose);if(status)return status;if(!pose)return RF_NOT_FOUND;
     model=campaign_playback_resources.models+pose->skeleton;
     status=rf_motion_stop_looping(&pose->playback,model->resources,model->count);if(status)return status;
@@ -18450,7 +18454,6 @@ static void scene_weapon_empty_note(scene_weapon_empty_request *,uint32_t);
 #include "scene_flame_visual.inc"
 static int scene_npc_ready_action(uint32_t,int32_t,uint32_t,int *);
 #include "scene_ai_flame.inc"
-#include "scene_burning_visual.inc"
 #include "scene_flame_canister.inc"
 static int scene_player_weapon_advance(scene_stream *,uint32_t);
 static int scene_undercover_input(scene_stream *,const float[3]);
@@ -24045,6 +24048,7 @@ done:
 #include "scene_moving_lights.inc"
 #include "scene_pieces.inc"
 #include "scene_object_emitters.inc"
+#include "scene_burning_visual.inc"
 #include "scene_vehicle_death.inc"
 int rf_scene_draw_coronas(rf_scene_particle_sink sink,void *context)
 {
@@ -26328,7 +26332,7 @@ done:
     scene_hearing_view_set(NULL); /* the stream and its room flags go away; the next rendered frame sets it again */
     rf_level_visibility_close(&stream->visibility);
     free(stream->light_scratch_memory);
-    scene_glass_close(stream);scene_decals_close();scene_prop_lights_close();scene_moving_lights_close();scene_floor_lightmaps=NULL;memset(scene_player_lights,0,sizeof(scene_player_lights));
+    scene_glass_close(stream);scene_decals_close();scene_prop_lights_close();scene_moving_lights_close();scene_fire_close();scene_floor_lightmaps=NULL;memset(scene_player_lights,0,sizeof(scene_player_lights));
     scene_muzzle_flash_close();scene_pieces_close();scene_vclips_close();scene_steam_close();
     scene_light_regeneration_close(stream);
     rf_lightmap_rgb_close(&stream->light_rgb);free(stream->light_overlay_work);

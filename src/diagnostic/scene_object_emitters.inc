@@ -15,7 +15,7 @@
 enum {SCENE_CARRY_PROP=0x20,SCENE_CARRY_ACTOR,SCENE_CARRY_MOUTH,SCENE_CARRY_BODY,SCENE_CARRY_HULL,SCENE_CARRY_NAMES=64,SCENE_CARRY_CLASSES=128,SCENE_CARRY_EACH=4,SCENE_CARRY_VOICES=16};
 static struct {
     uint8_t names[SCENE_CARRY_NAMES],classes[SCENE_CARRY_CLASSES][SCENE_CARRY_EACH],bodies[SCENE_CARRY_CLASSES]; /* emitter type + 1 */
-    uint8_t breath,drool,ready,*cold;uint32_t rooms;int32_t *since; /* prop row: when it was made, + 1; negative once its emitters are off */
+    uint8_t fire[2],breath,drool,ready,*cold;uint32_t rooms;int32_t *since; /* prop row: when it was made, + 1; negative once its emitters are off */
     uint32_t prop_count,frame[SCENE_TRAIL_ENTRIES];
     struct {uint32_t row;int32_t slot;} voices[SCENE_CARRY_VOICES];
 } scene_carried;
@@ -60,6 +60,10 @@ static void scene_object_emitters_open(const char *tables_path,const rf_geometry
     rf_vpp tables={0};uint32_t i,k,cold=0;
     scene_object_emitters_close();memset(rf_scene_object_emitters,0,sizeof(rf_scene_object_emitters));
     if(!tables_path || rf_vpp_open(&tables,tables_path))return;
+    if(campaign_seeds.class_count) { /* 42e870, scene_burning_visual.inc */
+        scene_carried.fire[0]=scene_carried_type(&tables,"humanoid fire 1",maps,map_count);
+        scene_carried.fire[1]=scene_carried_type(&tables,"humanoid fire 2",maps,map_count);
+    }
     scene_carried.prop_count=campaign_clutter_records.count;
     if(scene_carried.prop_count)scene_carried.since=calloc(scene_carried.prop_count,sizeof(*scene_carried.since));
     for(i=0;scene_carried.since && i<campaign_clutter_records.count;i++) {

@@ -18,7 +18,7 @@
 #define SCENE_ROCKET_TRAIL_TAG 0x70000000u
 #define SCENE_TRAIL_HANDLE 0x7e000000u /* | generation<<7 | entry */
 #define SCENE_TRAIL_ENTRIES 128u
-#define SCENE_TRAIL_TYPES 30u /* four trail templates, the two flame-stream emitters and those of scene_object_emitters.inc */
+#define SCENE_TRAIL_TYPES 32u /* four trail templates, the two flame-stream emitters and those of scene_object_emitters.inc */
 #define SCENE_TRAIL_BYTES (512u*1024u) /* no more of the latter past this */
 enum { SCENE_TRAIL_PLAYER_ROCKET=1, SCENE_TRAIL_AI_ROCKET, SCENE_TRAIL_APC, SCENE_TRAIL_FIGHTER,
     SCENE_TRAIL_SUBMARINE, SCENE_TRAIL_VEHICLE_AI, SCENE_TRAIL_VEHICLE_ATTACK, SCENE_TRAIL_FLAME };

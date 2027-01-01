@@ -211,7 +211,6 @@ static int scene_burning_checkpoint_admit(scene_burning_checkpoint_stage *burnin
 static void scene_burning_checkpoint_assign(const scene_burning_checkpoint_stage *stage)
 {
     uint32_t i,k;int32_t now=(int32_t)(((uint64_t)combat_frame*1000/60)%RF_TIMER_PERIOD);scene_burning_reset();
-    memset(scene_burning_visual_links,0,sizeof(scene_burning_visual_links));
     memset(rf_scene_burning_restored,0,sizeof(rf_scene_burning_restored));
     if(!stage)return;
     memcpy(scene_burning_records,stage->records,sizeof(stage->records));
