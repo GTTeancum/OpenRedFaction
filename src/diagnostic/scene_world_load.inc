@@ -929,6 +929,7 @@ static int scene_world_load(scene_stream *stream,const rf_level *level,const cha
     scene_turret_player_checkpoint_assign(turret_player);
     scene_player_impact_relocated();
     campaign_switch_ambient_restore();
+    (void)scene_switch_lights_restore();
     if(return_late){phase=scene_world_load_phase("return_on_foot_final");
         if(stream->driller_runtime||stream->driller||scene_vehicle_switch_has_parked()){
             status=RF_NOT_FOUND;goto done;}

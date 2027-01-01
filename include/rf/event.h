@@ -532,6 +532,10 @@ typedef struct rf_runtime_triggers {
      * The service updates the transient voice ID; audio failure leaves -1. */
     int (*alarm_siren)(void *,const rf_level_event *,int32_t *voice,uint32_t on);
     void *alarm_siren_context;
+    /* ON of Set_Light_State31, Holster_Player_Weapon65 and
+     * Modify_Rotating_Mover66; they do nothing when turned off. */
+    int (*scene_action)(void *context,const rf_runtime_event *event);
+    void *scene_action_context;
 } rf_runtime_triggers;
 /* Declare authored goals before any startup trigger runs. */
 int rf_runtime_goals_initialize(const rf_runtime_events *events,rf_campaign_goals *goals);

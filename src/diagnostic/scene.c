@@ -3861,6 +3861,7 @@ static int32_t campaign_sound_start(int32_t sample,const float position[3],float
 /* Live Switch services. Trigger/event effects dispatch in event.c; controllers,
  * qualified ambient sounds and NPC/clutter visibility use the scene owners. */
 #include "scene_switch_ambient.inc"
+#include "scene_switch_lights.inc"
 static int campaign_switch_object_lookup(uint32_t family,uint32_t handle,rf_switch_target *target);
 static int campaign_switch_object_dispatch(const rf_switch_request *request);
 static int campaign_switch_mover_lookup(uint32_t family,uint32_t handle,rf_switch_target *target);
@@ -3870,6 +3871,7 @@ static int campaign_switch_lookup(void *context,uint32_t family,uint32_t link,rf
     void *object=rf_object_registry_lookup(&campaign_registry,link);uint32_t kind=0;(void)context;
     if(family==RF_SWITCH_CONTROLLER)return campaign_switch_mover_lookup(family,link,target);
     if(family==RF_SWITCH_SOUND)return campaign_switch_ambient_lookup(family,link,target);
+    if(family==RF_SWITCH_LIGHT)return scene_switch_light_lookup(link,target);
     if(object)memcpy(&kind,object,4);
     if((family==RF_SWITCH_TRIGGER && kind==5) || (family==RF_SWITCH_EVENT && kind==6 && !((rf_runtime_event*)object)->retired)) {
         memset(target,0,sizeof(*target));target->token=link;
@@ -3884,6 +3886,7 @@ static int campaign_switch_dispatch(void *context,const rf_switch_request *reque
 {
     (void)context;
     if(request && request->family==RF_SWITCH_SOUND)return campaign_switch_ambient_dispatch(request);
+    if(request && request->family==RF_SWITCH_LIGHT)return scene_switch_light_set(request->token,request->enabled);
     if(request && request->family==RF_SWITCH_OBJECT)return campaign_switch_object_dispatch(request);
     return campaign_switch_mover_dispatch(request);
 }
@@ -25434,6 +25437,7 @@ static int scene_miner(const rf_level *level,int32_t uid,const char *meshes_path
             campaign_teleport_ready=campaign_teleport_pending=0;
             campaign_triggers.teleport_player=campaign_teleport_player;campaign_triggers.teleport_context=NULL;
             campaign_triggers.teleport_npc=campaign_teleport_npc;campaign_triggers.npc_teleport_context=NULL;
+            campaign_triggers.scene_action=campaign_event_scene_action;campaign_triggers.scene_action_context=stream;
             campaign_triggers.set_actor_slow=campaign_set_actor_slow;campaign_triggers.actor_slow_context=stream;
             memset(rf_scene_scripted_actor_speed,0,sizeof(rf_scene_scripted_actor_speed));
             campaign_triggers.drop_npc_weapon=campaign_drop_npc_weapon;campaign_triggers.drop_weapon_context=NULL;

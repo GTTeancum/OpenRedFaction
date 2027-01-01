@@ -525,7 +525,7 @@ static int startup_switch_lookup(void *context,uint32_t family,uint32_t link,rf_
     startup_context *c=context;const rf_runtime_switch_backend *b=c->triggers->switch_backend;
     /* Ambient lookup45afe0 uses the unresolved authored UID namespace.
      * Object/key links retain generation-bearing handles, including stale ones. */
-    if(family==RF_SWITCH_SOUND && (!c->switch_link || c->switch_link->kind ||
+    if((family==RF_SWITCH_SOUND || family==RF_SWITCH_LIGHT) && (!c->switch_link || c->switch_link->kind ||
         c->switch_link->value!=link))return RF_NOT_FOUND;
     return b->lookup(b->context,family,link,target);
 }
@@ -1042,6 +1042,11 @@ static void startup_event_action(void *context,rf_event_state *state,uint32_t ac
     }
     if(state->type==20) {
         c->status=rf_event_cycle_enable(&c->event->cycle,action==1);return;
+    }
+    if(state->type==31 || state->type==65 || state->type==66) {
+        if(action!=1)return;
+        if(!c->triggers->scene_action){++c->report->unsupported_actions;return;}
+        c->status=c->triggers->scene_action(c->triggers->scene_action_context,c->event);return;
     }
     if(state->type==26) {
         if(action!=1)return; /* Original4b9f80 maps26 to RET4ba008. */
@@ -1742,6 +1747,7 @@ int rf_runtime_events_tick(rf_runtime_events *events,rf_runtime_triggers *trigge
         if(event->state.type!=2 && event->state.type!=3 && event->state.type!=44 && event->state.type!=48 &&
            !(event->state.type==39 && particles && particles->state) &&
            !(event->state.type==51 && forces) &&
+           !((event->state.type==31 || event->state.type==65 || event->state.type==66) && triggers->scene_action) &&
            !((event->state.type==5 || event->state.type==6 || event->state.type==28) && triggers->move_npc) &&
            !(event->state.type==22 && triggers->load_level) &&
            !(event->state.type==55 && triggers->start_cutscene) &&
