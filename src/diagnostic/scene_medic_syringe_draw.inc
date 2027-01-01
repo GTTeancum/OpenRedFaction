@@ -14,7 +14,7 @@ static int scene_held_model_draw(scene_stream *stream,const rf_static_render_res
     buffers.second=NULL;buffers.vertices=(uint8_t(*)[40])((uint8_t*)stream->npc_memory+4096*56);buffers.capacity=4096;
     planes.near_depth=.1f;planes.far_depth=1000;
     projection.scale[0]=320;projection.scale[1]=240;projection.clamp=1;
-    lights.ambient[0]=40;lights.ambient[1]=50;lights.ambient[2]=60;
+    scene_model_light(stream,0,NULL,basis,position,0,&lights);
     status=rf_model_local_view(&stream->npc_view,position,basis,&view);if(status)return status;
     for(part=0;part<resource->part_count;part++){
         uint32_t li=resource->parts[part].first_lod;const rf_static_render_lod *lod;const rf_model_geometry *g;
@@ -25,7 +25,7 @@ static int scene_held_model_draw(scene_stream *stream,const rf_static_render_res
             if(draw->material>=materials->count)return RF_FORMAT;
             memcpy(&slot,materials->items[draw->material].record.bytes+0x10,4);
             if(slot>=textures)return RF_FORMAT;
-            status=scene_model_retain(stream,g,batch,NULL,0,&view,base+slot);
+            status=scene_model_retain(stream,g,batch,NULL,0,&view,base+slot,&lights);
             if(status==RF_OK){++*drawn;continue;}if(status!=RF_NOT_FOUND)return status;
             status=scene_model_scratch_prepare(&buffers,draw->vertices);if(status)return status;
             status=rf_model_geometry_render_static_batch(g,batch,&view,&lights,&attributes,NULL,&buffers);if(status)return status;

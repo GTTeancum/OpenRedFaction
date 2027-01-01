@@ -1,19 +1,27 @@
 // Retained rigid props/weapons: positions and UVs stay in GPU-accessible memory.
 // The constant layout matches skinned_vertex so mixed model draws share setup.
-struct Input { float3 position : POSITION; float2 texture : TEXCOORD0; };
+struct Input { float3 position : POSITION; float3 normal : NORMAL; float4 color : DIFFUSE; float2 texture : TEXCOORD0; };
 struct Output { float4 position : POSITION; float4 color : COLOR;
     float4 texture : TEXCOORD0; float4 lightmap : TEXCOORD1; float fog : FOG; };
 Output main(Input input, uniform float4 viewport : register(c95), uniform float4 view_x : register(c0),
     uniform float4 view_y : register(c1), uniform float4 view_z : register(c2),
     uniform float4 projection : register(c3), uniform float4 depth : register(c4),
-    uniform float4 tint : register(c5), uniform float4 depth_divisor : register(c7)) {
+    uniform float4 tint : register(c5), uniform float4 depth_divisor : register(c7),
+    uniform float4 light_x : register(c89), uniform float4 light_y : register(c90), uniform float4 light_z : register(c91),
+    uniform float4 color_r : register(c92), uniform float4 color_g : register(c93), uniform float4 color_b : register(c94)) {
     Output output;
     float4 p = float4(input.position, depth.z);
     float x = dot(p, view_x), y = dot(p, view_y), z = dot(p, view_z);
     float q = depth.z / z;
     output.position = float4(projection.z + x*q*projection.x,
         projection.w + y*q*projection.y, depth.x*(depth.z-depth.y*q)/(depth.z+depth_divisor.x*q), z);
-    output.color = tint;
+    float3 n = input.normal;
+    // 52fcf0: ambient plus three directional lights, no more than white. Props
+    // with a colour per vertex have no lights and depth_divisor.y set.
+    float4 amount = float4(max(dot(n, light_x.xyz), depth.w), max(dot(n, light_y.xyz), depth.w),
+        max(dot(n, light_z.xyz), depth.w), depth.z);
+    float3 lit = float3(dot(amount, color_r), dot(amount, color_g), dot(amount, color_b)) + input.color.xyz*depth_divisor.y;
+    output.color = float4(min(lit, depth.zzz)*tint.xyz, tint.w);
     output.texture = float4(input.texture, depth.w, depth.z);
     output.lightmap = float4(depth.www, depth.z);
     output.fog = z; // camera depth, for distance fog

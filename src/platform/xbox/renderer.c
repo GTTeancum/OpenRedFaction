@@ -944,6 +944,7 @@ static void renderer_flush(renderer_command_batch *batch)
 
 static int retained_model_prepare(const rf_model_geometry *,uint32_t,const float (*)[12],uint32_t,
     const rf_model_projection *,uint32_t,uint32_t);
+static void *retained_prop_light_memory(void *old,uint32_t bytes);
 static int retained_view_model_prepare(const rf_model_geometry *,uint32_t,const float (*)[12],uint32_t,
     const rf_model_projection *,uint32_t,uint32_t);
 static void retained_models_begin(void);
@@ -1112,7 +1113,8 @@ static int retained_world_prepare(const rf_scene_world_geometry *scene,const flo
  * where the retained model queue normally restarts; restart it here. */
 void rf_xbox_frame_skipped(void){retained_models_begin();}
 void rf_xbox_enable_retained_world(void){rf_scene_set_static_world_backend(retained_world_prepare);rf_scene_set_model_backend(retained_model_prepare);
-    rf_scene_set_view_model_backend(retained_view_model_prepare);retained_movers_enable();
+    rf_scene_set_view_model_backend(retained_view_model_prepare);rf_scene_set_prop_light_memory(retained_prop_light_memory);
+    retained_movers_enable();
     rf_scene_set_terrain_backend(retained_terrain_prepare);}
 static void vertex_program(const uint32_t *program,uint32_t words)
 {

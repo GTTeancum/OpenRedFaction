@@ -19,7 +19,7 @@ static int scene_turret_model_draw(scene_stream *stream,uint32_t index,
     buffers.vertices=(uint8_t(*)[40])((uint8_t*)stream->npc_memory+4096*56);buffers.capacity=4096;
     /* Same first-pass lighting/highest-LOD policy as existing static vehicles
      * and clutter; material textures and supplied object transform are authored. */
-    lights.ambient[0]=40;lights.ambient[1]=50;lights.ambient[2]=60;
+    scene_model_light(stream,0,basis,basis,position,0,&lights);
     planes.near_depth=.1f;planes.far_depth=1000;projection.scale[0]=320;projection.scale[1]=240;projection.clamp=1;
     for(part=0;part<r->part_count;part++) {
         uint32_t li=r->parts[part].first_lod;const rf_static_render_lod *lod;const rf_model_geometry *g;
@@ -30,7 +30,7 @@ static int scene_turret_model_draw(scene_stream *stream,uint32_t index,
             if(b->material>=owner->materials.count)return RF_FORMAT;
             memcpy(&slot,owner->materials.items[b->material].record.bytes+0x10,4);
             if(slot>=owner->textures)return RF_FORMAT;
-            status=scene_model_retain(stream,g,batch,NULL,0,&view,owner->base+slot);
+            status=scene_model_retain(stream,g,batch,NULL,0,&view,owner->base+slot,&lights);
             if(status==RF_OK){++count;continue;}if(status!=RF_NOT_FOUND)return status;
             status=scene_model_scratch_prepare(&buffers,b->vertices);if(status)return status;
             status=rf_model_geometry_render_static_batch(g,batch,&view,&lights,&attributes,NULL,&buffers);if(status)return status;

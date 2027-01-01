@@ -36,8 +36,8 @@ static uint32_t reg[0x2000/4],program[136*4],program_at,constant_at,constants_di
 static float constant[192][4],attribute[16][4];
 static uint32_t push_buffer[PBKIT_PUSHBUFFER_SIZE/4+4096];
 #define R(n) reg[(n)/4]
-#define SLOTS 6
-static const uint8_t slot_attribute[SLOTS]={0,1,3,4,9,10};
+#define SLOTS 7
+static const uint8_t slot_attribute[SLOTS]={0,1,3,4,9,10,2};
 typedef struct vertex {float a[SLOTS][4];} vertex;
 #define VERTEX_LIMIT 196608u
 static vertex *batch;static uint32_t batch_count,primitive;
@@ -63,7 +63,7 @@ static const uint32_t code_skinned[]={
 };
 static const char shader_head[]=
 "float4 viewport:register(c95);float4 target:register(c100);\n"
-"struct I{float4 p:POSITION;float4 w:BLENDWEIGHT;float4 c:COLOR0;float4 f:COLOR1;float4 t:TEXCOORD0;float4 l:TEXCOORD1;};\n"
+"struct I{float4 p:POSITION;float4 w:BLENDWEIGHT;float4 c:COLOR0;float4 f:COLOR1;float4 t:TEXCOORD0;float4 l:TEXCOORD1;float4 n:NORMAL;};\n"
 "struct O{float4 p:POSITION;float4 c:COLOR0;float4 f:COLOR1;float4 t:TEXCOORD0;float4 l:TEXCOORD1;float fog:TEXCOORD2;};\n"
 /* Console output is a screen position with camera depth in w. Direct3D 9
  * samples a pixel at its corner, the NV2A at its centre: hence the half. */
@@ -84,13 +84,16 @@ static const char shader_world[]=
 #define SHADER_MODEL_TAIL \
 " float x=dot(p,vx),y=dot(p,vy),z=dot(p,vz),q=dp.z/z;\n" \
 " o.p=float4(proj.z+x*q*proj.x,proj.w+y*q*proj.y,dp.x*(dp.z-dp.y*q)/(dp.z+div.x*q),z);\n" \
-" o.c=tint;o.f=0;o.fog=z;o.t=float4(i.t.xy,dp.w,dp.z);o.l=float4(dp.www,dp.z);return finish(o);}"
+" float4 a=float4(max(dot(n,lx.xyz),0),max(dot(n,ly.xyz),0),max(dot(n,lz.xyz),0),1);\n" \
+" o.c=float4(min(float3(dot(a,cr),dot(a,cg),dot(a,cb))+i.c.rgb*div.y,1)*tint.rgb,tint.a);o.f=0;o.fog=z;o.t=float4(i.t.xy,dp.w,dp.z);o.l=float4(dp.www,dp.z);return finish(o);}"
 #define SHADER_MODEL_HEAD \
-"float4 vx:register(c0);float4 vy:register(c1);float4 vz:register(c2);float4 proj:register(c3);float4 dp:register(c4);float4 tint:register(c5);float4 div:register(c7);\n"
-static const char shader_rigid[]=SHADER_MODEL_HEAD "O main(I i){O o;float4 p=float4(i.p.xyz,dp.z);\n" SHADER_MODEL_TAIL;
-static const char shader_skinned[]=SHADER_MODEL_HEAD "float4 b[84]:register(c8);\n"
+"float4 vx:register(c0);float4 vy:register(c1);float4 vz:register(c2);float4 proj:register(c3);float4 dp:register(c4);float4 tint:register(c5);float4 div:register(c7);\n" \
+"float4 lx:register(c89);float4 ly:register(c90);float4 lz:register(c91);float4 cr:register(c92);float4 cg:register(c93);float4 cb:register(c94);\n"
+static const char shader_rigid[]=SHADER_MODEL_HEAD "O main(I i){O o;float4 p=float4(i.p.xyz,dp.z);float3 n=i.n.xyz;\n" SHADER_MODEL_TAIL;
+static const char shader_skinned[]=SHADER_MODEL_HEAD "float4 b[81]:register(c8);\n"
 "float3 bone(float4 p,float n){return float3(dot(p,b[(int)n]),dot(p,b[(int)n+1]),dot(p,b[(int)n+2]));}\n"
 "O main(I i){O o;float4 p=float4(i.p.xyz,dp.z);\n"
+" float4 m=float4(i.n.xyz,dp.z);float3 n=normalize(bone(m,i.l.x)*i.w.x+bone(m,i.l.y)*i.w.y+bone(m,i.l.z)*i.w.z+bone(m,i.l.w)*i.w.w);\n"
 " p=float4(bone(p,i.l.x)*i.w.x+bone(p,i.l.y)*i.w.y+bone(p,i.l.z)*i.w.z+bone(p,i.l.w)*i.w.w,dp.z);\n" SHADER_MODEL_TAIL;
 static struct {const uint32_t *code;uint32_t bytes;const char *name,*source;IDirect3DVertexShader9 *shader;} programs[]={
     {code_preview,sizeof(code_preview),"preview",shader_preview,NULL},{code_particle,sizeof(code_particle),"particle",shader_particle,NULL},
@@ -342,13 +345,14 @@ static void draw_flush(void)
     stream_at+=batch_count;batch_count=0;
 }
 /* Array formats decoded once per begin; memory is read as the chip would. */
-static struct {const unsigned char *base;uint32_t stride,size;} arrays[SLOTS];
+static struct {const unsigned char *base;uint32_t stride,size,type;} arrays[SLOTS];
 static void arrays_open(void)
 {
     uint32_t i;
     for(i=0;i<SLOTS;i++) {
         uint32_t f=reg[NV097_SET_VERTEX_DATA_ARRAY_FORMAT/4+slot_attribute[i]];
-        arrays[i].size=(f&15)==NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F?f>>4&15:0;if(arrays[i].size>4)arrays[i].size=0;
+        arrays[i].type=f&15;arrays[i].size=arrays[i].type==NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F || arrays[i].type==NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_CMP ||
+            arrays[i].type==NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_UB_D3D?f>>4&15:0;if(arrays[i].size>4)arrays[i].size=0;
         arrays[i].stride=f>>8;arrays[i].base=(const unsigned char *)(HOST_MEMORY_BASE|(reg[NV097_SET_VERTEX_DATA_ARRAY_OFFSET/4+slot_attribute[i]]&0x03ffffffu));
     }
 }
@@ -362,6 +366,15 @@ static void vertex_array(uint32_t index)
     vertex *v=vertex_next();uint32_t i;
     for(i=0;i<SLOTS;i++) {
         if(!arrays[i].size){memcpy(v->a[i],attribute[slot_attribute[i]],16);continue;}
+        if(arrays[i].type!=NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F) {
+            uint32_t word;memcpy(&word,arrays[i].base+index*arrays[i].stride,4);v->a[i][3]=1;
+            if(arrays[i].type==NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_CMP) { /* 11/11/10 signed */
+                v->a[i][0]=(float)((int32_t)(word<<21)>>21)/1023.f;v->a[i][1]=(float)((int32_t)(word<<10)>>21)/1023.f;v->a[i][2]=(float)((int32_t)word>>22)/511.f;
+            } else { /* 0xAARRGGBB */
+                v->a[i][0]=(float)(word>>16&255u)/255.f;v->a[i][1]=(float)(word>>8&255u)/255.f;v->a[i][2]=(float)(word&255u)/255.f;v->a[i][3]=(float)(word>>24)/255.f;
+            }
+            continue;
+        }
         v->a[i][1]=v->a[i][2]=0;v->a[i][3]=1;memcpy(v->a[i],arrays[i].base+index*arrays[i].stride,arrays[i].size*4);
     }
 }
@@ -558,7 +571,8 @@ static int device_create(void)
     D3DPRESENT_PARAMETERS p={0};HRESULT h;uint32_t i;D3DADAPTER_IDENTIFIER9 id;
     static const D3DVERTEXELEMENT9 layout[]={{0,0,D3DDECLTYPE_FLOAT4,0,D3DDECLUSAGE_POSITION,0},{0,16,D3DDECLTYPE_FLOAT4,0,D3DDECLUSAGE_BLENDWEIGHT,0},
         {0,32,D3DDECLTYPE_FLOAT4,0,D3DDECLUSAGE_COLOR,0},{0,48,D3DDECLTYPE_FLOAT4,0,D3DDECLUSAGE_COLOR,1},
-        {0,64,D3DDECLTYPE_FLOAT4,0,D3DDECLUSAGE_TEXCOORD,0},{0,80,D3DDECLTYPE_FLOAT4,0,D3DDECLUSAGE_TEXCOORD,1},D3DDECL_END()};
+        {0,64,D3DDECLTYPE_FLOAT4,0,D3DDECLUSAGE_TEXCOORD,0},{0,80,D3DDECLTYPE_FLOAT4,0,D3DDECLUSAGE_TEXCOORD,1},
+        {0,96,D3DDECLTYPE_FLOAT4,0,D3DDECLUSAGE_NORMAL,0},D3DDECL_END()};
     d3d=Direct3DCreate9(D3D_SDK_VERSION);if(!d3d)return 0;
     /* A hidden plain window owns the device; the picture goes to the game window. */
     back_width=(UINT)GetSystemMetrics(SM_CXVIRTUALSCREEN);back_height=(UINT)GetSystemMetrics(SM_CYVIRTUALSCREEN);

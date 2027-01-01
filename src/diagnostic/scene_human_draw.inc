@@ -146,12 +146,14 @@ static int scene_human_draw(scene_stream *stream)
     c.buffers.cache=stream->npc_memory;c.buffers.clip=(float(*)[3])((uint8_t*)stream->npc_memory+4096*32);
     c.buffers.second=(float(*)[3])((uint8_t*)stream->npc_memory+4096*44);
     c.buffers.vertices=(uint8_t(*)[40])((uint8_t*)stream->npc_memory+4096*56);c.buffers.capacity=4096;
-    c.attributes=(rf_model_render_output){1,{255,255,255},255,1,1};c.lights.ambient[0]=40;c.lights.ambient[1]=50;c.lights.ambient[2]=60;
+    c.attributes=(rf_model_render_output){1,{255,255,255},255,1,1};
     c.planes.near_depth=.1f;c.planes.far_depth=1000;c.projection.scale[0]=320;c.projection.scale[1]=240;c.projection.clamp=1;
     memset(prepared,0,sizeof(prepared));memset(generations,0,sizeof(generations));
     status=rf_model_prepare_skinning((const float (*)[12])h->model->stored,pose->matrices,pose->bone_count,
         (uint16_t)pose->playback->generation,prepared,generations,50);if(status)return status;
     status=rf_model_local_view(&stream->npc_view,body->state.position,body->state.orientation,&view);if(status)return status;
+    c.light_color=scene_player_light(stream,rf_scene_player_context[0]&1u?0:1,&body->state);c.facing=body->state.orientation;
+    scene_model_light(stream,c.light_color,c.facing,c.facing,body->state.position,0,&c.lights);
     for(lod=0;lod<h->model->file.lod_count;++lod) {
         const rf_model_geometry *geometry=h->model->lods+lod;uint32_t previous;
         for(previous=0;previous<lod;++previous)if(h->model->file.lods[previous].section_index==h->model->file.lods[lod].section_index)break;
@@ -160,7 +162,7 @@ static int scene_human_draw(scene_stream *stream)
             uint32_t start=stream->mesh->count,emitted,slot,material=geometry->batches[batch].material;
             if(material==UINT32_MAX)continue;if(material>=h->materials->count)return RF_FORMAT;
             memcpy(&slot,h->materials->items[material].record.bytes+0x10,4);if(slot>=h->textures)return RF_FORMAT;
-            status=scene_model_retain(stream,geometry,batch,(const float (*)[12])prepared,pose->bone_count,&view,h->base+slot);
+            status=scene_model_retain(stream,geometry,batch,(const float (*)[12])prepared,pose->bone_count,&view,h->base+slot,&c.lights);
             if(status==RF_OK)continue;
             if(status!=RF_NOT_FOUND)return status;
             status=scene_model_scratch_prepare(&c.buffers,geometry->batches[batch].vertices);if(status)return status;

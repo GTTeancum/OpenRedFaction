@@ -1183,6 +1183,7 @@ static void scene_blood_corpse(uint32_t,const float *,const float *,uint32_t); /
 static void scene_blood_carve(const float *,float); /* 42e560 */
 static void scene_blood_tick(void);
 static void scene_decals_lightmaps(const rf_lightmaps *);
+static const rf_lightmaps *scene_floor_lightmaps; /* scene_model_light.inc: the live lightmaps, renderer-owned. */
 static uint32_t scene_explosion_carved; /* the last explosion opened a crater, which has its own burn */
 /* scene_muzzle_flash.inc: flashes at the barrels of accepted shots. */
 static void scene_piece_shot(const scene_stream *,uint32_t,int32_t,uint32_t); /* scene_pieces.inc: thrown pieces */
@@ -1298,7 +1299,7 @@ static void scene_terrain_dirty(scene_stream *s,uint32_t x,uint32_t y,uint32_t w
 }
 int rf_scene_prepare_lightmaps(rf_lightmaps *maps)
 {
-    scene_stream *s=particle_draw_stream;rf_image *images;scene_decals_lightmaps(maps);
+    scene_stream *s=particle_draw_stream;rf_image *images;scene_decals_lightmaps(maps);scene_floor_lightmaps=maps;
     if(!s || !s->terrain || s->terrain_atlas_registered)return RF_OK;
     if(!maps || !maps->images || maps->count>=256)return RF_RANGE;
     if(s->terrain_checkpoint_loaded==2 && maps->count!=s->terrain_atlas_index)return RF_FORMAT;
@@ -1313,7 +1314,7 @@ int rf_scene_prepare_lightmaps(rf_lightmaps *maps)
 int rf_scene_update_lightmaps(rf_lightmaps *maps)
 {
     scene_stream *stream=particle_draw_stream;uint32_t i,j,count,*ids;rf_vfx_light_source *sources;int status=RF_OK;
-    scene_decals_lightmaps(maps);
+    scene_decals_lightmaps(maps);scene_floor_lightmaps=maps;
     if(stream && stream->terrain_atlas_pending) {
         uint32_t x,y;
         if(!maps || !stream->terrain_atlas_registered || stream->terrain_atlas_index>=maps->count)return RF_RANGE;
@@ -5598,6 +5599,8 @@ typedef struct campaign_single_fire_request {
 #include "scene_pursuit_delay_receipt.inc"
 #include "scene_crouch_fire_action.inc"
 enum {SCENE_MOVE_ORIGIN_NONE=0,SCENE_MOVE_ORIGIN_EVENT=1,SCENE_MOVE_ORIGIN_ACTOR_DEFAULT=2};
+/* scene_model_light.inc: colour of the floor a character stands on (object 1474). */
+typedef struct scene_floor_light {uint32_t color,sampled,face;float at[3],point[3];} scene_floor_light;
 typedef struct campaign_npc_body {
     rf_physics_body body;rf_physics_support_contact support;scene_piece_support piece_support;
     /* Interval-local guard against relocation in controller event callbacks. */
@@ -5688,6 +5691,7 @@ static void scene_crouch_body_retired(campaign_npc_body *o)
     memset(&o->crouch,0,sizeof(o->crouch));o->unholster.stance_7bc=0;o->stance_clock_7b4=0;
     o->view.flags_810&=~0x400u;o->damage.effects.flags_810&=~0x400u;
 }
+static scene_floor_light *scene_npc_lights; /* One per NPC body. */
 static campaign_npc_body *campaign_npc_bodies;
 static int scene_npc_speech_remove_owned(uint32_t index);
 
@@ -5955,7 +5959,7 @@ static void campaign_live_corpse_create(uint32_t slot)
     source.object_flags=actor->object_flags;source.flags_810=actor->view.flags_810;
     source.flags_814=2u|(actor->damage.effects.flags_814&8u);source.motion_a44=-1;source.emitter_kind=-1;
     source.weapon=actor->view.weapons[0];source.attachment_index=UINT32_MAX;
-    source.word_1fc=actor->collision_material;source.physics_radius=actor->model_radius_78;
+    source.word_1fc=actor->collision_material;source.word_2d8=scene_npc_lights?scene_npc_lights[actor-campaign_npc_bodies].color:0;source.physics_radius=actor->model_radius_78;
     source.spheres=actor->body.spheres.items;source.sphere_count=actor->body.spheres.count;
     status=rf_scene_corpse_class_source(cls,&source);
     if(status || source.model_kind!=2 || (source.replacement_model && source.replacement_model[0])) {
@@ -6286,7 +6290,7 @@ static void campaign_npc_bodies_close(void)
     scene_burning_release_all();
     scene_npc_shields_close();
     free(scene_npc_chatter);scene_npc_chatter=NULL;
-    free(campaign_npc_bodies);campaign_npc_bodies=NULL;campaign_npc_body_count=0;
+    free(campaign_npc_bodies);campaign_npc_bodies=NULL;campaign_npc_body_count=0;free(scene_npc_lights);scene_npc_lights=NULL;
     scene_pursuit_execution_active=0;scene_pursuit_execution_fault=0;
     scene_tactical_cursor=0;scene_tactical_service_frame=UINT32_MAX;
     scene_alarm_runner_reset();
@@ -6987,7 +6991,9 @@ static int campaign_npc_bodies_open(const char *tables_path,const rf_geometry_co
     memset(rf_scene_npc_eyes,0,sizeof(rf_scene_npc_eyes));
     memset(rf_scene_npc_unholster,0,sizeof(rf_scene_npc_unholster));rf_scene_npc_unholster[3]=2166136261u;
     rf_scene_npc_eyes[1]=campaign_poses.count*12+campaign_seeds.class_count*sizeof(*campaign_npc_eyes);
-    campaign_npc_body_count=campaign_poses.count;memset(rf_scene_npc_bodies,0,sizeof(rf_scene_npc_bodies));
+    campaign_npc_body_count=campaign_poses.count;free(scene_npc_lights);
+    scene_npc_lights=calloc(campaign_poses.count?campaign_poses.count:1,sizeof(*scene_npc_lights)); /* Without it they use the ambient light. */
+   memset(rf_scene_npc_bodies,0,sizeof(rf_scene_npc_bodies));
     memset(rf_scene_npc_inventory_owners,0,sizeof(rf_scene_npc_inventory_owners));
     memset(rf_scene_npc_startup_weapons,0,sizeof(rf_scene_npc_startup_weapons));rf_scene_npc_startup_weapons[3]=2166136261u;
     rf_scene_npc_inventory_owners[1]=campaign_npc_body_count*(sizeof(rf_weapon_inventory)+sizeof(rf_entity_motion_selection)+sizeof(rf_weapon_reset_state));
@@ -22625,21 +22631,35 @@ static int scene_model_scratch_prepare(rf_model_render_buffers *buffers,uint32_t
     if(buffers->second)memset(buffers->second,0xa5,vertices*sizeof(*buffers->second));
     memset(buffers->vertices,0xa5,vertices*sizeof(*buffers->vertices));return RF_OK;
 }
+#include "scene_model_light.inc"
+#include "scene_prop_light.inc"
+rf_scene_model_shade rf_scene_model_shading;
 static int scene_model_retain(scene_stream *stream,const rf_model_geometry *geometry,uint32_t batch,
-    const float (*matrices)[12],uint32_t bones,const rf_model_projection *view,uint32_t material)
+    const float (*matrices)[12],uint32_t bones,const rf_model_projection *view,uint32_t material,const rf_model_lighting *lights)
 {
+    int status;
     /* Missing textures keep the CPU ambient-color fallback. */
     if(!model_backend || material>=stream->materials->count || !stream->materials->items[material].image.rgba)return RF_NOT_FOUND;
-    return model_backend(geometry,batch,matrices,bones,view,material,stream->mesh->count);
+    rf_scene_model_shading.lights=lights;
+    status=model_backend(geometry,batch,matrices,bones,view,material,stream->mesh->count);
+    rf_scene_model_shading.lights=NULL;return status;
 }
-/* View-model variant: the CPU fallback emits ambient-free white vertices
- * (preview_model_emit colour 1, lightmap UINT32_MAX), the same constant-white
- * result the retained combiner produces, so only depth/scope differ. */
-static int scene_view_model_retain(scene_stream *stream,const rf_model_geometry *geometry,uint32_t batch,
-    const float (*matrices)[12],uint32_t bones,const rf_model_projection *view,uint32_t material)
+static int scene_prop_retain(scene_stream *stream,const rf_model_geometry *geometry,uint32_t batch,const rf_model_projection *view,
+    uint32_t material,const rf_model_lighting *lights,const uint32_t *corners)
 {
+    int status;rf_scene_model_shading.corners=corners;
+    status=scene_model_retain(stream,geometry,batch,NULL,0,view,material,lights);
+    rf_scene_model_shading.corners=NULL;return status;
+}
+/* View-model variant: only depth and scope differ. */
+static int scene_view_model_retain(scene_stream *stream,const rf_model_geometry *geometry,uint32_t batch,
+    const float (*matrices)[12],uint32_t bones,const rf_model_projection *view,uint32_t material,const rf_model_lighting *lights)
+{
+    int status;
     if(!view_model_backend || material>=stream->materials->count || !stream->materials->items[material].image.rgba)return RF_NOT_FOUND;
-    return view_model_backend(geometry,batch,bones?matrices:NULL,bones,view,material,stream->mesh->count);
+    rf_scene_model_shading.lights=lights;
+    status=view_model_backend(geometry,batch,bones?matrices:NULL,bones,view,material,stream->mesh->count);
+    rf_scene_model_shading.lights=NULL;return status;
 }
 #include "scene_monitor_render.inc"
 #include "scene_weapon_ir_screen.inc"
@@ -22708,7 +22728,7 @@ static int scene_npc_render_family(void *context,uint32_t kind)
             if(material==UINT32_MAX)continue;if(material>=last-first)return RF_FORMAT;
             memcpy(&slot,campaign_npc_materials.materials.items[first+material].record.bytes+0x10,4);
             if(slot>=stream->npc_textures)return RF_FORMAT;
-            status=scene_model_retain(stream,geometry,batch,prepared,pose->bone_count,&view,stream->npc_base+slot);
+            status=scene_model_retain(stream,geometry,batch,prepared,pose->bone_count,&view,stream->npc_base+slot,c->lights);
             if(status==RF_OK){retained=1;continue;}
             if(status!=RF_NOT_FOUND)return status;
             rf_scene_npc_draw_detail[1]=lod;rf_scene_npc_draw_detail[2]=batch;rf_scene_npc_draw_detail[3]=1;
@@ -22741,7 +22761,6 @@ static int scene_npc_draw(scene_stream *stream,uint32_t frame)
     buffers.vertices=(uint8_t(*)[40])((uint8_t*)stream->npc_memory+4096*56);buffers.capacity=4096;
     planes.near_depth=.1f;planes.far_depth=1000;
     projection.scale[0]=320;projection.scale[1]=240;projection.clamp=1;
-    lights.ambient[0]=40;lights.ambient[1]=50;lights.ambient[2]=60;
     for(actor=0;actor<campaign_poses.count;++actor) {
         rf_entity_pose *pose;const campaign_model_owner *owner=campaign_model_owners+actor;
         campaign_npc_body *body;uint32_t before;
@@ -22757,6 +22776,7 @@ static int scene_npc_draw(scene_stream *stream,uint32_t frame)
         if(actor>=campaign_npc_body_count || !campaign_npc_bodies[actor].registration.view)return RF_RANGE;
         body=campaign_npc_bodies+actor;context.pose=pose;before=body->object_flags;
         ++rf_scene_npc_render_dispatch[1];
+        scene_model_light(stream,scene_npc_light(stream,body),owner->basis,owner->basis,owner->position,0,&lights);
         status=rf_object_render_dispatch(&body->object_flags,0,actor+1,&backend);
         body->view.flags_7c=body->object_flags;
         if(status){++rf_scene_npc_render_dispatch[5];return status;}
@@ -22778,6 +22798,7 @@ static int scene_npc_draw(scene_stream *stream,uint32_t frame)
         if(!pose || !campaign_model_owners[slot].owned)return RF_RANGE;
         context=(scene_npc_render_context){stream,slot,pose,&buffers,&lights,&attributes,&planes,&projection};
         rf_scene_npc_draw_detail[0]=slot;
+        scene_model_light(stream,corpse->word_2d8,campaign_model_owners[slot].basis,campaign_model_owners[slot].basis,campaign_model_owners[slot].position,0,&lights);
         status=scene_corpse_lifecycle_draw(&context,corpse);if(status)return status;
         ++rf_scene_live_corpses[2];rf_scene_live_corpses[3]+=rf_scene_npc_draw[1]-before;
     }
@@ -22812,6 +22833,7 @@ static int scene_clutter_render_family(void *context,uint32_t kind)
     const rf_clutter_base_owner *owner=campaign_clutter_bodies[i];
     const rf_static_render_resource *resource;rf_model_projection view;
     uint32_t model=campaign_clutter_model_slots[i],first,last,part,batch,k,retained=0,start_actor=stream->mesh->count;int status;
+    const uint32_t *corners=scene_prop_light_clutter(i),*shade;
     if(kind!=4)return RF_RANGE;
     resource=&campaign_clutter_models[model].resource;
     if(campaign_clutter_appearance_slots[i]>=rf_scene_clutter_skins[0])return RF_FORMAT;
@@ -22827,17 +22849,19 @@ static int scene_clutter_render_family(void *context,uint32_t kind)
         for(batch=0;batch<geometry->batch_count;++batch) {
             const rf_model_draw_batch *draw=geometry->batches+batch;
             uint32_t start=stream->mesh->count,emitted,slot,material;
+            shade=corners;if(corners)corners+=draw->triangles*3;
             if(draw->material==UINT32_MAX)continue;if(draw->material>=last-first)return RF_FORMAT;
             memcpy(&slot,campaign_clutter_materials.items[first+draw->material].record.bytes+0x10,4);
             if(slot>=stream->clutter_textures)return RF_FORMAT;
             material=scene_monitor_material(stream,i,campaign_clutter_materials.items[first+draw->material].record.bytes,stream->clutter_base+slot);
-            status=scene_model_retain(stream,geometry,batch,NULL,0,&view,material);
+            status=scene_prop_retain(stream,geometry,batch,&view,material,c->lights,shade);
             if(status==RF_OK){retained=1;++rf_scene_clutter_draw[5];continue;}
             if(status!=RF_NOT_FOUND)return status;
             status=scene_model_scratch_prepare(c->buffers,geometry->batches[batch].vertices);if(status)return status;
-            status=rf_model_geometry_render_static_batch(geometry,batch,&view,c->lights,c->attributes,NULL,c->buffers);if(status)return status;
+            {const uint8_t (*colors)[3]=scene_prop_light_vertices(geometry,batch,shade);
+            status=rf_model_geometry_render_static_batch(geometry,batch,&view,c->lights,c->attributes,colors,c->buffers);if(status)return status;
             status=rf_preview_static_model_emit(geometry,batch,c->buffers,stream->npc_indices,stream->npc_pool,&view,c->planes,c->projection,
-                c->attributes,stream->mesh,stream->capacity,&emitted,lod->planes+draw->first_triangle,NULL);if(status)return status;
+                c->attributes,stream->mesh,stream->capacity,&emitted,lod->planes+draw->first_triangle,colors);if(status)return status;}
             for(k=start;k<stream->mesh->count;++k)stream->mesh->vertices[k].material=material;
             if(emitted)++rf_scene_clutter_draw[5];
         }
@@ -22854,12 +22878,12 @@ static int scene_clutter_draw(scene_stream *stream,uint32_t frame)
     memset(rf_scene_clutter_draw,0,sizeof(rf_scene_clutter_draw));rf_scene_clutter_draw[0]=frame+1;
     if(!frame){memset(rf_scene_clutter_render_dispatch,0,sizeof(rf_scene_clutter_render_dispatch));rf_scene_clutter_render_dispatch[4]=2166136261u;}
     ++rf_scene_clutter_render_dispatch[0];
+    if(!scene_prop_lights.built)scene_prop_lights_build(stream);
     if(!stream->npc_memory || !campaign_clutter_bodies)return RF_OK;
     buffers.cache=stream->npc_memory;buffers.clip=(float(*)[3])((uint8_t*)stream->npc_memory+4096*32);
     buffers.second=NULL;buffers.vertices=(uint8_t(*)[40])((uint8_t*)stream->npc_memory+4096*56);buffers.capacity=4096;
     planes.near_depth=.1f;planes.far_depth=1000;
     projection.scale[0]=320;projection.scale[1]=240;projection.clamp=1;
-    lights.ambient[0]=40;lights.ambient[1]=50;lights.ambient[2]=60;
     for(i=0;i<campaign_clutter_records.count;++i) {
         rf_clutter_base_owner *owner=campaign_clutter_bodies[i];
         uint32_t model=campaign_clutter_model_slots[i],room,before;
@@ -22880,6 +22904,7 @@ static int scene_clutter_draw(scene_stream *stream,uint32_t frame)
                !rf_visibility_sphere_reject(&stream->particle_camera.frustum,owner->state.position,radius,&rejected) && rejected){
                 ++rf_scene_clutter_draw[6];continue;}
         }
+        scene_model_light(stream,0,NULL,owner->matrix,owner->state.position,0,&lights);
         before=owner->state.flags;++rf_scene_clutter_render_dispatch[1];
         status=rf_object_render_dispatch(&owner->state.flags,4,i+1,&backend);
         if(status){++rf_scene_clutter_render_dispatch[5];return status;}
@@ -22898,6 +22923,8 @@ typedef struct scene_weapon_context {
     rf_model_lighting lights;rf_model_render_output attributes;
     rf_model_clip_planes planes;rf_model_clip_projection projection;
     uint32_t fade; /* 0 opaque, else alpha 1-255 (vertex-lit faded draw) */
+    uint32_t light_color;const float *facing; /* A held weapon takes its holder's light (4221b0). */
+    const uint32_t *corners; /* An item's own colours (459009). */
 } scene_weapon_context;
 static int scene_weapon_place(void *context,int32_t hand,rf_weapon_hand_placement *pose)
 {
@@ -22907,32 +22934,34 @@ static int scene_weapon_place(void *context,int32_t hand,rf_weapon_hand_placemen
 static int scene_weapon_submit(void *context,uint32_t model,const rf_weapon_hand_placement *pose,const uint32_t draw_state[20])
 {
     scene_weapon_context *c=context;scene_stream *stream=c->stream;const rf_static_render_resource *r;
-    rf_model_projection view;uint32_t part,batch,k,first;int status;
+    rf_model_projection view;uint32_t part,batch,k,first;const uint32_t *corners=c->corners,*shade;int status;
     if(!(draw_state[0]&0x80) || (!c->resource&&(!model||model>campaign_weapon_models.count)))return RF_RANGE;
     r=c->resource?&c->resource->model:&campaign_weapon_models.items[model-1].render;first=c->resource?0:campaign_weapon_material_offsets[model-1];
     status=rf_model_local_view(&stream->npc_view,pose->position,pose->basis,&view);if(status){fprintf(stderr,"WORLD_WEAPON_DRAW_ERROR line%d status%d count%u cap%u\n",__LINE__,status,stream->mesh->count,stream->capacity);return status;}
     if(!c->pickup)++rf_scene_weapon_draw[2];
-    /* Shared diagnostic lighting/highest LOD policy; original material-state
-     * lighting and distance LOD are still required for final visual parity. */
+    scene_model_light(stream,c->light_color,c->facing,pose->basis,pose->position,0,&c->lights);
+    /* Highest LOD policy; distance LOD is still required for final parity. */
     for(part=0;part<r->part_count;++part) {
         uint32_t li=r->parts[part].first_lod;const rf_static_render_lod *lod;const rf_model_geometry *g;
         if(li>=r->lod_count)return RF_FORMAT;lod=r->lods+li;g=&lod->geometry;
         for(batch=0;batch<g->batch_count;++batch) {
             const rf_model_draw_batch *b=g->batches+batch;uint32_t slot,start=stream->mesh->count,emitted;
+            shade=corners;if(corners)corners+=b->triangles*3;
             if(b->material==UINT32_MAX)continue;if(b->material>=r->material_count)return RF_FORMAT;
             memcpy(&slot,(c->resource?c->resource->materials.items:campaign_weapon_materials.items)[first+b->material].record.bytes+0x10,4);
             if(slot>=(c->resource?c->resource->textures:stream->weapon_textures))return RF_FORMAT;
             /* A fading drop takes the emitted path (retained draws are opaque). */
-            status=c->fade?RF_NOT_FOUND:scene_model_retain(stream,g,batch,NULL,0,&view,(c->resource?c->resource->base:stream->weapon_base)+slot);
+            status=c->fade?RF_NOT_FOUND:scene_prop_retain(stream,g,batch,&view,(c->resource?c->resource->base:stream->weapon_base)+slot,&c->lights,shade);
             if(status==RF_OK)continue;
             if(status!=RF_NOT_FOUND)return status;
             status=scene_model_scratch_prepare(&c->buffers,b->vertices);if(status){fprintf(stderr,"WORLD_WEAPON_DRAW_ERROR line%d status%d count%u cap%u\n",__LINE__,status,stream->mesh->count,stream->capacity);return status;}
-            status=rf_model_geometry_render_static_batch(g,batch,&view,&c->lights,&c->attributes,NULL,&c->buffers);if(status){fprintf(stderr,"WORLD_WEAPON_DRAW_ERROR line%d status%d count%u cap%u\n",__LINE__,status,stream->mesh->count,stream->capacity);return status;}
+            {const uint8_t (*colors)[3]=scene_prop_light_vertices(g,batch,shade);
+            status=rf_model_geometry_render_static_batch(g,batch,&view,&c->lights,&c->attributes,colors,&c->buffers);if(status){fprintf(stderr,"WORLD_WEAPON_DRAW_ERROR line%d status%d count%u cap%u\n",__LINE__,status,stream->mesh->count,stream->capacity);return status;}
             status=rf_preview_static_model_emit(g,batch,&c->buffers,stream->npc_indices,stream->npc_pool,&view,&c->planes,&c->projection,
-                &c->attributes,stream->mesh,stream->capacity,&emitted,lod->planes+b->first_triangle,NULL);if(status){fprintf(stderr,"WORLD_WEAPON_DRAW_ERROR line%d status%d count%u cap%u\n",__LINE__,status,stream->mesh->count,stream->capacity);return status;}
+                &c->attributes,stream->mesh,stream->capacity,&emitted,lod->planes+b->first_triangle,colors);if(status){fprintf(stderr,"WORLD_WEAPON_DRAW_ERROR line%d status%d count%u cap%u\n",__LINE__,status,stream->mesh->count,stream->capacity);return status;}}
             for(k=start;k<stream->mesh->count;++k){
                 stream->mesh->vertices[k].material=(c->resource?c->resource->base:stream->weapon_base)+slot;
-                if(c->fade && stream->mesh->vertices[k].lightmap==UINT32_MAX)stream->mesh->vertices[k].lightmap=RF_PREVIEW_FADE_TAG|c->fade; /* model faces: no lightmap */
+                if(c->fade && stream->mesh->vertices[k].lightmap==RF_PREVIEW_VERTEX_LIT)stream->mesh->vertices[k].lightmap=RF_PREVIEW_FADE_TAG|c->fade; /* model faces: no lightmap */
             }
         }
     }
@@ -22996,7 +23025,6 @@ static int scene_grenades_draw(scene_stream *stream)
     c.buffers.cache=stream->npc_memory;c.buffers.clip=(float(*)[3])((uint8_t*)stream->npc_memory+4096*32);
     c.buffers.vertices=(uint8_t(*)[40])((uint8_t*)stream->npc_memory+4096*56);c.buffers.capacity=4096;
     c.attributes=(rf_model_render_output){1,{255,255,255},255,1,1};
-    c.lights.ambient[0]=40;c.lights.ambient[1]=50;c.lights.ambient[2]=60;
     c.planes.near_depth=.1f;c.planes.far_depth=1000;c.projection.scale[0]=320;c.projection.scale[1]=240;c.projection.clamp=1;
     for(i=0;i<SCENE_GRENADE_CAPACITY;i++)if(scene_grenades[i].flight.lifecycle.active){
         rf_weapon_hand_placement pose={0};memcpy(pose.position,scene_grenades[i].flight.position,12);
@@ -23325,7 +23353,7 @@ static int scene_player_weapon_draw(scene_stream *stream,uint32_t frame)
     buffers.cache=stream->npc_memory;buffers.clip=(float(*)[3])((uint8_t*)stream->npc_memory+4096*32);
     buffers.second=(float(*)[3])((uint8_t*)stream->npc_memory+4096*44);
     buffers.vertices=(uint8_t(*)[40])((uint8_t*)stream->npc_memory+4096*56);buffers.capacity=4096;
-    lights.ambient[0]=lights.ambient[1]=lights.ambient[2]=180;
+    scene_view_weapon_light(stream,&lights);
     start=stream->mesh->count;
     for(batch=0;batch<w->geometry.batch_count;batch++) {
         uint32_t material=w->geometry.batches[batch].material,slot,first=stream->mesh->count,emitted;
@@ -23335,7 +23363,7 @@ static int scene_player_weapon_draw(scene_stream *stream,uint32_t frame)
         if(slot>=stream->player_weapon_textures[view_slot]){status=RF_FORMAT;goto done;}
         /* GPU skinning replaces CPU skin/clip/emit of the whole batch. */
         status=scene_view_model_retain(stream,&w->geometry,batch,(const float (*)[12])w->prepared,w->bone_count,&view,
-            stream->player_weapon_base[view_slot]+slot);
+            stream->player_weapon_base[view_slot]+slot,&lights);
         if(status==RF_OK){++rf_scene_player_weapon_view[14];++rf_scene_player_weapon[7];continue;}
         if(status!=RF_NOT_FOUND)goto done;
         status=scene_model_scratch_prepare(&buffers,w->geometry.batches[batch].vertices);if(status)goto done;
@@ -23366,7 +23394,7 @@ static int scene_weapon_draw(scene_stream *stream,uint32_t frame)
     if(!stream->npc_memory)return RF_OK;c.stream=stream;
     c.buffers.cache=stream->npc_memory;c.buffers.clip=(float(*)[3])((uint8_t*)stream->npc_memory+4096*32);
     c.buffers.vertices=(uint8_t(*)[40])((uint8_t*)stream->npc_memory+4096*56);c.buffers.capacity=4096;
-    c.attributes=(rf_model_render_output){1,{255,255,255},255,1,1};c.lights.ambient[0]=40;c.lights.ambient[1]=50;c.lights.ambient[2]=60;
+    c.attributes=(rf_model_render_output){1,{255,255,255},255,1,1};
     c.planes.near_depth=.1f;c.planes.far_depth=1000;c.projection.scale[0]=320;c.projection.scale[1]=240;c.projection.clamp=1;
     for(i=0;i<campaign_npc_body_count;++i) {
         campaign_npc_body *body=campaign_npc_bodies+i;const rf_entity_view *linked;rf_weapon_world_draw draw={0};uint32_t scratch[20]={0},cls;
@@ -23384,7 +23412,8 @@ static int scene_weapon_draw(scene_stream *stream,uint32_t frame)
         linked=rf_entity_lookup(&campaign_entities,body->view.linked_handle);draw.view.linked_kind=linked?linked->class_type:0;
         draw.view.special_weapon=-1;draw.hand_count=body->weapon_hand_count;draw.tint=0xffffffffu;
         /* No active firing/player override yet; use fresh zero recoil and the
-         * same diagnostic lighting as the NPC body. Missing authored hands skip. */
+         * light of the NPC body. Missing authored hands skip. */
+        c.light_color=scene_npc_light(stream,body);c.facing=campaign_model_owners[i].basis;
         c.actor=i;++rf_scene_weapon_draw[1];status=rf_weapon_world_draw_run(&draw,campaign_weapon_models.weapons,scratch,&ops,&c);
         body->view.flags_810=body->damage.effects.flags_810=draw.view.flags_810;
         if(status)return status;rf_scene_weapon_draw[5]=npc_hash_bytes(rf_scene_weapon_draw[5],&draw.view.flags_810,4);
@@ -23403,7 +23432,7 @@ static int scene_pickups_draw(scene_stream *stream)
     model=campaign_pistol_id>=0&&campaign_pistol_id<64?campaign_weapon_models.weapons[campaign_pistol_id].model:0;
     c.buffers.cache=stream->npc_memory;c.buffers.clip=(float(*)[3])((uint8_t*)stream->npc_memory+4096*32);
     c.buffers.vertices=(uint8_t(*)[40])((uint8_t*)stream->npc_memory+4096*56);c.buffers.capacity=4096;
-    c.attributes=(rf_model_render_output){1,{255,255,255},255,1,1};c.lights.ambient[0]=40;c.lights.ambient[1]=50;c.lights.ambient[2]=60;
+    c.attributes=(rf_model_render_output){1,{255,255,255},255,1,1};
     c.planes.near_depth=.1f;c.planes.far_depth=1000;c.projection.scale[0]=320;c.projection.scale[1]=240;c.projection.clamp=1;
     for(i=0;i<stream->pickups.count;i++)if(!stream->pickup_taken[i]) {
         int kind=pickup_class(stream->pickups.items[i].class_name);rf_weapon_hand_placement pose={0};
@@ -23417,7 +23446,8 @@ static int scene_pickups_draw(scene_stream *stream)
         if((!kind&&!model)||(kind&&!stream->pickup_resources))return RF_NOT_FOUND;
         c.resource=kind?stream->pickup_resources+kind-1:NULL;memcpy(pose.position,stream->pickups.items[i].position,12);memcpy(pose.basis,stream->pickups.items[i].orientation,36);
         (void)scene_mp_item_basis(stream,i,pose.basis); /* Multiplayer spin (16c5e0). */
-        status=scene_weapon_submit(&c,model,&pose,state);if(status)return status;
+        c.corners=scene_prop_light_pickup(i);
+        status=scene_weapon_submit(&c,model,&pose,state);c.corners=NULL;if(status)return status;
     }
     c.resource=NULL;
     for(i=0;i<campaign_npc_body_count;i++) {
@@ -26289,7 +26319,7 @@ done:
     scene_hearing_view_set(NULL); /* the stream and its room flags go away; the next rendered frame sets it again */
     rf_level_visibility_close(&stream->visibility);
     free(stream->light_scratch_memory);
-    scene_glass_close(stream);scene_decals_close();
+    scene_glass_close(stream);scene_decals_close();scene_prop_lights_close();scene_floor_lightmaps=NULL;memset(scene_player_lights,0,sizeof(scene_player_lights));
     scene_muzzle_flash_close();scene_pieces_close();scene_vclips_close();scene_steam_close();
     scene_light_regeneration_close(stream);
     rf_lightmap_rgb_close(&stream->light_rgb);free(stream->light_overlay_work);

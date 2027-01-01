@@ -185,7 +185,7 @@ static int scene_remote_input(scene_stream *s,uint32_t frame,const float positio
 uint32_t rf_scene_remote_hand[4]; /* frames drawn, batches queued, batches refused, last status */
 static int scene_remote_hand_draw(scene_stream *s,const rf_player_weapon *w,const rf_model_projection *view)
 {
-    const rf_static_render_resource *r;rf_model_projection local;float tag[12],pose[12];
+    const rf_static_render_resource *r;rf_model_projection local;rf_model_lighting lights;float tag[12],pose[12];
     uint32_t model,part,batch,first,slot;int32_t ammo;int status;
     if(campaign_equipped_slot!=8 || !w || !w->has_weapon_tag || campaign_remote_id<0 || scene_remote_pending || scene_remote_cooldown)return RF_OK;
     ammo=campaign_weapon_supply.definitions[campaign_remote_id].ammo_type;
@@ -193,7 +193,7 @@ static int scene_remote_hand_draw(scene_stream *s,const rf_player_weapon *w,cons
     model=campaign_weapon_models.weapons[campaign_remote_id].model;if(!model || model>campaign_weapon_models.count)return RF_OK;
     status=rf_model_attachment_transform(w->weapon_tag.rotation,w->weapon_tag.position,tag);if(status)return status;
     status=rf_model_compose_transform(tag,w->pose[w->weapon_tag.parent],pose);if(status)return status;
-    status=rf_model_local_view(view,pose+9,pose,&local);if(status)return status;
+    status=rf_model_local_view(view,pose+9,pose,&local);if(status)return status;scene_view_part_light(s,pose,&lights);
     r=&campaign_weapon_models.items[model-1].render;first=campaign_weapon_material_offsets[model-1];
     for(part=0;part<r->part_count;++part) {
         uint32_t li=r->parts[part].first_lod;const rf_model_geometry *g;
@@ -203,7 +203,7 @@ static int scene_remote_hand_draw(scene_stream *s,const rf_player_weapon *w,cons
             if(b->material==UINT32_MAX)continue;if(b->material>=r->material_count)return RF_FORMAT;
             memcpy(&slot,campaign_weapon_materials.items[first+b->material].record.bytes+0x10,4);
             if(slot>=s->weapon_textures)return RF_FORMAT;
-            status=scene_view_model_retain(s,g,batch,NULL,0,&local,s->weapon_base+slot);
+            status=scene_view_model_retain(s,g,batch,NULL,0,&local,s->weapon_base+slot,&lights);
             rf_scene_remote_hand[3]=(uint32_t)status;
             if(status==RF_NOT_FOUND){++rf_scene_remote_hand[2];continue;} /* no CPU static view-model path */
             if(status)return status;
@@ -220,7 +220,7 @@ static int scene_remote_draw(scene_stream *stream)
     c.stream=stream;c.pickup=1;state[0]=0x80;
     c.buffers.cache=stream->npc_memory;c.buffers.clip=(float(*)[3])((uint8_t*)stream->npc_memory+4096*32);
     c.buffers.vertices=(uint8_t(*)[40])((uint8_t*)stream->npc_memory+4096*56);c.buffers.capacity=4096;
-    c.attributes=(rf_model_render_output){1,{255,255,255},255,1,1};c.lights.ambient[0]=40;c.lights.ambient[1]=50;c.lights.ambient[2]=60;
+    c.attributes=(rf_model_render_output){1,{255,255,255},255,1,1};
     c.planes.near_depth=.1f;c.planes.far_depth=1000;c.projection.scale[0]=320;c.projection.scale[1]=240;c.projection.clamp=1;
     /* Each human owns its charges; both see all of them. */
     for(human=0;human<=scene_player2_live;human++)for(i=0;i<RF_REMOTE_CHARGE_CAPACITY;i++){

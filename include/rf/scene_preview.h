@@ -904,6 +904,16 @@ void rf_scene_set_terrain_backend(rf_scene_terrain_backend backend);
 typedef int (*rf_scene_model_backend)(const rf_model_geometry *,uint32_t,
     const float (*)[12],uint32_t,const rf_model_projection *,uint32_t,uint32_t);
 void rf_scene_set_model_backend(rf_scene_model_backend backend);
+/* Light for the request being made, read before the backend returns; NULL
+ * lights draw the texture at full brightness. */
+/* corners, when set, replaces them: one 0xAARRGGBB per triangle corner of the
+ * batch, in memory from the call below, alive until the scene closes. */
+typedef struct rf_scene_model_shade {const rf_model_lighting *lights;const uint32_t *corners;} rf_scene_model_shade;
+/* Frees old, then returns bytes (0: none) of memory the renderer can bind.
+ * Without one the scene uses the heap. */
+typedef void *(*rf_scene_prop_light_memory)(void *old,uint32_t bytes);
+void rf_scene_set_prop_light_memory(rf_scene_prop_light_memory memory);
+extern rf_scene_model_shade rf_scene_model_shading;
 /* First-person view models: same request, unscaled by scope, screen depth
  * 16384/(1+1/z) as the CPU view-model band. NULL keeps the CPU path. */
 void rf_scene_set_view_model_backend(rf_scene_model_backend backend);

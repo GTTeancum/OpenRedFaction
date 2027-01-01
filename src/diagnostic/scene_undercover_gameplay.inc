@@ -93,7 +93,7 @@ static int scene_undercover_draw(scene_stream *s)
     buffers.cache=s->npc_memory;buffers.clip=(float(*)[3])((uint8_t*)s->npc_memory+4096*32);
     buffers.second=(float(*)[3])((uint8_t*)s->npc_memory+4096*44);
     buffers.vertices=(uint8_t(*)[40])((uint8_t*)s->npc_memory+4096*56);buffers.capacity=4096;
-    lights.ambient[0]=lights.ambient[1]=lights.ambient[2]=180;
+    scene_view_part_light(s,pose,&lights);
     for(part=0;part<o->render.part_count;part++) {
         uint32_t li=o->render.parts[part].first_lod;const rf_static_render_lod *lod;const rf_model_geometry *g;
         if(li>=o->render.lod_count)return RF_FORMAT;
@@ -104,7 +104,7 @@ static int scene_undercover_draw(scene_stream *s)
             if(b->material>=o->materials.count)return RF_FORMAT;
             memcpy(&slot,o->materials.items[b->material].record.bytes+0x10,4);
             if(slot>=s->undercover_textures)return RF_FORMAT;
-            status=scene_view_model_retain(s,g,batch,NULL,0,&view,s->undercover_base+slot);
+            status=scene_view_model_retain(s,g,batch,NULL,0,&view,s->undercover_base+slot,&lights);
             if(status==RF_OK)continue;
             if(status!=RF_NOT_FOUND)return status;
             status=scene_model_scratch_prepare(&buffers,b->vertices);if(status)return status;

@@ -273,7 +273,7 @@ static int scene_monitor_geometry(scene_monitor_raster *r,const rf_level *camera
 }
 static int scene_monitor_rigid(scene_monitor_raster *r,const rf_model_projection *camera,
     const rf_static_render_resource *resource,const rf_model_materials *materials,
-    const float position[3],const float basis[9],uint32_t base,uint32_t textures)
+    const float position[3],const float basis[9],uint32_t base,uint32_t textures,const float *facing,const uint32_t *corners)
 {
     scene_stream *s=r->stream;rf_model_projection view;rf_model_render_buffers buffers={0};
     rf_model_lighting lights={0};rf_model_render_output attributes={1,{255,255,255},255,1,1};
@@ -284,18 +284,19 @@ static int scene_monitor_rigid(scene_monitor_raster *r,const rf_model_projection
     buffers.second=(float(*)[3])((uint8_t *)s->npc_memory+4096*44);
     buffers.vertices=(uint8_t(*)[40])((uint8_t *)s->npc_memory+4096*56);buffers.capacity=4096;
     planes.near_depth=.1f;planes.far_depth=1000;projection.scale[0]=320;projection.scale[1]=240;projection.clamp=1;
-    lights.ambient[0]=40;lights.ambient[1]=50;lights.ambient[2]=60;r->slots=NULL;
+    scene_model_light(s,0,facing,basis,position,0,&lights);r->slots=NULL;
     for(part=0;part<resource->part_count;part++){
         const rf_static_render_lod *lod;const rf_model_geometry *g;
         if(resource->parts[part].first_lod>=resource->lod_count)return RF_FORMAT;
         lod=resource->lods+resource->parts[part].first_lod;g=&lod->geometry;
         for(batch=0;batch<g->batch_count;batch++){
-            const rf_model_draw_batch *draw=g->batches+batch;uint32_t slot;
+            const rf_model_draw_batch *draw=g->batches+batch;uint32_t slot;const uint8_t (*colors)[3]=scene_prop_light_vertices(g,batch,corners);
+            if(corners)corners+=draw->triangles*3;
             if(draw->material==UINT32_MAX)continue;if(draw->material>=materials->count)return RF_FORMAT;
             memcpy(&slot,materials->items[draw->material].record.bytes+0x10,4);
             if(slot>=textures)return RF_FORMAT;r->material=base+slot;
             status=scene_model_scratch_prepare(&buffers,draw->vertices);if(status)return status;
-            status=rf_model_geometry_render_static_batch(g,batch,&view,&lights,&attributes,NULL,&buffers);if(status)return status;
+            status=rf_model_geometry_render_static_batch(g,batch,&view,&lights,&attributes,colors,&buffers);if(status)return status;
             status=rf_preview_visit_model(g,batch,&buffers,s->npc_indices,s->npc_pool,&view,&planes,&projection,&attributes,
                 lod->planes+draw->first_triangle,scene_monitor_triangle,r);if(status)return status;
         }
@@ -313,12 +314,12 @@ static int scene_monitor_models(scene_monitor_raster *r,const rf_model_projectio
     buffers.vertices=(uint8_t(*)[40])((uint8_t *)s->npc_memory+4096*56);buffers.capacity=4096;
     planes.near_depth=.1f;planes.far_depth=1000;
     projection.scale[0]=320;projection.scale[1]=240;projection.clamp=1;
-    lights.ambient[0]=40;lights.ambient[1]=50;lights.ambient[2]=60;r->slots=NULL;
+    r->slots=NULL;
     /* Draw retained poses directly. Never call object dispatch, prepare a new
      * animation pose, change main-room visibility, or append native draws. */
     for(i=0;campaign_clutter_bodies && i<campaign_clutter_records.count;i++){
         const rf_clutter_base_owner *owner=campaign_clutter_bodies[i];rf_model_projection view;
-        const rf_static_render_resource *resource;uint32_t first,last,model=campaign_clutter_model_slots[i];
+        const rf_static_render_resource *resource;uint32_t first,last,model=campaign_clutter_model_slots[i];const uint32_t *corners;
         if(!owner || model==UINT32_MAX || (owner->state.flags&(2u|0x4000u)))continue;
         if(model>=campaign_clutter_model_count)return RF_FORMAT;
         resource=&campaign_clutter_models[model].resource;
@@ -326,12 +327,15 @@ static int scene_monitor_models(scene_monitor_raster *r,const rf_model_projectio
         first=campaign_clutter_material_offsets[campaign_clutter_appearance_slots[i]];
         last=campaign_clutter_material_offsets[campaign_clutter_appearance_slots[i]+1];
         status=rf_model_local_view(camera,owner->state.position,owner->matrix,&view);if(status)return status;
+        scene_model_light(s,0,NULL,owner->matrix,owner->state.position,0,&lights);corners=scene_prop_light_clutter(i);
         for(part=0;part<resource->part_count;part++){
             const rf_static_render_lod *lod;const rf_model_geometry *g;
             if(resource->parts[part].first_lod>=resource->lod_count)return RF_FORMAT;
             lod=resource->lods+resource->parts[part].first_lod;g=&lod->geometry;
             for(batch=0;batch<g->batch_count;batch++){
                 const rf_model_draw_batch *draw=g->batches+batch;uint32_t slot;const unsigned char *record;
+                const uint8_t (*colors)[3]=scene_prop_light_vertices(g,batch,corners);
+                if(corners)corners+=draw->triangles*3;
                 if(draw->material==UINT32_MAX)continue;if(draw->material>=last-first)return RF_FORMAT;
                 record=campaign_clutter_materials.items[first+draw->material].record.bytes;
                 memcpy(&slot,record+0x10,4);if(slot>=s->clutter_textures)return RF_FORMAT;
@@ -339,7 +343,7 @@ static int scene_monitor_models(scene_monitor_raster *r,const rf_model_projectio
                  * never read a native image being overwritten this pass. */
                 r->material=scene_monitor_screen_name(record)?s->monitors->base+s->monitors->count:s->clutter_base+slot;
                 status=scene_model_scratch_prepare(&buffers,draw->vertices);if(status)return status;
-                status=rf_model_geometry_render_static_batch(g,batch,&view,&lights,&attributes,NULL,&buffers);if(status)return status;
+                status=rf_model_geometry_render_static_batch(g,batch,&view,&lights,&attributes,colors,&buffers);if(status)return status;
                 status=rf_preview_visit_model(g,batch,&buffers,s->npc_indices,s->npc_pool,&view,&planes,&projection,&attributes,
                     lod->planes+draw->first_triangle,scene_monitor_triangle,r);if(status)return status;
             }
@@ -362,6 +366,7 @@ static int scene_monitor_models(scene_monitor_raster *r,const rf_model_projectio
         status=rf_model_prepare_skinning(model->stored,pose->matrices,pose->bone_count,
             (uint16_t)pose->playback.generation,prepared,generations,50);if(status)return status;
         status=rf_model_local_view(camera,owner->position,owner->basis,&view);if(status)return status;
+        scene_model_light(s,scene_npc_light(s,campaign_npc_bodies+i),owner->basis,owner->basis,owner->position,0,&lights);
         for(lod=0;lod<model->file.lod_count;lod++){
             const rf_model_geometry *g=model->lods+lod;uint32_t previous;
             for(previous=0;previous<lod;previous++)if(model->file.lods[previous].section_index==model->file.lods[lod].section_index)break;
@@ -379,7 +384,7 @@ static int scene_monitor_models(scene_monitor_raster *r,const rf_model_projectio
     }
     if(s->driller && scene_driller_visible(s)){
         status=scene_monitor_rigid(r,camera,&s->driller->render,&s->driller->materials,
-            s->driller_position,s->driller_basis,s->driller_base,s->driller_textures);if(status)return status;
+            s->driller_position,s->driller_basis,s->driller_base,s->driller_textures,s->driller_basis,NULL);if(status)return status;
     }
     for(i=0;i<campaign_passive_vehicle_count;i++){
         const scene_passive_vehicle *owner=campaign_passive_vehicles+i;const scene_driller_resources *resource;
@@ -390,7 +395,7 @@ static int scene_monitor_models(scene_monitor_raster *r,const rf_model_projectio
         }else{resource=s->passive_vehicle_resources[kind];base=s->passive_vehicle_base[kind];textures=s->passive_vehicle_textures[kind];}
         if(!resource)continue;
         status=scene_monitor_rigid(r,camera,&resource->render,&resource->materials,
-            owner->pose.position,owner->pose.input_matrix,base,textures);if(status)return status;
+            owner->pose.position,owner->pose.input_matrix,base,textures,owner->pose.input_matrix,NULL);if(status)return status;
     }
     for(i=0;s->pickup_taken && i<s->pickups.count;i++)if(!s->pickup_taken[i]){
         const rf_level_item *item=s->pickups.items+i;int kind=pickup_class(item->class_name);
@@ -398,7 +403,7 @@ static int scene_monitor_models(scene_monitor_raster *r,const rf_model_projectio
         if(kind && s->pickup_resources){
             const scene_pickup_resource *resource=s->pickup_resources+kind-1;
             status=scene_monitor_rigid(r,camera,&resource->model,&resource->materials,item->position,
-                item->orientation[0],resource->base,resource->textures);if(status)return status;
+                item->orientation[0],resource->base,resource->textures,NULL,scene_prop_light_pickup(i));if(status)return status;
         }else if(!kind && campaign_pistol_id>=0 && campaign_pistol_id<64){
             uint32_t model=campaign_weapon_models.weapons[campaign_pistol_id].model;
             if(model && model<=campaign_weapon_models.count){
@@ -406,7 +411,7 @@ static int scene_monitor_models(scene_monitor_raster *r,const rf_model_projectio
                 rf_model_materials materials=campaign_weapon_materials;
                 materials.items+=campaign_weapon_material_offsets[model-1];materials.count=resource->material_count;
                 status=scene_monitor_rigid(r,camera,resource,&materials,item->position,item->orientation[0],
-                    s->weapon_base,s->weapon_textures);if(status)return status;
+                    s->weapon_base,s->weapon_textures,NULL,scene_prop_light_pickup(i));if(status)return status;
             }
         }
     }

@@ -431,10 +431,11 @@ static int scene_piece_draw_model(scene_stream *stream,const scene_piece_model *
     buffers.cache=stream->npc_memory;buffers.clip=(float(*)[3])((uint8_t*)stream->npc_memory+4096*32);
     buffers.vertices=(uint8_t(*)[40])((uint8_t*)stream->npc_memory+4096*56);buffers.capacity=4096;
     planes.near_depth=.1f;planes.far_depth=1000;projection.scale[0]=320;projection.scale[1]=240;projection.clamp=1;
-    lights.ambient[0]=40;lights.ambient[1]=50;lights.ambient[2]=60;memcpy(origin,position,12);
+    memcpy(origin,position,12);
     if(only!=UINT32_MAX)for(k=0;k<3;k++) /* 516edb: one part alone turns about its own origin */
         origin[k]-=resource->parts[only].offset[0]*basis[k]+resource->parts[only].offset[1]*basis[3+k]+resource->parts[only].offset[2]*basis[6+k];
     status=rf_model_local_view(&stream->npc_view,origin,basis,&view);if(status)return status;
+    scene_model_light(stream,0,NULL,basis,origin,0,&lights);
     for(part=only==UINT32_MAX?0:only;part<(only==UINT32_MAX?resource->part_count:only+1);part++) {
         uint32_t li=resource->parts[part].first_lod;const rf_static_render_lod *lod;const rf_model_geometry *g;
         if(li>=resource->lod_count)return RF_FORMAT;lod=resource->lods+li;g=&lod->geometry;
@@ -444,7 +445,7 @@ static int scene_piece_draw_model(scene_stream *stream,const scene_piece_model *
             if(draw->material>=m->resource->materials.count)return RF_FORMAT;
             memcpy(&slot,m->resource->materials.items[draw->material].record.bytes+0x10,4);
             if(slot>=SCENE_PIECE_TEXTURES)return RF_FORMAT;slot=m->slots[slot];
-            status=alpha<255?RF_NOT_FOUND:scene_model_retain(stream,g,batch,NULL,0,&view,slot);
+            status=alpha<255?RF_NOT_FOUND:scene_model_retain(stream,g,batch,NULL,0,&view,slot,&lights);
             if(status==RF_OK){++rf_scene_pieces[9];continue;}if(status!=RF_NOT_FOUND)return status;
             status=scene_model_scratch_prepare(&buffers,draw->vertices);if(status)return status;
             status=rf_model_geometry_render_static_batch(g,batch,&view,&lights,&attributes,NULL,&buffers);if(status)return status;

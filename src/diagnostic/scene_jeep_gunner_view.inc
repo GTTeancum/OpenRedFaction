@@ -104,14 +104,14 @@ static int scene_jeep_gunner_view_draw(scene_stream *s,uint32_t frame)
     buffers.cache=s->npc_memory;buffers.clip=(float(*)[3])((uint8_t*)s->npc_memory+4096*32);
     buffers.second=(float(*)[3])((uint8_t*)s->npc_memory+4096*44);
     buffers.vertices=(uint8_t(*)[40])((uint8_t*)s->npc_memory+4096*56);buffers.capacity=4096;
-    lights.ambient[0]=lights.ambient[1]=lights.ambient[2]=180;
+    scene_view_weapon_light(s,&lights);
     for(batch=0;batch<w->geometry.batch_count;batch++){
         uint32_t material=w->geometry.batches[batch].material,slot,first=s->mesh->count,emitted;
         if(material==UINT32_MAX)continue;
         if(material>=w->materials.count){status=RF_FORMAT;goto done;}
         memcpy(&slot,w->materials.items[material].record.bytes+0x10,4);
         if(slot>=o->textures){status=RF_FORMAT;goto done;}
-        status=scene_view_model_retain(s,&w->geometry,batch,(const float (*)[12])w->prepared,w->bone_count,&view,o->base+slot);
+        status=scene_view_model_retain(s,&w->geometry,batch,(const float (*)[12])w->prepared,w->bone_count,&view,o->base+slot,&lights);
         if(status==RF_OK){++p[5];continue;}
         if(status!=RF_NOT_FOUND)goto done;
         status=scene_model_scratch_prepare(&buffers,w->geometry.batches[batch].vertices);if(status)goto done;

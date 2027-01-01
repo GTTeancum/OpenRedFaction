@@ -681,17 +681,18 @@ static int preview_model_emit(const rf_model_geometry *geometry,uint32_t batch,
         if(mesh && output.index_count>capacity_bytes/sizeof(rf_preview_vertex)-mesh->count)return RF_RANGE;
         start=mesh?mesh->count:0;
         for(n=0;n<output.index_count;++n) {
-            const uint8_t *v=buffers->vertices[indices[n]];float xy[2],q,uv[2];
+            const uint8_t *v=buffers->vertices[indices[n]];float xy[2],q,uv[2];uint32_t c;
             rf_preview_vertex *p=sink?triangle+n%3:mesh->vertices+start+n;
             memcpy(xy,v,8);memcpy(&q,v+12,4);memcpy(uv,v+24,8);
             if(!isfinite(xy[0]) || !isfinite(xy[1]) || !isfinite(q) || q<=0)return RF_FORMAT;
             p->position[0]=floorf(xy[0]*16)/16;p->position[1]=floorf(xy[1]*16)/16;
             p->position[2]=(1000.0f/999.9f)*(1-.1f*q)*16777215;
-            p->color[0]=p->color[1]=p->color[2]=1;
+            /* The record holds blue, green, red (52e3ba). Glow batches are unlit. */
+            for(c=0;c<3;c++)p->color[c]=draw->render_mode==RF_MODEL_RENDER_GLOW?1:(float)v[18-c]/255.f;
             p->texture[0]=uv[0]*q;p->texture[1]=uv[1]*q;p->texture[2]=q;p->material=draw->material;
             p->lightmap_texture[0]=p->lightmap_texture[1]=0;p->lightmap_texture[2]=q;
             /* Glow batches add their unlit texture over what is behind them. */
-            p->lightmap=draw->render_mode==RF_MODEL_RENDER_GLOW?RF_PREVIEW_ADDITIVE_FADE_TAG|255u:UINT32_MAX;
+            p->lightmap=draw->render_mode==RF_MODEL_RENDER_GLOW?RF_PREVIEW_ADDITIVE_FADE_TAG|255u:RF_PREVIEW_VERTEX_LIT;
             if(sink && n%3==2){status=sink(context,triangle);if(status)return status;}
         }
         if(mesh){mesh->count+=output.index_count;mesh->bytes=mesh->count*sizeof(rf_preview_vertex);}

@@ -8,11 +8,12 @@
 #define RETAINED_DRAW_LIMIT 768u
 #define RETAINED_PALETTE_LIMIT 128u
 #define RETAINED_MODEL_BUDGET (4u*1024u*1024u)
-typedef struct retained_skin_vertex {float position[3],weights[4],bones[4],uv[2];} retained_skin_vertex;
-_Static_assert(sizeof(retained_skin_vertex)==52,"Retained skin attribute stride");
-typedef struct retained_rigid_vertex {float position[3],uv[2];} retained_rigid_vertex;
-_Static_assert(sizeof(retained_rigid_vertex)==20,"Retained rigid attribute stride");
-#define RETAINED_SKIN_BONES 28u
+/* Normals are the chip's packed 11/11/10-bit signed vectors. */
+typedef struct retained_skin_vertex {float position[3],weights[4],bones[4],uv[2];uint32_t normal;} retained_skin_vertex;
+_Static_assert(sizeof(retained_skin_vertex)==56,"Retained skin attribute stride");
+typedef struct retained_rigid_vertex {float position[3],uv[2];uint32_t normal;} retained_rigid_vertex;
+_Static_assert(sizeof(retained_rigid_vertex)==24,"Retained rigid attribute stride");
+#define RETAINED_SKIN_BONES 27u /* c8..c88; the lights follow. */
 typedef struct retained_skin_part {uint32_t start,count,bones,two_sided;uint8_t ids[RETAINED_SKIN_BONES];} retained_skin_part;
 typedef struct retained_model_entry {
     const rf_model_geometry *geometry;uint32_t batch,bones,vertices,part_count,bytes,stride;
@@ -20,7 +21,7 @@ typedef struct retained_model_entry {
     rf_model_box posed_bounds;uint32_t posed_valid;
 } retained_model_entry;
 typedef struct retained_model_draw {
-    uint32_t entry,at_vertex,material,front_face,view_model,glow,palette;float rows[3][4],screen[4];
+    uint32_t entry,at_vertex,material,front_face,view_model,glow,palette;const uint32_t *corners;float rows[3][4],screen[4],lights[6][4];
 } retained_model_draw;
 static retained_model_entry retained_models[RETAINED_MODEL_LIMIT];
 static retained_model_draw *retained_draws;
@@ -35,6 +36,33 @@ uint32_t rf_xbox_retained_model_kinds[6];
  * uncullable requests, culling-disabled fixture. */
 uint32_t rf_xbox_model_visibility[8],rf_xbox_model_culling_disabled;
 uint32_t rf_xbox_bounds_poses[2]; /* Full bounds evaluations, reused poses this frame. */
+static uint32_t retained_normal(const float normal[3])
+{
+    uint32_t packed=0,i;
+    for(i=0;i<3;i++) {
+        float value=normal[i],scale=i<2?1023.f:511.f;int32_t whole;
+        value=value>=-1?value<=1?value:1:-1;whole=(int32_t)(value*scale+(value<0?-.5f:.5f)); /* NaN packs as -1. */
+        packed|=((uint32_t)whole&(i<2?0x7ffu:0x3ffu))<<(i*11);
+    }
+    return packed;
+}
+/* c89..c94: directions, then red, green and blue of the three lights with
+ * the ambient light last (52fcf0). Without lights all of it is plain. */
+static void retained_model_lights(float rows[6][4],const rf_model_lighting *lights,float plain)
+{
+    uint32_t i,j;memset(rows,0,6*sizeof(rows[0]));
+    for(i=0;i<3;i++) {
+        if(!lights){rows[3+i][3]=plain;continue;}
+        for(j=0;j<3;j++){rows[i][j]=lights->lights[i][j];rows[3+i][j]=lights->lights[j][3+i]/255.f;}
+        rows[3+i][3]=lights->ambient[i]/255.f;
+    }
+}
+/* Memory for the props' own vertex colours (attribute 3). */
+static void *retained_prop_light_memory(void *old,uint32_t bytes)
+{
+    if(old){if(stream_device_ready)while(pb_busy()){}MmFreeContiguousMemory(old);}
+    return bytes?MmAllocateContiguousMemoryEx(bytes,0,0x03ffb000,0,PAGE_READWRITE|PAGE_WRITECOMBINE):NULL;
+}
 static void retained_models_begin(void)
 {
     retained_draw_count=retained_palette_count=0;memset(rf_xbox_texture_reuse,0,sizeof(rf_xbox_texture_reuse));
@@ -67,7 +95,7 @@ static int retained_skin_source(const rf_model_geometry *geometry,const rf_model
         if(distance>index)return RF_FORMAT;index-=distance;
     }
     source=geometry->vertices+draw->first_vertex+index;memset(v,0,sizeof(*v));
-    memcpy(v->position,source->position,12);memcpy(v->uv,original->uv,8);
+    memcpy(v->position,source->position,12);memcpy(v->uv,original->uv,8);v->normal=retained_normal(source->normal);
     for(j=0;j<3;j++)if(!isfinite(v->position[j]))return RF_FORMAT;
     for(j=0;j<2;j++)if(!isfinite(v->uv[j]))return RF_FORMAT;
     for(j=0;bones && j<4 && source->weights[j];j++) {
@@ -128,7 +156,7 @@ static int retained_model_cache(const rf_model_geometry *geometry,uint32_t batch
                 if(bones)((retained_skin_vertex*)entry.gpu)[i*3+j]=v[j];
                 else {
                     retained_rigid_vertex rigid;
-                    memcpy(rigid.position,v[j].position,12);memcpy(rigid.uv,v[j].uv,8);
+                    memcpy(rigid.position,v[j].position,12);memcpy(rigid.uv,v[j].uv,8);rigid.normal=v[j].normal;
                     ((retained_rigid_vertex*)entry.gpu)[i*3+j]=rigid;
                 }
             }
@@ -208,7 +236,9 @@ static int retained_model_queue(const rf_model_geometry *geometry,uint32_t batch
     if(retained_draw_count && retained_draws[retained_draw_count-1].at_vertex>at_vertex)return RF_RANGE;
     draw=retained_draws+retained_draw_count;draw->entry=slot;draw->at_vertex=at_vertex;draw->material=material;
     draw->glow=batch<geometry->batch_count && geometry->batches[batch].render_mode==RF_MODEL_RENDER_GLOW;
-    draw->view_model=view_model!=0;draw->palette=bones?retained_palette_count:UINT32_MAX;
+    draw->view_model=view_model!=0;draw->corners=bones || draw->glow?NULL:rf_scene_model_shading.corners;
+    retained_model_lights(draw->lights,draw->glow || draw->corners?NULL:rf_scene_model_shading.lights,draw->corners?0.f:1.f);
+    draw->palette=bones?retained_palette_count:UINT32_MAX;
     /* Original accepts dot(camera-a, cross(b-a,c-b)) > 0. Screen Y is
      * downward: a positive signed screen area is clockwise on NV2A. */
     draw->front_face=determinant<0?NV097_SET_FRONT_FACE_V_CW:NV097_SET_FRONT_FACE_V_CCW;
@@ -294,8 +324,13 @@ static int retained_model_render(uint32_t request,uint32_t previous,const rf_mat
         else p=pb_push4f(p,NV097_SET_TRANSFORM_CONSTANT,(1000.0f/999.9f)*16777215.0f,.1f,1,0);
         p=pb_push4f(p,NV097_SET_TRANSFORM_CONSTANT,.5f,.5f,.5f,1);
         p=pb_push4f(p,NV097_SET_TRANSFORM_CONSTANT,0,1,0,0); /* Cg literal c6. */
-        p=pb_push4f(p,NV097_SET_TRANSFORM_CONSTANT,draw->view_model?1.0f:0.0f,0,0,0); /* c7 depth divisor. */
     }
+    /* c7: depth divisor, then how much of the vertex colour to add. */
+    p=pb_push1(p,NV097_SET_TRANSFORM_CONSTANT_LOAD,96+7);
+    p=pb_push4f(p,NV097_SET_TRANSFORM_CONSTANT,draw->view_model?1.0f:0.0f,draw->corners?1.0f:0.0f,0,0);
+    p=pb_push1(p,NV097_SET_TRANSFORM_CONSTANT_LOAD,96+89);
+    pb_push(p++,NV097_SET_TRANSFORM_CONSTANT,24);memcpy(p,draw->lights,96);p+=24;
+    pb_end(p);p=pb_begin(); /* A block holds 128 words. */
     /* One command block per draw: constants and state share it. */
     p=pb_push1(p,NV097_SET_FRONT_FACE,draw->front_face);
     if(install_program)p=pb_push1(p,NV097_SET_CULL_FACE,NV097_SET_CULL_FACE_V_BACK);
@@ -313,23 +348,31 @@ static int retained_model_render(uint32_t request,uint32_t previous,const rf_mat
         /* Unit1 is disabled for this exact constant-white specialization. */
         for(i=0;i<16;i++)p=pb_push1(p,NV097_SET_VERTEX_DATA_ARRAY_FORMAT+4*i,NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F);
     }
-    {const uint32_t skinned_attribute[4]={0,1,10,9},skinned_offset[4]={0,12,28,44},skinned_size[4]={3,4,4,2};
-     const uint32_t rigid_attribute[2]={0,9},rigid_offset[2]={0,12},rigid_size[2]={3,2};
+    {const uint32_t skinned_attribute[5]={0,1,10,9,2},skinned_offset[5]={0,12,28,44,52},skinned_size[5]={3,4,4,2,1};
+     const uint32_t rigid_attribute[3]={0,9,2},rigid_offset[3]={0,12,20},rigid_size[3]={3,2,1};
      const uint32_t *attribute=entry->bones?skinned_attribute:rigid_attribute;
      const uint32_t *offset=entry->bones?skinned_offset:rigid_offset;
      const uint32_t *size=entry->bones?skinned_size:rigid_size;
-     uint32_t count=entry->bones?4:2;
+     uint32_t count=entry->bones?5:3;
      for(i=0;i<count;i++) {
         /* Stride/layout depend only on the unchanged rigid/skinned kind;
          * GPU source addresses still change with every geometry entry. */
         if(install_program)p=pb_push1(p,NV097_SET_VERTEX_DATA_ARRAY_FORMAT+attribute[i]*4,
-            field(NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE,NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F)|
+            field(NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE,attribute[i]==2?NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_CMP:NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F)|
             field(NV097_SET_VERTEX_DATA_ARRAY_FORMAT_SIZE,size[i])|field(NV097_SET_VERTEX_DATA_ARRAY_FORMAT_STRIDE,entry->stride));
         p=pb_push1(p,NV097_SET_VERTEX_DATA_ARRAY_OFFSET+attribute[i]*4,((uint32_t)entry->gpu+offset[i])&0x03ffffff);
+     }
+     /* The colour array changes from prop to prop within a run. */
+     if(!entry->bones) {
+        p=pb_push1(p,NV097_SET_VERTEX_DATA_ARRAY_FORMAT+3*4,draw->corners?
+            field(NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE,NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_UB_D3D)|
+            field(NV097_SET_VERTEX_DATA_ARRAY_FORMAT_SIZE,4)|field(NV097_SET_VERTEX_DATA_ARRAY_FORMAT_STRIDE,4):
+            NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F);
+        if(draw->corners)p=pb_push1(p,NV097_SET_VERTEX_DATA_ARRAY_OFFSET+3*4,(uint32_t)draw->corners&0x03ffffff);
      }}
     pb_end(p);
     for(part_index=0;part_index<entry->part_count;part_index++) {
-        const retained_skin_part *part=entry->parts+part_index;float palette[84][4];uint32_t start=part->start,remaining=part->count;
+        const retained_skin_part *part=entry->parts+part_index;float palette[RETAINED_SKIN_BONES*3][4];uint32_t start=part->start,remaining=part->count;
         for(i=0;i<part->bones;i++)memcpy(palette+i*3,retained_palettes[draw->palette]+part->ids[i]*3,48);
         for(i=0;i<part->bones*3;) {
             /* The constant method window is 32 dwords (eight float4 rows). */

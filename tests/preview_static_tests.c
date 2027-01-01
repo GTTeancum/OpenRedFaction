@@ -49,7 +49,8 @@ int main(void)
         CHECK(emitted==(mode==1?6u:mode==2?0u:3u));
         CHECK(mesh.count==1+emitted && mesh.bytes==mesh.count*sizeof(prefix));
         for(n=1;n<mesh.count;++n) {
-            CHECK(output[n].material==7 && output[n].lightmap==UINT32_MAX);
+            CHECK(output[n].material==7 && output[n].lightmap==RF_PREVIEW_VERTEX_LIT);
+            CHECK(output[n].color[0]==128.f/255.f && output[n].color[1]==128.f/255.f && output[n].color[2]==128.f/255.f);
             CHECK(isfinite(output[n].position[0]) && isfinite(output[n].position[1]));
             CHECK(output[n].texture[2]>0 && output[n].texture[2]<=10.001f);
         }

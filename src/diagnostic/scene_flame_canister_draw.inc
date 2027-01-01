@@ -8,7 +8,7 @@ static int scene_flame_canister_draw(scene_stream *stream,uint32_t model)
     c.stream=stream;c.pickup=1;state[0]=0x80;
     c.buffers.cache=stream->npc_memory;c.buffers.clip=(float(*)[3])((uint8_t*)stream->npc_memory+4096*32);
     c.buffers.vertices=(uint8_t(*)[40])((uint8_t*)stream->npc_memory+4096*56);c.buffers.capacity=4096;
-    c.attributes=(rf_model_render_output){1,{255,255,255},255,1,1};c.lights.ambient[0]=40;c.lights.ambient[1]=50;c.lights.ambient[2]=60;
+    c.attributes=(rf_model_render_output){1,{255,255,255},255,1,1};
     c.planes.near_depth=.1f;c.planes.far_depth=1000;c.projection.scale[0]=320;c.projection.scale[1]=240;c.projection.clamp=1;
     for(i=0;i<SCENE_FLAME_CANISTER_CAPACITY;i++)if(scene_flame_canisters[i].flight.lifecycle.active){
         rf_weapon_hand_placement pose={0};memcpy(pose.position,scene_flame_canisters[i].flight.position,12);
