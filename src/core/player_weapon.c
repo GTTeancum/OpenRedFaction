@@ -103,6 +103,11 @@ int rf_player_weapon_open_view(rf_vpp *meshes,rf_vpp *motions,rf_vpp *maps,uint3
             while(*a && *b && (*a>='A' && *a<='Z'?*a+32:*a)==*b){++a;++b;}
             if(!*a && !*b){w->eject_tag[j]=tag;w->has_eject_tag[j]=1;}
         }
+        for(j=0;j<4;j++)if(!w->has_effect_tag[j==3] && tag.parent>=0 && (uint32_t)tag.parent<w->bone_count) {
+            static const char *const names[4]={"fork_1","thruster_1","pilot_light_1","cart_1"};const char *a=tag.name,*b=names[j];
+            while(*a && *b && (*a>='A' && *a<='Z'?*a+32:*a)==*b){++a;++b;}
+            if(!*a && !*b){w->effect_tag[j==3]=tag;w->has_effect_tag[j==3]=1;}
+        }
      }
      w->ammo_digits=found==3;}
     status=rf_model_geometry_open(&w->geometry,model,0,budget-used-scratch);if(status)goto done;

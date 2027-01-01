@@ -16,7 +16,7 @@ static struct {
     struct {int16_t launch,alternate,silent,wet,zoom,stick[10];} weapon[64];
     int16_t vehicle[SCENE_SOUND_VEHICLES][4],forced[SCENE_SOUND_CLASSES]; /* vehicle: in, out, forward, back */
     struct {uint32_t handle,stood,ridden,seen;int32_t voice;} rev[SCENE_SOUND_REVS];
-    int32_t zoom_voice;uint32_t declared;
+    int32_t zoom_voice;uint32_t declared;char spark[64]; /* 4c31cc "$Spark VFX:", for 4ac254 */
 } scene_sounds;
 uint32_t rf_scene_authored_sounds[8]; /* wet shots, forced, zooms, sticks, boardings, exits, moving off, table rows */
 static void scene_sounds_reset(void)
@@ -61,7 +61,8 @@ static uint32_t scene_sound_weapon_line(int32_t weapon,const char *line,const ch
         value=scene_sound_word(value,surface,sizeof(surface));
         for(i=9;i;i--){size_t n=0;while(surface[n] && (surface[n]|32)==surfaces[i][n])++n;if(!surface[n] && !surfaces[i][n])break;}
         scene_sounds.weapon[weapon].stick[i]=scene_sound_file(value);
-    } else return 0;
+    } else if(!strncmp(line,"$Spark VFX:",11))scene_sound_word(value,scene_sounds.spark,sizeof(scene_sounds.spark));
+    else return 0;
     return 1;
 }
 /* After the level's audio and classes: entity.tbl. Optional throughout. */

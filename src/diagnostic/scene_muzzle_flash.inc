@@ -25,7 +25,8 @@ static struct {
     int8_t weapon_glare[64],class_glare[SCENE_FLASH_CLASSES];uint32_t ready;
 } scene_flash;
 static scene_muzzle_source scene_flash_sources[SCENE_FLASH_SOURCES];
-static struct {float left,eye[3],scale;int32_t weapon;uint32_t visible,taser;} scene_flash_player[2];
+typedef struct scene_muzzle_player {float left,eye[3],scale;int32_t weapon;uint32_t visible,taser;} scene_muzzle_player;
+static scene_muzzle_player scene_flash_player[2];
 static rf_random_state scene_flash_random={1};
 /* player flashes, others', drawn player quads, drawn glares, images, weapons with a glare, classes with one, last status */
 uint32_t rf_scene_muzzle_flash[8];
@@ -137,9 +138,9 @@ static void scene_muzzle_flash_player(const scene_stream *s)
     uint32_t human=scene_pass_human();int32_t weapon=campaign_selected_weapon();
     scene_moving_light_shot(human,weapon,scene_actor_body.state.position,rf_scene_player_swim[2]);
     if(!scene_flash.ready || weapon<0 || weapon>=64 || scene_flash.image[weapon][0]<0)return;
-    if(campaign_equipped_slot==2)return; /* the taser has its own rule */
+    if(campaign_equipped_slot==2 && !rf_scene_riot[0])return; /* only the taser flashes, by its own rule */
     if(campaign_equipped_slot==16 && s->undercover && s->undercover->mode.attached)return;
-    if(rf_scene_player_swim[2] || scene_flash_player[human].left>0)return;
+    if((rf_scene_player_swim[2] && campaign_equipped_slot!=2) || scene_flash_player[human].left>0)return;
     scene_flash_player[human].left=.05f;scene_flash_player[human].weapon=weapon;++rf_scene_muzzle_flash[0];
 }
 /* View-model pose of this frame: where the barrel is drawn, and how large one
@@ -157,21 +158,26 @@ static void scene_muzzle_flash_tick(void)
     for(i=0;i<SCENE_FLASH_SOURCES;i++)if(scene_flash_sources[i].left>0 && !((scene_flash_sources[i].left-=dt)>.0005f))scene_flash_sources[i].left=0;
     for(i=0;i<2;i++)if(scene_flash_player[i].left>0 && !((scene_flash_player[i].left-=dt)>.0005f))scene_flash_player[i].left=0;
 }
-static int scene_flash_quad(scene_corona_context *c,int32_t image,const float position[3],float angle,float size)
+static int scene_flash_picture(scene_corona_context *c,const rf_particle_animation *a,uint32_t frame,const float position[3],float angle,float size,uint32_t rgba)
 {
-    const rf_particle_animation *a;rf_particle_screen_polygon polygon={0};rf_particle_draw_vertex vertices[12];
+    rf_particle_screen_polygon polygon={0};rf_particle_draw_vertex vertices[12];
     rf_particle_vertex_environment e={0};rf_particle_render_environment re={1,1,0,2};rf_particle_render_states states={0};
-    int32_t frame=0;uint32_t i;int status;
-    if(image<0 || !(size>0))return RF_OK;a=scene_flash.images+image;
-    if(a->count>1){status=rf_bitmap_animation_frame((uint32_t)((uint64_t)c->stream->particle_frame*1000/60),0,a->rate,a->count,1,&frame);if(status)return status;}
-    if(frame<0 || (uint32_t)frame>=a->count)return RF_RANGE;
+    uint32_t i;int status;
+    if(!(size>0))return RF_OK;if(frame>=a->count)return RF_RANGE;
     /* 555510 takes the full width, 555ac0 the half. */
     status=rf_particle_world_billboard(&c->stream->particle_camera,position,angle,size*.5f,1,1,&polygon);if(status || !polygon.count)return status;
     status=rf_particle_render_decode(RF_PARTICLE_GLOW_MODE,&re,&states);if(status)return status;
-    e.rgba=0xffffffffu;e.vertex_color=states.vertex_color;e.vertex_alpha=states.vertex_alpha;
+    e.rgba=rgba;e.vertex_color=states.vertex_color;e.vertex_alpha=states.vertex_alpha;
     e.depth_scale=e.reciprocal_scale=c->stream->particle_camera.view.scale[2];e.uv_scale[0]=e.uv_scale[1]=1;
     for(i=0;i<polygon.count;i++){status=rf_particle_vertex_encode(&e,polygon.vertices+i,vertices+i);if(status)return status;}
     ++rf_scene_muzzle_flash[2];return c->sink(c->context,vertices,polygon.count,a->images+frame,RF_PARTICLE_GLOW_MODE);
+}
+static int scene_flash_quad(scene_corona_context *c,int32_t image,const float position[3],float angle,float size)
+{
+    const rf_particle_animation *a;int32_t frame=0;int status;
+    if(image<0)return RF_OK;a=scene_flash.images+image;
+    if(a->count>1){status=rf_bitmap_animation_frame((uint32_t)((uint64_t)c->stream->particle_frame*1000/60),0,a->rate,a->count,1,&frame);if(status)return status;}
+    return frame<0?RF_RANGE:scene_flash_picture(c,a,(uint32_t)frame,position,angle,size,0xffffffffu);
 }
 static float scene_flash_turn(uint32_t fixed)
 {
@@ -242,8 +248,10 @@ static int scene_muzzle_flash_draw(scene_corona_context *c)
         for(k=0;k<3;k++)point[k]=view->origin[k]+view->basis[k]*eye[0]+view->basis[3+k]*eye[1]+view->basis[6+k]*eye[2];
         if(scene_flash_player[human].taser) {
             weapon=campaign_riot_id;if(weapon<0 || weapon>=64)return RF_OK;
+            if(scene_flash_player[human].left>0){status=scene_flash_quad(c,scene_flash.image[weapon][1],point,0,scene_flash.radius[weapon][1]*scale);if(status)return status;} /* 4ab86a */
             return scene_flash_quad(c,scene_flash.image[weapon][0],point,0,scene_flash.radius[weapon][0]*scale*(rf_scene_player_swim[2]?1.5f:1.f));
         }
+        if(weapon==campaign_riot_id)return RF_OK;
         return scene_flash_quad(c,scene_flash.image[weapon][0],point,scene_flash_turn(scene_flash_fixed(weapon)),scene_flash.radius[weapon][0]*scale);
     }
     return RF_OK;

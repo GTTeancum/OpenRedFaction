@@ -19,7 +19,7 @@ typedef struct scene_clip {
 static struct {
     scene_clip *items;uint32_t count,bytes;rf_random_state random;
     struct {uint32_t clip,active;float position[3],basis[9],age;} plays[SCENE_CLIP_VFX_PLAYS];
-    int32_t splash[5];uint32_t frame;rf_particle_animation bubble,shard; /* 4c9320, 40ffc0 */
+    int32_t splash[5];uint32_t frame;rf_particle_animation bubble,shard,smoke; /* 4c9320, 40ffc0, 4a9ae2 */
 } scene_vclips;
 /* clips, bytes, skipped parts, plays, sprites, particles, vfx plays, explosions, sounds, last status */
 uint32_t rf_scene_vclips[10];
@@ -38,7 +38,7 @@ static void scene_vclips_close(void)
         rf_particle_animation_close(&scene_vclips.items[i].sprite);rf_particle_animation_close(&scene_vclips.items[i].particle);
         scene_clip_vfx_close(&scene_vclips.items[i].vfx);
     }
-    rf_particle_animation_close(&scene_vclips.bubble);rf_particle_animation_close(&scene_vclips.shard);free(scene_vclips.items);memset(&scene_vclips,0,sizeof(scene_vclips));memset(scene_vclips.splash,-1,sizeof(scene_vclips.splash));
+    rf_particle_animation_close(&scene_vclips.bubble);rf_particle_animation_close(&scene_vclips.shard);rf_particle_animation_close(&scene_vclips.smoke);free(scene_vclips.items);memset(&scene_vclips,0,sizeof(scene_vclips));memset(scene_vclips.splash,-1,sizeof(scene_vclips.splash));
 }
 static void scene_clip_image(rf_particle_animation *image,const char *name,rf_vpp *maps,uint32_t map_count)
 {
@@ -50,21 +50,21 @@ static void scene_clip_image(rf_particle_animation *image,const char *name,rf_vp
     else scene_vclips.bytes+=image->resident_bytes;
 }
 /* The textures of a VFX join the scene's, as the tracer's do. */
-static void scene_clip_vfx_open(scene_clip *c,rf_vpp *meshes,rf_vpp *maps,uint32_t map_count,rf_materials *materials)
+static void scene_clip_vfx_open(const char *name,scene_rocket_visual **visual,float *frames,rf_vpp *meshes,rf_vpp *maps,uint32_t map_count,rf_materials *materials)
 {
     scene_rocket_visual *v;uint32_t i,n=0;rf_material *grown;int ok=1;
     v=calloc(1,sizeof(*v));if(!v)return;
-    if(rf_vfx_geometry_asset_open(meshes,c->definition.vfx,96*1024,&v->geometry) ||
+    if(rf_vfx_geometry_asset_open(meshes,name,96*1024,&v->geometry) ||
        rf_vfx_asset_materials_open(v->geometry,maps,map_count,128*1024,&v->materials))ok=0;
     if(ok) {
         n=v->materials->textures.texture_count;
         for(i=0;i<v->geometry->count;i++) {
             const rf_vfx_mesh_timing *timing=&v->geometry->meshes[i]->prefix.timing;
             if(v->geometry->meshes[i]->prefix.faces>128)ok=0;
-            if((timing->end-timing->start)*15>c->vfx_frames)c->vfx_frames=(timing->end-timing->start)*15;
+            if((timing->end-timing->start)*15>*frames)*frames=(timing->end-timing->start)*15;
         }
         for(i=0;i<n;i++)if(v->materials->textures.textures[i].animation.count!=1)ok=0;
-        if(!(c->vfx_frames>0) || materials->count+n>RF_CAMPAIGN_TEXTURE_SLOTS-8u)ok=0;
+        if(!(*frames>0) || materials->count+n>RF_CAMPAIGN_TEXTURE_SLOTS-8u)ok=0;
     }
     grown=ok?realloc(materials->items,(materials->count+n+1u)*sizeof(*grown)):NULL;
     if(!grown){scene_clip_vfx_close(&v);++rf_scene_vclips[2];return;}
@@ -74,7 +74,7 @@ static void scene_clip_vfx_open(scene_clip *c,rf_vpp *meshes,rf_vpp *maps,uint32
         grown[materials->count]=(rf_material){*image,RF_OK,v->materials->textures.textures[i].animation.archive_index};
         materials->allocated_bytes+=sizeof(*grown)+image->bytes;memset(image,0,sizeof(*image));++materials->count;++materials->loaded;
     }
-    c->vfx=v;
+    *visual=v;
 }
 /* The slot of a loaded clip, or -1. */
 static int32_t scene_clip_find(int32_t index)
@@ -92,7 +92,7 @@ static int32_t scene_clip_open(const char *name,rf_vpp *tables,rf_vpp *meshes,rf
     if(c->definition.has_particle && c->definition.particle_count>0)scene_clip_image(&c->particle,c->definition.particle.bitmap,maps,map_count);
     if(c->definition.vfx[0]) {
         if(scene_piece_same(c->definition.vfx,"WaterRipple01.vfx"))c->ripple=1;
-        else scene_clip_vfx_open(c,meshes,maps,map_count,materials);
+        else scene_clip_vfx_open(c->definition.vfx,&c->vfx,&c->vfx_frames,meshes,maps,map_count,materials);
     }
     rf_scene_vclips[1]=scene_vclips.bytes;return (int32_t)scene_vclips.count-1;
 }
@@ -138,6 +138,7 @@ static const rf_particle_animation *scene_vclips_image(uint32_t tag)
     const rf_particle_animation *a;
     if(tag==SCENE_CLIPS*2+1)return scene_steam_image();
     if(tag==SCENE_CLIPS*2+2)return scene_vclips.shard.count?&scene_vclips.shard:NULL;
+    if(tag==SCENE_CLIPS*2+3)return scene_vclips.smoke.count?&scene_vclips.smoke:NULL;
     if(tag==SCENE_CLIPS*2)return scene_vclips.bubble.count?&scene_vclips.bubble:NULL;
     if((tag>>1)>=scene_vclips.count)return NULL;
     a=tag&1u?&scene_vclips.items[tag>>1].particle:&scene_vclips.items[tag>>1].sprite;return a->count?a:NULL;

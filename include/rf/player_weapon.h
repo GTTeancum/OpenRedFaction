@@ -29,6 +29,8 @@ typedef struct rf_player_weapon {
     rf_model_attachment weapon_tag;uint32_t has_weapon_tag;
     /* 4c8c30, 4c8dc0: shell_eject_1, shell_eject_2, clip_eject_1 (else the first). */
     rf_model_attachment eject_tag[3];uint32_t has_eject_tag[3];
+    /* fork_1 (4abe07), thruster_1 (4c8d60) or pilot_light_1 (4ab9bf); cart_1 (4abe1d). */
+    rf_model_attachment effect_tag[2];uint32_t has_effect_tag[2];
 } rf_player_weapon;
 int rf_player_weapon_open_view(rf_vpp *meshes,rf_vpp *motions,rf_vpp *maps,uint32_t map_count,
     const rf_weapon_view_definition *definition,uint32_t budget,rf_player_weapon **result);

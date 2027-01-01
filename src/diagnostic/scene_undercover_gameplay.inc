@@ -71,40 +71,33 @@ static int scene_undercover_after_advance(scene_stream *s)
     if(!status && changed && rf_scene_combat_trace)printf("UNDERCOVER_MODE %u\n",s->undercover->mode.attached);
     return status;
 }
-static int scene_undercover_draw(scene_stream *s)
+/* A model without bones at a place of the view model's space, with the view
+ * and depths of that model (4ac247, 4abd89, 4aba64). */
+static int scene_view_static_draw(scene_stream *s,const rf_player_weapon *w,const rf_static_render_resource *render,
+    const rf_model_materials *materials,uint32_t base,uint32_t textures,const float pose[12])
 {
-    scene_undercover_resources *o=s->undercover;rf_model_projection camera={0},view;
-    rf_model_render_buffers buffers={0};rf_model_lighting lights={0};
+    rf_model_projection camera={0},view;rf_model_render_buffers buffers={0};rf_model_lighting lights={0};
     rf_model_render_output attributes={1,{255,255,255},255,1,1};
     rf_model_clip_planes planes={0};rf_model_clip_projection projection={0};
-    float pose[12];uint32_t part,batch,k,initial=s->mesh->count;int status;
-    rf_scene_undercover[6]=0;
-    if(!o || scene_player_weapon_holstered() || campaign_equipped_slot!=16 || campaign_explicit_unarmed ||
-       !campaign_player_inventory.owned[campaign_slot_weapon(16)] || campaign_player_damage.state.effects.health<=0 ||
-       !scene_undercover_mode_visible(&o->mode))return RF_OK;
-    status=scene_undercover_mode_pose(&o->mode,s->player_weapon[16],pose);if(status)return status;
-    /* RF.exe4ac21a places the silencer tag through the current weapon pose;
-     * 4ac247 draws it before4ac393 restores the world FOV. Use the same
-     * authored view/clip projection as its parent, then enter tag-local space.
-     * The evaluated attachment pose already supplies its local translation. */
-    status=scene_player_weapon_view_prepare(s->player_weapon[16],&camera,&projection);if(status)return status;
+    uint32_t part,batch,k;int status;
+    status=scene_player_weapon_view_prepare(w,&camera,&projection);if(status)return status;
     status=rf_model_local_view(&camera,pose+9,pose,&view);if(status)return status;
     planes.near_depth=.01f;planes.far_depth=1000;
     buffers.cache=s->npc_memory;buffers.clip=(float(*)[3])((uint8_t*)s->npc_memory+4096*32);
     buffers.second=(float(*)[3])((uint8_t*)s->npc_memory+4096*44);
     buffers.vertices=(uint8_t(*)[40])((uint8_t*)s->npc_memory+4096*56);buffers.capacity=4096;
     scene_view_part_light(s,pose,&lights);
-    for(part=0;part<o->render.part_count;part++) {
-        uint32_t li=o->render.parts[part].first_lod;const rf_static_render_lod *lod;const rf_model_geometry *g;
-        if(li>=o->render.lod_count)return RF_FORMAT;
-        lod=o->render.lods+li;g=&lod->geometry;
+    for(part=0;part<render->part_count;part++) {
+        uint32_t li=render->parts[part].first_lod;const rf_static_render_lod *lod;const rf_model_geometry *g;
+        if(li>=render->lod_count)return RF_FORMAT;
+        lod=render->lods+li;g=&lod->geometry;
         for(batch=0;batch<g->batch_count;batch++) {
             const rf_model_draw_batch *b=g->batches+batch;uint32_t slot,first=s->mesh->count,emitted;
             if(b->material==UINT32_MAX)continue;
-            if(b->material>=o->materials.count)return RF_FORMAT;
-            memcpy(&slot,o->materials.items[b->material].record.bytes+0x10,4);
-            if(slot>=s->undercover_textures)return RF_FORMAT;
-            status=scene_view_model_retain(s,g,batch,NULL,0,&view,s->undercover_base+slot,&lights);
+            if(b->material>=materials->count)return RF_FORMAT;
+            memcpy(&slot,materials->items[b->material].record.bytes+0x10,4);
+            if(slot>=textures)return RF_FORMAT;
+            status=scene_view_model_retain(s,g,batch,NULL,0,&view,base+slot,&lights);
             if(status==RF_OK)continue;
             if(status!=RF_NOT_FOUND)return status;
             status=scene_model_scratch_prepare(&buffers,b->vertices);if(status)return status;
@@ -112,11 +105,26 @@ static int scene_undercover_draw(scene_stream *s)
             status=rf_preview_static_model_emit(g,batch,&buffers,s->npc_indices,s->npc_pool,&view,&planes,&projection,
                 &attributes,s->mesh,s->capacity,&emitted,lod->planes+b->first_triangle,NULL);if(status)return status;
             for(k=first;k<s->mesh->count;k++) {
-                rf_preview_vertex *v=s->mesh->vertices+k;v->material=s->undercover_base+slot;
+                rf_preview_vertex *v=s->mesh->vertices+k;v->material=base+slot;
                 v->position[2]=16384.0f/(1.0f+v->texture[2]);
             }
         }
     }
+    return RF_OK;
+}
+static int scene_undercover_draw(scene_stream *s)
+{
+    scene_undercover_resources *o=s->undercover;float pose[12];uint32_t initial=s->mesh->count;int status;
+    rf_scene_undercover[6]=0;
+    if(!o || scene_player_weapon_holstered() || campaign_equipped_slot!=16 || campaign_explicit_unarmed ||
+       !campaign_player_inventory.owned[campaign_slot_weapon(16)] || campaign_player_damage.state.effects.health<=0 ||
+       !scene_undercover_mode_visible(&o->mode))return RF_OK;
+    /* RF.exe4ac21a places the silencer tag through the current weapon pose;
+     * 4ac247 draws it before4ac393 restores the world FOV. Use the same
+     * authored view/clip projection as its parent, then enter tag-local space.
+     * The evaluated attachment pose already supplies its local translation. */
+    status=scene_undercover_mode_pose(&o->mode,s->player_weapon[16],pose);if(status)return status;
+    status=scene_view_static_draw(s,s->player_weapon[16],&o->render,&o->materials,s->undercover_base,s->undercover_textures,pose);if(status)return status;
     rf_scene_undercover[6]=s->mesh->count-initial;
     return RF_OK;
 }

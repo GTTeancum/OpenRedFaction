@@ -1209,6 +1209,10 @@ static uint32_t scene_glass_find(uint32_t);
 static int scene_water_splash(scene_stream *,uint32_t,const float *,float,uint32_t,uint32_t);
 static int scene_water_splash_round(scene_stream *,int32_t,const float *,float,uint32_t);
 static uint32_t scene_water_surface(const scene_stream *,const float *,double *);
+static int scene_view_fx_tick(scene_stream *,uint32_t,uint32_t);
+static int scene_view_fx_draw(scene_stream *,const rf_player_weapon *,const rf_model_projection *);
+static int scene_view_fx_shatter_draw(scene_stream *);
+static int scene_view_fx_screen(rf_scene_particle_sink,void *);
 /* scene_round_walls.inc: piercing rounds at walls */
 typedef struct scene_wall_round {int32_t weapon;float *power,way[3],from[3],next[3];uint32_t onward;} scene_wall_round;
 static scene_wall_round *scene_wall_round_now;
@@ -2805,7 +2809,7 @@ int rf_scene_draw_player_flash(rf_scene_particle_sink sink,void *context)
         if(sink){status=sink(context,vertices,4,NULL,0x18000);if(status)return status;}
         campaign_player_flash=next;
     }
-    return RF_OK;
+    return scene_view_fx_screen(sink,context);
 }
 uint32_t rf_scene_mp_fade_alpha(void);
 static int scene_draw_death_prompt(rf_scene_particle_sink,void *);
@@ -13505,6 +13509,7 @@ static int scene_turret_set_friendliness(uint32_t handle,uint32_t value)
 #include "scene_riot_shield_history.inc"
 #include "scene_player_shield_lifecycle.inc"
 #include "scene_player_shield_contact.inc"
+#include "scene_view_fx_state.inc"
 #include "scene_player_shield_damage.inc"
 static int scene_npc_shields_load(const char *path)
 {
@@ -18702,6 +18707,7 @@ static int campaign_combat_input_tick(scene_stream *stream,uint32_t frame,const 
             if(wet){player_input.fire=player_input.alt_fire=0;++rf_scene_underwater_fire[0];rf_scene_underwater_fire[1]=(uint32_t)d;rf_scene_underwater_fire[2]=frame;}
         }
     }
+    if(scene_view_fx_shattering())player_input.fire=player_input.alt_fire=0;
     if(!frame){scene_player_rocket_lock_reset(stream,0);memset(rf_scene_rocket_lock,0,sizeof(rf_scene_rocket_lock));memset(rf_scene_rocket_contacts,0,sizeof(rf_scene_rocket_contacts));dev_refill_held=0;memset(stream->rockets,0,sizeof(stream->rockets));if(scene_rocket_trail_ready)scene_rocket_trail_forget();memset(rf_scene_rockets,0,sizeof(rf_scene_rockets));memset(rf_scene_rocket_blast,0,sizeof(rf_scene_rocket_blast));}
     if(!frame){memset(rf_scene_combat_pain,0,sizeof(rf_scene_combat_pain));memset(rf_scene_pain_attack_gate,0,sizeof(rf_scene_pain_attack_gate));combat_pain_random.value=1;}
     if(!frame){memset(rf_scene_rifle_alt,0,sizeof(rf_scene_rifle_alt));campaign_rifle_alt_random.value=1;memset(rf_scene_weapon_drops,0,sizeof(rf_scene_weapon_drops));rf_scene_combat_event_count=0;memset(rf_scene_combat_events,0,sizeof(rf_scene_combat_events));memset(rf_scene_shotgun,0,sizeof(rf_scene_shotgun));campaign_shotgun_random.value=1;campaign_last_alt=0;memset(rf_scene_riot,0,sizeof(rf_scene_riot));combat_surface_frame=UINT32_MAX;}
@@ -23299,6 +23305,7 @@ static int scene_player_weapon_advance(scene_stream *stream,uint32_t frame)
     rf_player_weapon *w=stream->player_weapon[campaign_view_slot()];int status,request=-1;
     if(stream->player_pose_frame==frame+1 && stream->player_slot==campaign_view_slot())return RF_OK;
     if(!frame)memset(rf_scene_player_weapon,0,sizeof(rf_scene_player_weapon));
+    status=scene_view_fx_tick(stream,frame,frame && rf_scene_combat[0]!=stream->player_shots);if(status)return status;
     if(scene_player_weapon_holstered() || campaign_explicit_unarmed || !campaign_player_inventory.owned[campaign_slot_weapon(campaign_equipped_slot)]){rf_scene_player_weapon[2]=0;stream->player_slot=UINT32_MAX;return RF_OK;}
     if(!w)return RF_OK;
     if(!frame || stream->player_slot!=campaign_view_slot())request=campaign_equipped_slot==11 && rf_scene_combat[0]!=stream->player_shots?1:0;
@@ -23349,6 +23356,7 @@ static int scene_player_weapon_draw(scene_stream *stream,uint32_t frame)
     scene_muzzle_flash_pose(0);
     if(scene_turret_player_active())return RF_OK;
     status=scene_player_weapon_advance(stream,frame);if(status)goto done;
+    if(scene_view_fx_shattering()){status=scene_view_fx_shatter_draw(stream);goto done;}
     if(scene_player_weapon_holstered() || campaign_explicit_unarmed || !campaign_player_inventory.owned[campaign_slot_weapon(campaign_equipped_slot)] || !w)return RF_OK;
     if(campaign_player_damage.state.effects.health<=0)return RF_OK;
     /* Looking through the sniper or scoped-rifle sight shows only the scope
@@ -23390,6 +23398,7 @@ static int scene_player_weapon_draw(scene_stream *stream,uint32_t frame)
     }
     status=scene_ammo_digits_draw(stream,w,&view);if(status){rf_scene_weapon_digits[3]=(uint32_t)status;goto done;}
     status=scene_remote_hand_draw(stream,w,&view);if(status)goto done;
+    status=scene_view_fx_draw(stream,w,&view);rf_scene_view_fx[7]=status?(uint32_t)status:rf_scene_view_fx[7];if(status)goto done;
     rf_scene_player_weapon[2]=stream->mesh->count-start;
 done:
     rf_scene_player_weapon_view[13]=stream->mesh->count-start;
@@ -23398,6 +23407,7 @@ done:
 }
 #include "scene_jeep_gunner_view.inc"
 #include "scene_undercover_gameplay.inc"
+#include "scene_view_fx.inc"
 static int scene_weapon_draw(scene_stream *stream,uint32_t frame)
 {
     scene_weapon_context c={0};rf_weapon_world_draw_ops ops={scene_weapon_place,scene_weapon_submit};
@@ -24046,6 +24056,7 @@ done:
     if(c.snapshot_owned)free(c.snapshot.objects);if(status)++rf_scene_volume_draw[7];return status;
 }
 #include "scene_muzzle_flash.inc"
+#include "scene_view_fx_sprites.inc"
 #include "scene_moving_lights.inc"
 #include "scene_pieces.inc"
 #include "scene_object_emitters.inc"
@@ -24060,7 +24071,7 @@ int rf_scene_draw_coronas(rf_scene_particle_sink sink,void *context)
     /* Fresh owners have no room or samples before the first room refresh. */
     c.stream=stream;c.sink=sink;c.context=context;
     if(!campaign_glare_rooms){++rf_scene_corona_draw[0];status=scene_rail_trail_draw(stream,sink,context);
-        if(!status)status=scene_player_tracers_draw(stream,sink,context);return status?status:scene_muzzle_flash_draw(&c);}
+        if(!status)status=scene_player_tracers_draw(stream,sink,context);if(!status)status=scene_muzzle_flash_draw(&c);return status?status:scene_view_fx_sprites(&c);}
     rf_scene_corona_draw[6]=0;
     if(rf_scene_diagnostic_checksums_enabled || rf_scene_volume_test_enabled) {
         status=scene_corona_snapshot(&c);if(status)return status;
@@ -24071,7 +24082,7 @@ int rf_scene_draw_coronas(rf_scene_particle_sink sink,void *context)
     if(c.snapshot_owned)free(c.snapshot.objects);if(status)++rf_scene_corona_draw[7];
     if(!status)status=scene_rail_trail_draw(stream,sink,context);
     if(!status)status=scene_player_tracers_draw(stream,sink,context);
-    if(!status)status=scene_muzzle_flash_draw(&c);return status;
+    if(!status)status=scene_muzzle_flash_draw(&c);if(!status)status=scene_view_fx_sprites(&c);return status;
 }
 #include "scene_moving_support_test.inc"
 #include "scene_event_gameplay.inc"
@@ -26016,6 +26027,7 @@ static int scene_miner(const rf_level *level,int32_t uid,const char *meshes_path
     if(campaign_spawn){scene_pieces_open(tables_path,&archive,maps,map_count);
         scene_vclips_open(tables_path,&archive,maps,map_count,materials);
         scene_vehicle_death_open(tables_path,&archive,maps,map_count,materials);scene_pieces_merge(materials);
+        scene_view_fx_open(stream,&archive,maps,map_count,materials);
         scene_steam_close();{rf_vpp tables={0};if(tables_path && !rf_vpp_open(&tables,tables_path)){scene_steam_open(geometry,&tables,maps,map_count);rf_vpp_close(&tables);}}}
     if(sink) {
         rf_preview_close(&actor);
@@ -26335,7 +26347,7 @@ done:
     rf_level_visibility_close(&stream->visibility);
     free(stream->light_scratch_memory);
     scene_glass_close(stream);scene_decals_close();scene_prop_lights_close();scene_moving_lights_close();scene_fire_close();scene_weapon_drops_close();scene_floor_lightmaps=NULL;memset(scene_player_lights,0,sizeof(scene_player_lights));
-    scene_muzzle_flash_close();scene_pieces_close();scene_vclips_close();scene_steam_close();
+    scene_muzzle_flash_close();scene_view_fx_close();scene_pieces_close();scene_vclips_close();scene_steam_close();
     scene_light_regeneration_close(stream);
     rf_lightmap_rgb_close(&stream->light_rgb);free(stream->light_overlay_work);
     rf_visibility_light_storage_close(&stream->light_storage);

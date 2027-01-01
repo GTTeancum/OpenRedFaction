@@ -10,19 +10,19 @@
 static scene_player_shield_state scene_player_shield_damage_state;
 typedef struct scene_player_shield_candidate {
     rf_collision_model_response_hit hit;
-    float forward[3],travel[3];uint32_t player;
+    float forward[3],travel[3],point[3],normal[3];uint32_t player; /* point and normal: in the view model */
 } scene_player_shield_candidate;
 /* intercepts, breaks, current durability bits, last incoming source */
 uint32_t rf_scene_player_shield[4];
 static void scene_player_shield_damage_reset(void)
-{scene_player_shield_reset(&scene_player_shield_damage_state);memset(rf_scene_player_shield,0,sizeof(rf_scene_player_shield));}
+{scene_view_fx_reset_player(scene_view_fx_players+scene_pass_human());scene_player_shield_reset(&scene_player_shield_damage_state);memset(rf_scene_player_shield,0,sizeof(rf_scene_player_shield));}
 static int scene_player_shield_damage_sync(void)
 {
     uint32_t owned,selected;
     if(campaign_shield_id<0){scene_player_shield_reset(&scene_player_shield_damage_state);return RF_OK;}
     if(campaign_shield_id>=64)return RF_RANGE;
     owned=campaign_player_inventory.owned[campaign_shield_id]!=0;
-    if(!owned){scene_player_shield_reset(&scene_player_shield_damage_state);return RF_OK;}
+    if(!owned){scene_player_shield_reset(&scene_player_shield_damage_state);scene_view_fx_marks_clear();return RF_OK;}
     selected=owned && !scene_player_weapon_holstered() && !scene_driller_active(scene_actor_collision_owner) && !scene_turret_player_active() && campaign_equipped_slot==11 && !campaign_explicit_unarmed && campaign_player_damage.state.effects.health>0;
     return scene_player_shield_sync(&scene_player_shield_damage_state,&scene_npc_shields.definition,owned,selected);
 }
@@ -46,6 +46,11 @@ static int scene_player_shield_query(scene_stream *stream,const float eye[3],con
      * candidates that would later reject their damage from behind. */
     if((double)candidate.forward[0]*candidate.travel[0]+(double)candidate.forward[1]*candidate.travel[1]+(double)candidate.forward[2]*candidate.travel[2]>=0)return RF_OK;
     status=scene_player_shield_contact(stream->player_weapon[11],model_camera,eye,eye_basis,start,end,limit,&candidate.hit,&contact);if(status)return status;
+    if(contact)for(i=0;i<3;i++) {
+        uint32_t k;double p=model_camera[i],n=0;
+        for(k=0;k<3;k++){p+=((double)candidate.hit.point[k]-eye[k])*eye_basis[i*3+k];n+=(double)candidate.hit.normal[k]*eye_basis[i*3+k];}
+        candidate.point[i]=(float)p;candidate.normal[i]=(float)n;
+    }
     if(contact){candidate.player=campaign_player_object.handle;*out=candidate;*accepted=1;}
     return RF_OK;
 }
@@ -63,6 +68,8 @@ static int scene_player_shield_commit(const scene_player_shield_candidate *candi
     if(!result.intercepted)return RF_OK;
     ++rf_scene_player_shield[0];rf_scene_player_shield[1]+=result.broken;
     memcpy(rf_scene_player_shield+2,&scene_player_shield_damage_state.damage.health,4);rf_scene_player_shield[3]=request->source;
+    if(result.broken)scene_view_fx_shatter();
+    else if(scene_actor_collision_owner){status=scene_view_fx_shield_mark(scene_actor_collision_owner->player_weapon[11],candidate->point,candidate->normal);if(status)return status;}
     if(result.remove_weapon){
         campaign_player_inventory.owned[campaign_shield_id]=0;campaign_player_inventory.loaded[campaign_shield_id]=0;
         /* Publish selects an existing supported weapon. Explicitly unarm if
