@@ -9,6 +9,15 @@ typedef struct scene_player_riot_contact_record {
     uint32_t source,mode;int32_t weapon,kind;float damage;
     uint32_t (*current)(const void *);const void *context;
 } scene_player_riot_contact_record;
+/* 4c7ee3: a melee weapon's blow reaches as far as it would fly in its life. */
+static float scene_melee_reach(int32_t weapon,float otherwise)
+{
+    float reach=weapon>=0 && weapon<64?scene_tracer_weapons[weapon].velocity*scene_tracer_weapons[weapon].lifetime:0;
+    return reach>0 && reach<=100?reach:otherwise;
+}
+/* The riot stick's own sounds; the shield shares its contact, not those. */
+static void scene_player_riot_sound(const scene_player_riot_contact_record *contact,const char *name,const float point[3])
+{if(contact->weapon==campaign_riot_id)combat_sound(name,point);}
 static uint32_t scene_player_riot_contact_current(
     const scene_player_riot_contact_record *contact)
 {return contact && contact->current && contact->current(contact->context);}
@@ -51,6 +60,8 @@ static int scene_player_riot_melee_contact(scene_stream *stream,
     rf_weapon_flight_contact vehicle_contact;
     const float damage=contact?contact->damage:0;
     const int32_t kind=contact?contact->kind:-1;
+    const float reach=contact?scene_melee_reach(contact->weapon,contact->weapon==campaign_riot_id || campaign_equipped_slot<0?2.6f:
+        campaign_primary[campaign_equipped_slot].ai_attack_range):0;
     float eye[3],delta[3],end[3],nearest=1,amount;
     uint32_t i,target=UINT32_MAX,handle=UINT32_MAX,blocked;
     uint32_t shield_selected=0,vehicle_selected=0,clutter_selected=UINT32_MAX;
@@ -59,16 +70,16 @@ static int scene_player_riot_melee_contact(scene_stream *stream,
         return RF_RANGE;
     if(contact->mode && contact->mode!=SCENE_RIOT_ALTERNATE_MODE)return RF_FORMAT;
     if(!scene_player_riot_contact_current(contact))return RF_OK;
-    if(!isfinite(damage) || damage<0 || kind< -1 || kind>10)return RF_FORMAT;
+    if(!isfinite(damage) || damage<0 || !isfinite(reach) || reach<=0 || reach>100 || kind< -1 || kind>10)return RF_FORMAT;
     for(i=0;i<3;i++) {
         if(!isfinite(position[i]) || !isfinite(direction[i]))return RF_RANGE;
-        eye[i]=position[i];delta[i]=direction[i]*2.6f;end[i]=eye[i]+delta[i];
+        eye[i]=position[i];delta[i]=direction[i]*reach;end[i]=eye[i]+delta[i];
     }
     position=eye;
 
     {uint32_t hit; /* two-player: the other human */
      status=scene_human_ray_damage(stream,frame,position,delta,1,damage,kind,contact->source,&hit);if(status)return status;
-     if(hit){combat_sound("Riot Impact Flesh",end);++rf_scene_riot[4];return RF_OK;}}
+     if(hit){scene_player_riot_sound(contact,"Riot Impact Flesh",end);++rf_scene_riot[4];return RF_OK;}}
     /* Original body-before-shield selection, including strictly-nearer ties. */
     for(i=0;i<campaign_npc_body_count;i++) {
         campaign_npc_body *npc=campaign_npc_bodies+i;
@@ -156,7 +167,7 @@ static int scene_player_riot_melee_contact(scene_stream *stream,
                 rf_scene_detached_hitscan[4]=hit.piece.piece;
                 rf_scene_detached_hitscan[5]=npc_hash_bytes(2166136261u,hit.piece.hit.point,12);
                 combat_surface_frame=frame;
-                combat_sound("Riot Impact Default",hit.piece.hit.point);
+                scene_player_riot_sound(contact,"Riot Impact Default",hit.piece.hit.point);
                 if(!scene_player_riot_contact_current(contact))return RF_OK;
                 ++rf_scene_riot[4];
             }
@@ -193,7 +204,7 @@ static int scene_player_riot_melee_contact(scene_stream *stream,
             position,contact_end,0x26,&surface,&matched);if(status)return status;
         if(!scene_player_riot_contact_current(contact))return RF_OK;
         if(matched) {
-            combat_sound("Riot Impact Default",surface.hit.point);
+            scene_player_riot_sound(contact,"Riot Impact Default",surface.hit.point);
             if(!scene_player_riot_contact_current(contact))return RF_OK;
             ++rf_scene_riot[4];combat_surface_frame=frame;return RF_OK;
         }
@@ -255,7 +266,7 @@ static int scene_player_riot_melee_contact(scene_stream *stream,
             campaign_combat_event(frame,0,handle,amount,npc->damage.effects.health);
             if(contact->mode==SCENE_RIOT_ALTERNATE_MODE)++rf_scene_riot[3];
             for(i=0;i<3;i++)impact[i]=position[i]+delta[i]*nearest;
-            combat_sound("Riot Impact Flesh",impact);
+            scene_player_riot_sound(contact,"Riot Impact Flesh",impact);
             if(!scene_player_riot_contact_current(contact))return RF_OK;
             npc=scene_player_riot_contact_npc(handle,0,&target);if(!npc)return RF_OK;
             ++rf_scene_riot[4];
@@ -287,6 +298,17 @@ static int scene_player_riot_melee_contact(scene_stream *stream,
         }
     }
     return RF_OK;
+}
+
+/* 4c7ecb..4c8005 knows no shield: its blow meets props, glass, rubble and
+ * vehicles as the riot stick's does. */
+static uint32_t scene_player_shield_bash_current(const void *context)
+{(void)context;return campaign_equipped_slot==11 && campaign_player_damage.state.effects.health>0;}
+static int scene_player_shield_bash_impact(scene_stream *stream,uint32_t frame,
+    const float position[3],const float direction[3],const scene_player_shield_bash_event *event)
+{
+    scene_player_riot_contact_record contact={campaign_player_object.handle,0,campaign_shield_id,event->damage_type,event->damage,scene_player_shield_bash_current,NULL};
+    return scene_player_riot_melee_contact(stream,&contact,frame,position,direction);
 }
 
 /* Primary adapter keeps its existing ticket/live contract, profile and

@@ -17,14 +17,25 @@ static int bash_real_damage(uint32_t handle,const rf_damage_request *request,flo
     ++published;return rf_scene_npc_damage(handle,request,difficulty,clock_bits,&quiet,amount);
 }
 #define rf_scene_npc_damage bash_real_damage
+#undef RF_SCENE_PLAYER_RIOT_CONTACT_INCLUDED
 #define scene_player_shield_bash_state fixture_bash_state
-#define scene_player_shield_bash_impact fixture_bash_impact
+#define scene_player_shield_bash_save_pending fixture_bash_save_pending
+#define scene_player_shield_bash_restore_reset fixture_bash_restore_reset
 #define scene_player_shield_bash_input fixture_bash_input
+#define scene_player_riot_contact_record fixture_player_riot_contact_record
+#define scene_melee_reach fixture_melee_reach
+#define scene_player_riot_sound fixture_player_riot_sound
+#define scene_player_riot_contact_current fixture_player_riot_contact_current
+#define scene_player_riot_contact_npc_identity fixture_player_riot_contact_npc_identity
+#define scene_player_riot_contact_npc fixture_player_riot_contact_npc
+#define scene_player_riot_melee_contact fixture_player_riot_melee_contact
+#define scene_player_shield_bash_current fixture_player_shield_bash_current
+#define scene_player_shield_bash_impact fixture_player_shield_bash_impact
+#define scene_player_riot_primary_contact_guard fixture_player_riot_primary_contact_guard
+#define scene_player_riot_primary_contact_current fixture_player_riot_primary_contact_current
+#define scene_player_riot_primary_contact fixture_player_riot_primary_contact
 #include "../src/diagnostic/scene_player_shield_melee.inc"
-#undef scene_player_shield_bash_input
-#undef scene_player_shield_bash_impact
-#undef scene_player_shield_bash_state
-#undef rf_scene_npc_damage
+#include "../src/diagnostic/scene_player_riot_contact.inc"
 int main(int argc,char **argv)
 {
     scene_stream scene={0};rf_geometry_collision_world world={0};static campaign_npc_body owner;
