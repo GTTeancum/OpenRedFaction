@@ -35,6 +35,11 @@ int main(void)
     wall.solid=2;CHECK(drive(&c,9.9f,0)==0);wall.solid=UINT32_MAX; /* a lift door stays whole */
     ram.class_flags=0x400;wall.material=1;CHECK(drive(&c,9.9f,0)==0);
     wall.material=8;CHECK(drive(&c,3.1f,0)==RF_CONTACT_SURFACE_DRILLER&&drive(&c,2.9f,0)==0);
+    /* 4278e0: any vehicle thuds nose first, at over 45% of its speed. */
+    ram.class_flags=0;wall.material=1;ram.thud=0;
+    CHECK(drive(&c,4.4f,0)==0&&!ram.thud);CHECK(drive(&c,4.6f,0)==0&&ram.thud&&fabsf(ram.thud_at[2]-1.2f)<1e-4f);ram.thud=0;
+    CHECK(drive(&c,9,1.2f)==0&&!ram.thud);wall.solid=2;CHECK(drive(&c,9,0)==0&&ram.thud);wall.solid=UINT32_MAX;
+    campaign_contact_sound_group=-1;CHECK(!scene_vehicle_thud(&ram)&&!ram.thud&&rf_scene_vehicle_thud[0]==1&&!rf_scene_vehicle_thud[1]);
     c.ram=NULL;{rf_vehicle_rigid_state now={0};rf_vehicle_rigid_proposal next={0},out;
         now.orientation[0]=now.orientation[4]=now.orientation[8]=1;memcpy(next.orientation,now.orientation,36);
         next.position[2]=1;now.velocity[2]=next.velocity[2]=10;CHECK(!scene_vehicle_collision_resolve(&c,&now,&next,&out)&&out.position[2]<.21f);}

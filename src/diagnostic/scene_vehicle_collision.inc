@@ -14,6 +14,7 @@
 typedef struct scene_vehicle_ram {
     uint32_t class_flags;float speed;
     uint32_t route;rf_geometry_body_hit hit;
+    uint32_t thud;float thud_at[3];int32_t voice; /* 4278e0; the voice as its id plus one, 0 without one */
 } scene_vehicle_ram;
 typedef struct scene_vehicle_collision {
     const rf_geometry_collision_world *world;
@@ -25,7 +26,7 @@ typedef struct scene_vehicle_collision {
     int (*query)(void *,const rf_collision_body_query *,rf_geometry_body_hit *,uint32_t *);
     void *query_context;
     uint32_t crusher; /* Own handle when the class runs people over, else 0. */
-    scene_vehicle_ram *ram; /* NULL when the class does not ram walls. */
+    scene_vehicle_ram *ram; /* NULL for a dead vehicle and for query bodies. */
 } scene_vehicle_collision;
 /* scene_vehicle_crush.inc */
 static int scene_vehicle_crush_collect(const scene_vehicle_collision *,const rf_vehicle_rigid_state *,const float next[3]);
@@ -110,6 +111,13 @@ static int scene_vehicle_collision_resolve(void *context,const rf_vehicle_rigid_
             memcpy(surface.velocity,current->velocity,12);memcpy(surface.forward,current->orientation+6,12);memcpy(surface.normal,normal,12);
             status=rf_entity_contact_surface_route(&surface,&route);if(status)return status;
             if(route==RF_CONTACT_SURFACE_APC || route==RF_CONTACT_SURFACE_DRILLER){c->ram->route=route;c->ram->hit=hit;memcpy(c->ram->hit.contact.normal,normal,12);}
+        }
+        if(c->ram && !c->ram->route && !c->ram->thud) {
+            /* 4278e0: the nose meets the level or a mover at over a fifth of
+             * its speed (squared). The sound waits for the step to end. */
+            float speed=0,nose=0;
+            for(i=0;i<3;++i){speed+=current->velocity[i]*current->velocity[i];nose+=current->orientation[6+i]*normal[i];}
+            if(speed>c->ram->speed*c->ram->speed*.2f && nose<-.4f){c->ram->thud=1;memcpy(c->ram->thud_at,hit.contact.point,12);}
         }
         /* One millimetre separation, explicit first-pass contact policy. */
         f=fmaxf(0,f-.001f/sqrtf(length));

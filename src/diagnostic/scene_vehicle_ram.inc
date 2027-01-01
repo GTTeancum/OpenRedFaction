@@ -23,11 +23,25 @@ static int scene_vehicle_ram_damage(uint32_t handle,const rf_damage_request *req
     }
     return RF_OK;
 }
+/* 4278e0: "Sub Hit" at the contact, not again while it still sounds. */
+uint32_t rf_scene_vehicle_thud[2]; /* hits, sounds */
+static int scene_vehicle_thud(scene_vehicle_ram *ram)
+{
+    campaign_pain_audio_context audio={&combat_sound_random,RF_OK,rf_scene_weapon_audio,0};int32_t sample;
+    if(!ram->thud)return RF_OK;
+    ram->thud=0;++rf_scene_vehicle_thud[0];
+    if(campaign_contact_sound_group<0 || (ram->voice>0 && campaign_pain_audio_playing(&audio,ram->voice-1)))return audio.status;
+    sample=campaign_pain_audio_resolve(&audio,campaign_contact_sound_group);
+    ram->voice=campaign_pain_audio_play_voice(&audio,ram->thud_at,sample)+1;
+    if(ram->voice>0)++rf_scene_vehicle_thud[1];
+    return audio.status;
+}
 static int scene_vehicle_ram_flush(scene_stream *s,uint32_t frame,scene_vehicle_ram *ram,uint32_t handle,
     const rf_vehicle_rigid_state *body,float radius,const rf_static_model_tags *tags,uint32_t driven)
 {
     rf_weapon_flight_contact contact;rf_damage_request request={75,UINT32_MAX,-1,0,UINT32_MAX,0};
     rf_geomod_template *shape=&scene_vehicle_ram_shape;uint32_t route=ram->route,i,accepted=0;int status=RF_OK,post=0;
+    status=scene_vehicle_thud(ram);if(status)return status;
     if(!route)return RF_OK;
     ram->route=0;memset(&contact,0,sizeof(contact));rf_scene_vehicle_ram[3]=handle;rf_scene_vehicle_ram[4]=frame;
     memcpy(contact.hit.point,ram->hit.contact.point,12);memcpy(contact.hit.normal,ram->hit.contact.normal,12);

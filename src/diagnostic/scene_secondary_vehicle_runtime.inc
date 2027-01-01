@@ -198,7 +198,7 @@ static int scene_secondary_vehicle_bind(scene_stream *stream,scene_secondary_veh
     r->collision.query=scene_secondary_vehicle_collision_query;r->collision.query_context=&r->query;
     r->collision.crusher=r->profile!=4&&!r->retired?r->handle:0;
     r->ram.class_flags=r->profile==2?0x200u:0;r->ram.speed=r->physics.parameters.maximum_speed;
-    r->collision.ram=r->ram.class_flags&&!r->retired?&r->ram:NULL;
+    r->collision.ram=!r->retired?&r->ram:NULL;
     r->support.stream=stream;r->support.collision=&r->collision;r->support.physics=&r->physics;
     if(scene_secondary_vehicle_flight_profile(r->profile)){
         r->liquids.items=stream->liquid_rooms;r->liquids.count=stream->swim_room_count;r->liquids.bytes=stream->swim_bytes;

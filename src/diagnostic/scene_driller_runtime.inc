@@ -955,6 +955,8 @@ static int scene_driller_runtime_tick(scene_stream *s,uint32_t frame)
             if(controls&&!r->entry.session.active&&!campaign_vehicle_route.active){
                 status=scene_vehicle_ai_steer(r->entry.host.handle,&r->physics.state,&sub);if(status)goto fail;
             }
+            r->ram.class_flags=0;r->ram.speed=r->submarine_parameters.maximum_speed;r->ram.route=0;
+            r->submarine.collision.ram=r->fighter.collision.ram=r->entry.host.alive?&r->ram:NULL;
             r->fighter.collision.crusher=rf_scene_vehicle_enabled==5&&r->entry.host.alive?r->entry.host.handle:0;
             status=rf_vehicle_submersible_step(&r->physics.state,&r->submarine_parameters,&sub,scene_step_seconds,&wet_backend,&result);
         }else {uint32_t physics_clock=profile_clock&&profile_active?profile_clock():0;
@@ -970,7 +972,7 @@ static int scene_driller_runtime_tick(scene_stream *s,uint32_t frame)
             r->collision.crusher=rf_scene_vehicle_enabled!=4&&r->entry.host.alive?r->entry.host.handle:0;
             r->ram.class_flags=rf_scene_vehicle_enabled==2?0x200u:rf_scene_vehicle_enabled==1?0x400u:0;
             r->ram.speed=r->physics.parameters.maximum_speed;r->ram.route=0;
-            r->collision.ram=r->ram.class_flags&&r->entry.host.alive?&r->ram:NULL;
+            r->collision.ram=r->entry.host.alive?&r->ram:NULL;
             if(idle && r->rest_steps>=2 && frame%30){
                 memset(v->velocity,0,12);memset(v->momentum,0,12);++rf_scene_vehicle_rest[0];status=RF_OK;
             } else {float before[12];uint32_t k,still=1;
