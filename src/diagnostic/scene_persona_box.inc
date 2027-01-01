@@ -108,16 +108,7 @@ static int scene_persona_draw(const rf_hud_assets *a,rf_scene_particle_sink sink
         status=scene_hud_text_box(a,sink,context,RF_HUD_FONT_TEXT,line,(float)box.text[0],(float)(box.text[1]+(int32_t)(lines++*h)),0,0,box.text_color);if(status)return status;
     }
     picture=scene_persona.pictures+scene_persona.index;
-    if(picture->image.rgba) {
-        rf_particle_draw_vertex v[4]={{0}};
-        for(k=0;k<4;k++) {
-            uint32_t right=k==1 || k==2,bottom=k>=2;
-            v[k].screen[0]=(float)(box.image[0]+(right?(int32_t)picture->width:0));v[k].screen[1]=(float)(box.image[1]+(bottom?(int32_t)picture->height:0));
-            v[k].uv[0]=right?(float)picture->width/(float)picture->image.width:0;v[k].uv[1]=bottom?(float)picture->height/(float)picture->image.height:0;
-            v[k].reciprocal_w=1;v[k].argb=box.text_color;
-        }
-        status=sink(context,v,4,&picture->image,RF_PARTICLE_NORMAL_MODE);if(status)return status;
-    }
+    status=scene_picture_draw(sink,context,picture,(float)box.image[0],(float)box.image[1],box.text_color);if(status)return status;
     ++rf_scene_persona[3];return RF_OK;
 }
 #endif

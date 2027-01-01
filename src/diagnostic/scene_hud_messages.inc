@@ -88,6 +88,18 @@ static int scene_hud_story_draw(rf_scene_particle_sink sink,void *context,const 
      * use the authored subtitle Y and the existing full-width subtitle region;
      * do not guess a persona/portrait from its optional voice filename. */
     if(campaign_cutscene_runtime.active){width=552;y=(float)subtitle[1];}
+    else if(campaign_subtitle_plain) {
+        /* 4382d0: at most four lines in the plain color, with nothing behind them. */
+        uint32_t offset=0,length=0,line=0,consumed,pixels;char words[SCENE_HUD_LINE_BYTES];
+        while(length<capacity&&text[length])++length;
+        for(;offset<length&&line<4;line++) {
+            status=scene_hud_message_line(a,text+offset,length-offset,width,words,&consumed,&pixels);if(status)return status;
+            if(!consumed)break;offset+=consumed;
+            status=scene_hud_text_box(a,sink,context,RF_HUD_FONT_TEXT,words,(float)(320-(int32_t)pixels/2),
+                y+line*rf_hud_assets_font_height(a,RF_HUD_FONT_TEXT),0,0,rf_hud_assets_color(a,RF_HUD_COLOR_DEFAULT));if(status)return status;
+        }
+        rf_hud_text_diagnostic[3]+=line;++rf_hud_text_diagnostic[2];return RF_OK;
+    }
     status=scene_hud_message_block(a,sink,context,text,capacity,width,y,472,
         SCENE_HUD_MESSAGE_LINES,rf_hud_assets_color(a,RF_HUD_COLOR_MESSAGE),rf_hud_assets_color(a,RF_HUD_COLOR_MESSAGE_BACKGROUND));
     rf_hud_text_diagnostic[7]=(uint32_t)status;if(!status)++rf_hud_text_diagnostic[2];return status;
@@ -107,16 +119,14 @@ static int scene_hud_notice_draw(rf_scene_particle_sink sink,void *context,const
         color,rf_hud_assets_color(a,RF_HUD_COLOR_MESSAGE_BACKGROUND));
     rf_hud_text_diagnostic[7]=(uint32_t)status;if(!status)++rf_hud_text_diagnostic[5];return status;
 }
-static int scene_hud_countdown_draw(rf_scene_particle_sink sink,void *context,const char *text,
-    uint32_t seconds,uint32_t warning_color)
+/* 437d60: minutes, seconds and tenths, in the countdown color, with nothing
+ * behind them. (Its font, rfpc-large, is not in the port's atlas.) */
+static int scene_hud_countdown_draw(rf_scene_particle_sink sink,void *context,float remaining)
 {
-    const rf_hud_assets *a=particle_draw_stream->hud_assets;int32_t xy[2];uint32_t width,h,color;int status;
+    const rf_hud_assets *a=particle_draw_stream->hud_assets;int32_t xy[2];char text[16];int32_t minutes=(int32_t)remaining/60;int status;
     status=rf_hud_assets_position(a,39,xy);if(status)return status;
-    status=rf_hud_assets_text_width(a,RF_HUD_FONT_TEXT,text,&width);if(status)return status;
-    h=rf_hud_assets_font_height(a,RF_HUD_FONT_TEXT);if(!h||xy[0]<4||xy[1]<4||xy[0]+width>636||xy[1]+h>476)return RF_FORMAT;
-    color=seconds<=60?warning_color:rf_hud_assets_color(a,RF_HUD_COLOR_COUNTDOWN);
-    status=combat_hud_rect(sink,context,(float)xy[0]-4,(float)xy[1]-3,(float)width+8,(float)h+6,
-        rf_hud_assets_color(a,RF_HUD_COLOR_MESSAGE_BACKGROUND));if(status)return status;
-    status=scene_hud_text_box(a,sink,context,RF_HUD_FONT_TEXT,text,(float)xy[0],(float)xy[1],0,0,color);
+    if(minutes>99)minutes=99;
+    snprintf(text,sizeof(text),"%02d:%04.1f",(int)minutes,(double)fminf(remaining-(float)minutes*60,99.9f));
+    status=scene_hud_text_box(a,sink,context,RF_HUD_FONT_TEXT,text,(float)xy[0],(float)xy[1],0,0,rf_hud_assets_color(a,RF_HUD_COLOR_COUNTDOWN));
     rf_hud_text_diagnostic[7]=(uint32_t)status;if(!status)++rf_hud_text_diagnostic[6];return status;
 }

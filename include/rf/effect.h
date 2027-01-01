@@ -774,4 +774,17 @@ typedef struct rf_effect_pair {
  * Bounds checks reject original out-of-table indices. */
 int rf_effect_set_enabled(rf_effect_pair *pairs,uint32_t count,int32_t index,
     uint32_t override_mode,int32_t enabled,int32_t now_ms);
+/* 4980f0: the specks that drift around an eye under water, in rooms whose
+ * liquid has plankton. They live in a box of 6.6 units around the eye; one
+ * that leaves it returns on a face 6 units away. */
+#define RF_PLANKTON_COUNT 1024u
+typedef struct rf_plankton_mote {float position[3],velocity[3],radius;unsigned char color[4];} rf_plankton_mote; /* r,g,b,a */
+struct rf_physics_force_region;
+void rf_plankton_start(rf_plankton_mote *motes,uint32_t count,rf_random_state *random);
+/* The water's own push, and after how long to choose another. */
+int rf_plankton_drift(rf_random_state *random,float drift[3],uint32_t *milliseconds);
+/* Moves one speck. Returns 1 when it is ahead, under the surface and bright
+ * enough to draw, with its color's alpha set. */
+uint32_t rf_plankton_step(rf_plankton_mote *mote,const float eye[3],const float forward[3],float surface_y,const float drift[3],
+    const struct rf_physics_force_region *regions,uint32_t region_count,float seconds,rf_random_state *random);
 #endif

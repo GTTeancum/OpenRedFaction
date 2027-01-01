@@ -1629,3 +1629,55 @@ int rf_physics_publish_position(rf_physics_body_state *state,float published[3],
     *object_flags|=0x04000000u;state->flags&=~0x40000000u;
     return RF_OK;
 }
+static double plankton_range(rf_random_state *random,float low,float high)
+{uint32_t draw=0;rf_random_next(random,&draw);return (double)draw/32768.0*((double)high-low)+low;}
+void rf_plankton_start(rf_plankton_mote *motes,uint32_t count,rf_random_state *random)
+{
+    static const int base[3]={60,90,70};uint32_t i,k,draw=0;
+    for(i=0;i<count;i++) {
+        memset(motes+i,0,sizeof(*motes));motes[i].radius=(float)plankton_range(random,.02f,.05f);motes[i].color[3]=255;
+        for(k=0;k<3;k++){rf_random_next(random,&draw);motes[i].color[k]=(unsigned char)(int)((double)draw/32768.0*20.0-10.0+base[k]);}
+    }
+}
+int rf_plankton_drift(rf_random_state *random,float drift[3],uint32_t *milliseconds)
+{
+    static const float up[3]={0,1,0};uint32_t k,draw=0;float push;int status=rf_particle_cone_oriented(up,-1,random,drift);
+    if(status)return status;
+    push=(float)plankton_range(random,.2f,.5f);for(k=0;k<3;k++)drift[k]=(float)((double)drift[k]*push);
+    rf_random_next(random,&draw);*milliseconds=100+draw%101;return RF_OK;
+}
+static double plankton_square(const float v[3]){return ((double)v[0]*v[0]+(double)v[1]*v[1])+(double)v[2]*v[2];}
+uint32_t rf_plankton_step(rf_plankton_mote *m,const float eye[3],const float forward[3],float surface_y,const float drift[3],
+    const struct rf_physics_force_region *regions,uint32_t region_count,float seconds,rf_random_state *random)
+{
+    float push[3],offset[3],step;uint32_t k,region=UINT32_MAX,inside=1,draw=0;double square,level;
+    memcpy(push,drift,12);
+    if(region_count && !rf_physics_force_region_select(regions,region_count,m->position,&region) && region!=UINT32_MAX) {
+        const rf_physics_force_region *r=regions+region;float strength=r->strength;
+        memcpy(push,r->matrix+6,12);
+        if(r->flags&0xf0000u) {
+            float turn=(float)(r->flags>>16&15u)*.015625f,cosine=1.f-turn*turn;
+            if(rf_particle_cone_oriented(r->matrix+6,cosine,random,push))return 0;
+        }
+        for(k=0;k<3;k++)offset[k]=m->position[k]-r->center[k];
+        if(r->flags&4u)strength=(float)((1.0-plankton_square(offset)/r->radius_squared)*r->strength);
+        else if(r->flags&8u)strength=(float)(plankton_square(offset)/r->radius_squared*r->strength);
+        for(k=0;k<3;k++)push[k]=(float)((double)push[k]*strength);
+    }
+    for(k=0;k<3;k++){step=(float)((double)push[k]*seconds);m->velocity[k]=(float)((double)m->velocity[k]+step);}
+    for(k=0;k<3;k++){step=(float)((double)m->velocity[k]*seconds);m->position[k]=(float)((double)m->position[k]+step);}
+    for(k=0;k<3;k++)if(!((float)((double)eye[k]-6.6000003815f)<m->position[k] && (float)((double)eye[k]+6.6000003815f)>m->position[k]))inside=0;
+    if(!inside) {
+        uint32_t face;square=plankton_square(m->velocity);
+        if(square>1){float by=(float)square;for(k=0;k<3;k++)m->velocity[k]=(float)(1.0/by*m->velocity[k]);}
+        rf_random_next(random,&draw);face=draw%6u;
+        for(k=0;k<3;k++)offset[k]=face/2==k?(face&1u?-6.f:6.f):(float)plankton_range(random,-6,6);
+        for(k=0;k<3;k++)m->position[k]=(float)((double)eye[k]+offset[k]);
+    } else for(k=0;k<3;k++)offset[k]=(float)((double)m->position[k]-eye[k]);
+    if(!((double)offset[0]*forward[0]+(double)offset[1]*forward[1]+(double)offset[2]*forward[2]>0) || !(surface_y>=m->position[1]))return 0;
+    step=(float)plankton_square(offset);if(step<1)return 0;
+    level=step<5?(double)step*.2f:1.0-(double)step/(step>36?step:36.f);
+    m->color[3]=(unsigned char)(int)(level*128.0);if(m->color[3]<=5)return 0;
+    step=(float)(level*.01f);for(k=0;k<3;k++)m->position[k]=(float)(plankton_range(random,-step,step)+m->position[k]);
+    return 1;
+}

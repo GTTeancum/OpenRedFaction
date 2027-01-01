@@ -29,11 +29,12 @@ static int scene_fog_open(scene_stream *s,const rf_level *level)
     }
     return RF_OK;
 }
+static uint32_t scene_fog_room=UINT32_MAX; /* the eye's */
 static void scene_fog_view(const scene_stream *s,uint32_t room,const float position[3])
 {
     rf_scene_fog_state next={0};uint32_t wet=s->liquid_views&&room<s->swim_room_count;
     next.active=rf_view_fog_select(&scene_fog_level,wet?s->liquid_rooms+room:NULL,wet?s->liquid_views+room:NULL,
         position[1],next.color,&next.far_distance);
-    rf_scene_fog=next;
+    rf_scene_fog=next;scene_fog_room=room;
 }
 #endif

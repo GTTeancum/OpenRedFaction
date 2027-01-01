@@ -11690,6 +11690,7 @@ static uint32_t campaign_enemy_sight_phase_offset;
 static rf_level_message campaign_subtitle;
 static int32_t campaign_subtitle_deadline=-1;
 static uint32_t campaign_subtitle_uid;
+static uint32_t campaign_subtitle_plain; /* words of the game itself, not somebody's speech */
 static int32_t campaign_message_voice=-1;
 #include "scene_message_history.inc"
 #include "scene_message_audio.inc"
@@ -12028,17 +12029,20 @@ static int campaign_cutscene_tick(scene_stream *stream,int32_t now,uint32_t fram
 }
 static int campaign_show_message(void *context,const rf_level_event *event,int32_t now,uint32_t on)
 {
-    rf_level_message next;int status;int32_t duration,deadline;uint32_t voice_duration;
+    rf_level_message next;int status;int32_t duration,deadline;uint32_t voice_duration,plain;
     if(!on)return RF_OK; /* The original's OFF does nothing: a line always finishes. */
     if(campaign_message_speaker_busy(event))return RF_OK;
     status=rf_level_message_read_language(context,event->words[0],scene_text_language,&next);if(status)return status;
     /* Subtitle-only/missing-resource fallback stays readable. Audio ownership
      * is independent: another speaker must not truncate an active line. */
     duration=(int32_t)strlen(next.text)*55;if(duration<4000)duration=4000;if(duration>12000)duration=12000;
+    /* 4bb217: without a persona it is the game's own text, for four seconds
+     * (43852b). Speech shows none in the original; the port's subtitles stay. */
+    plain=event->values[0]==-1.f;if(plain)duration=4000;
     voice_duration=scene_persona_start(event,&next,now)?0:campaign_message_play(event,next.voice);
-    if(voice_duration>(uint32_t)duration)duration=(int32_t)voice_duration;
+    if(!plain && voice_duration>(uint32_t)duration)duration=(int32_t)voice_duration;
     status=rf_timer_set(&deadline,now,duration);if(status)return status;
-    campaign_subtitle=next;campaign_subtitle_uid=event->uid;campaign_subtitle_deadline=deadline;
+    campaign_subtitle=next;campaign_subtitle_uid=event->uid;campaign_subtitle_deadline=deadline;campaign_subtitle_plain=plain;
     scene_message_history_receive(event,&next);
     return RF_OK;
 }
@@ -19741,7 +19745,7 @@ int rf_scene_draw_combat_hud(rf_scene_particle_sink sink,void *context)
         uint32_t timer_color=seconds<=10?0xffee6060:seconds<=60?0xffffc060:0xffeeeeee;
         if(seconds>5999)seconds=5999;
         snprintf(timer,sizeof(timer),"TIME %02u:%02u",seconds/60,seconds%60);
-        if(particle_draw_stream->hud_assets)status=scene_hud_countdown_draw(sink,context,timer,seconds,timer_color);
+        if(particle_draw_stream->hud_assets)status=scene_hud_countdown_draw(sink,context,rf_scene_campaign_countdown.remaining);
         else {
             status=combat_hud_rect(sink,context,492,20,132,22,0xff101010);if(status)return status;
             status=combat_hud_text(sink,context,498,24,timer,timer_color);
@@ -24125,6 +24129,7 @@ done:
 }
 #include "scene_muzzle_flash.inc"
 #include "scene_view_fx_sprites.inc"
+#include "scene_plankton.inc"
 #include "scene_moving_lights.inc"
 #include "scene_pieces.inc"
 #include "scene_object_emitters.inc"
@@ -24139,7 +24144,7 @@ int rf_scene_draw_coronas(rf_scene_particle_sink sink,void *context)
     /* Fresh owners have no room or samples before the first room refresh. */
     c.stream=stream;c.sink=sink;c.context=context;
     if(!campaign_glare_rooms){++rf_scene_corona_draw[0];status=scene_rail_trail_draw(stream,sink,context);
-        if(!status)status=scene_player_tracers_draw(stream,sink,context);if(!status)status=scene_muzzle_flash_draw(&c);return status?status:scene_view_fx_sprites(&c);}
+        if(!status)status=scene_player_tracers_draw(stream,sink,context);if(!status)status=scene_muzzle_flash_draw(&c);if(!status)status=scene_plankton_draw(&c);return status?status:scene_view_fx_sprites(&c);}
     rf_scene_corona_draw[6]=0;
     if(rf_scene_diagnostic_checksums_enabled || rf_scene_volume_test_enabled) {
         status=scene_corona_snapshot(&c);if(status)return status;
@@ -24150,7 +24155,7 @@ int rf_scene_draw_coronas(rf_scene_particle_sink sink,void *context)
     if(c.snapshot_owned)free(c.snapshot.objects);if(status)++rf_scene_corona_draw[7];
     if(!status)status=scene_rail_trail_draw(stream,sink,context);
     if(!status)status=scene_player_tracers_draw(stream,sink,context);
-    if(!status)status=scene_muzzle_flash_draw(&c);if(!status)status=scene_view_fx_sprites(&c);return status;
+    if(!status)status=scene_muzzle_flash_draw(&c);if(!status)status=scene_plankton_draw(&c);if(!status)status=scene_view_fx_sprites(&c);return status;
 }
 #include "scene_moving_support_test.inc"
 #include "scene_event_gameplay.inc"
@@ -26230,6 +26235,7 @@ static int scene_miner(const rf_level *level,int32_t uid,const char *meshes_path
         stream->capacity=(uint32_t)capacity;stream->sink=sink;stream->context=context;stream->collision=collision;
         /* The level's own collision is only borrowed const by its readers. */
         if(campaign_spawn){status=scene_muzzle_flash_open(tables_path,maps,map_count);if(status)goto done;}
+        if(campaign_spawn){status=scene_plankton_open(stream,maps,map_count);if(status)goto done;}
         if(campaign_spawn){status=scene_glass_open(stream,geometry,(rf_geometry_collision_world *)collision,maps,map_count);if(status)goto done;}
         if(campaign_spawn){status=scene_decals_open(stream,geometry,level,maps,map_count);if(status)goto done;scene_blood_open(maps,map_count);scene_shadows_open(maps,map_count);scene_clocks_open(maps,map_count);status=scene_switches_open();if(status)goto done;}
         scene_late_load_mark(60,materials);
@@ -26341,7 +26347,7 @@ done:
     rf_scene_late_load[5]=rf_xbox_available_memory_pages();
 #endif
     rf_hud_scope_assets_close(stream->hud_scope);stream->hud_scope=NULL;
-    scene_damage_arrows_close();scene_defuse_art_close();
+    scene_damage_arrows_close();scene_picture_close(&scene_body_indicator);scene_defuse_art_close();
     rf_hud_assets_close(stream->hud_assets);stream->hud_assets=NULL;
     rf_vpp_close(&terrain_ui);
     if(!status&&!scene_live_load_active&&!scene_session_end_requested)status=scene_world_checkpoint_probe(stream,level,tables_path);
@@ -26531,7 +26537,7 @@ done:
     scene_campaign_wall_close(&stream->campaign_wall);rf_geometry_collision_overlay_close(&stream->terrain_collision);scene_campaign_geomod_close(&stream->campaign_geomod);scene_terrain_publication_close(&stream->terrain_publication);
     scene_terrain_sources_close(stream);rf_geomod_piece_registry_close(&stream->detached_pieces);
     free(stream->terrain_face_offsets);rf_geomod_terrain_close(&stream->terrain);scene_terrain_authored_close(&stream->terrain_authored);free(stream->terrain_template);free(stream->terrain_colors);free(stream->terrain_regions);free(stream->terrain_light_cache);free(stream->terrain_ids);free(stream->terrain_draw);free(stream->debris);
-    scene_fog_close(stream);free(stream->liquid_rooms);free(stream->surface_indices);
+    scene_plankton_close();scene_fog_close(stream);free(stream->liquid_rooms);free(stream->surface_indices);
     for(i=0;i<3;++i)if(form_states[i]!=states)free(form_states[i]);
     free(form_configs);free(states);if(motions_opened)rf_vpp_close(&motions);
     free(vertices);free(items);rf_preview_close(&actor);scene_human_models_close();rf_model_materials_close(&bundle);

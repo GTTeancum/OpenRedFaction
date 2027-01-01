@@ -6,6 +6,7 @@ static uint32_t scene_hud_integer(float value)
 {return isfinite(value)&&value>0?(value>=99999?99999:(uint32_t)value):0;}
 static uint32_t scene_hud_bucket(float value)
 {return !isfinite(value)||value<=0?0:value>=10?10:(uint32_t)value;}
+static scene_picture scene_body_indicator; /* 5974cc */
 static int scene_hud_sprite_draw(rf_scene_particle_sink sink,void *context,const rf_hud_sprite *sprite,
     float x,float y,float scale,uint32_t color)
 {
@@ -122,6 +123,11 @@ static int scene_hud_original_draw(rf_scene_particle_sink sink,void *context,uin
      * these are separate health/armor colors, not the opaque default color. */
     status=scene_hud_number(a,sink,context,RF_HUD_FONT_SMALL,scene_hud_integer(health),p[1],p[2],full);if(status)return status;
     status=scene_hud_number(a,sink,context,RF_HUD_FONT_SMALL,scene_hud_integer(armor),p[4],p[5],mid);if(status)return status;
+    if(scene_corpse_carried()) { /* 43a119: a sign that the player has a body on the shoulder */
+        int32_t at[2][2];for(i=0;i<2;i++){status=rf_hud_assets_position(a,40+i,at[i]);if(status)return status;}
+        status=scene_picture_draw(sink,context,&scene_body_indicator,(float)at[0][0],(float)at[0][1],0xffffffffu);if(status)return status;
+        status=scene_hud_text_box(a,sink,context,RF_HUD_FONT_TEXT,scene_text(5,""),(float)at[1][0],(float)at[1][1],0,0,rf_hud_assets_color(a,RF_HUD_COLOR_BODY));if(status)return status;
+    }
     }
     if(armed&&campaign_player_damage.state.effects.health>0&&
        !(!vehicle&&!mounted&&scene_scope.active && particle_draw_stream->hud_scope &&
@@ -214,7 +220,8 @@ static void scene_hud_open_optional(scene_stream *stream,const char *tables_path
     if(!status){memcpy(path,tables_path,prefix);memcpy(path+prefix,"ui.vpp",sizeof("ui.vpp"));status=rf_vpp_open(&ui,path);}
     if(!status)status=rf_vpp_open(&tables,tables_path);
     if(!status)status=rf_hud_assets_open(&stream->hud_assets,&ui,maps,map_count,&tables,RF_HUD_ASSETS_BUDGET);
-    if(!status){scene_damage_arrows_open(&ui,maps,map_count);scene_defuse_art_open(&ui,maps,map_count,&tables);scene_persona_open(&ui,maps,map_count,&tables);}
+    scene_picture_close(&scene_body_indicator);
+    if(!status){(void)scene_picture_open(&scene_body_indicator,&ui,maps,map_count,"body_indicator.tga",256u*256u*4u);scene_damage_arrows_open(&ui,maps,map_count);scene_defuse_art_open(&ui,maps,map_count,&tables);scene_persona_open(&ui,maps,map_count,&tables);}
     rf_vpp_close(&tables);rf_vpp_close(&ui);
     rf_hud_assets_diagnostic[1]=(uint32_t)status;rf_hud_assets_diagnostic[2]=stream->hud_assets!=NULL;
     rf_hud_assets_diagnostic[3]=rf_hud_assets_resident_bytes(stream->hud_assets);

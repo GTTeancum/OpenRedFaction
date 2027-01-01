@@ -33,8 +33,8 @@ int rf_liquid_view_read(const rf_geometry *g,uint32_t room,rf_liquid_view *out)
     if(!p[32])return RF_NOT_FOUND;
     if(n>left-42)return RF_FORMAT;
     p+=42+n;left-=42+n;if(left<10)return RF_FORMAT;
-    n=(uint32_t)p[8]|((uint32_t)p[9]<<8);if(n>left-10 || left-10-n<4)return RF_FORMAT;
-    memcpy(value.color,p+4,4);memcpy(&value.visibility,p+10+n,4);
+    n=(uint32_t)p[8]|((uint32_t)p[9]<<8);if(n>left-10 || left-10-n<13)return RF_FORMAT;
+    memcpy(value.color,p+4,4);memcpy(&value.visibility,p+10+n,4);value.plankton=p[22+n]; /* after the type and alpha, 4edb5f */
     if(!isfinite(value.visibility))return RF_FORMAT;
     *out=value;return RF_OK;
 }

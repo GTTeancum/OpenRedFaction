@@ -26,3 +26,16 @@ static int scene_picture_open(scene_picture *p,rf_vpp *ui,rf_vpp *maps,uint32_t 
         memcpy(rf_image_pixel(&p->image,i,p->height),rf_image_pixel(&p->image,i,p->height-1),4);
     return RF_OK;
 }
+/* 50d2a0: the whole picture at its own size. */
+static int scene_picture_draw(rf_scene_particle_sink sink,void *context,const scene_picture *p,float x,float y,uint32_t color)
+{
+    rf_particle_draw_vertex v[4]={{0}};uint32_t k;
+    if(!p->image.rgba)return RF_OK;
+    for(k=0;k<4;k++) {
+        uint32_t right=k==1 || k==2,bottom=k>=2;
+        v[k].screen[0]=x+(right?(float)p->width:0);v[k].screen[1]=y+(bottom?(float)p->height:0);
+        v[k].uv[0]=right?(float)p->width/(float)p->image.width:0;v[k].uv[1]=bottom?(float)p->height/(float)p->image.height:0;
+        v[k].reciprocal_w=1;v[k].argb=color;
+    }
+    return sink(context,v,4,&p->image,RF_PARTICLE_NORMAL_MODE);
+}

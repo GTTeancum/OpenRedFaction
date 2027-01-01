@@ -9,7 +9,7 @@ int rf_liquid_rooms_open(const rf_geometry *,uint32_t budget,rf_liquid_rooms *);
 void rf_liquid_rooms_close(rf_liquid_rooms *);
 /* Colour and visibility of a room's liquid (room+18c, +190). RF_NOT_FOUND for
  * a dry room. */
-typedef struct rf_liquid_view {unsigned char color[4];float visibility;} rf_liquid_view;
+typedef struct rf_liquid_view {unsigned char color[4];float visibility;uint32_t plankton;} rf_liquid_view; /* plankton: room+1ac */
 int rf_liquid_view_read(const rf_geometry *,uint32_t room,rf_liquid_view *);
 /* Fog for a view (431d1c..431f5b): 2 when the eye is under the surface of its
  * room's liquid (4ce080), 1 for the level's own fog, 0 for none. room and view
