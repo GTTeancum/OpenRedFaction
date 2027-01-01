@@ -632,6 +632,13 @@ int rf_weapon_view_read(const void *text,uint32_t bytes,const char *name,rf_weap
         } else if(same(t,"+State:") || same(t,"+Action:")) {
             int action=same(t,"+Action:");
             if(token(&l,t,&q) || !q)return RF_FORMAT;
+            {static const char *const more[9]={"run","draw","holster","jump","fire_fail","idle_1","idle_2","idle_3","custom_start"};uint32_t i;
+             for(i=0;i<9;i++)if(action==(i!=0) && same(t,more[i]))break;
+             if(i<9) { /* A name that cannot be compiled only loses this clip. */
+                 if(metadata_string(&l,file,sizeof(file)))return RF_FORMAT;
+                 if(!v.more[i][0] && file[0] && rf_motion_compiled_filename(file,v.more[i]))v.more[i][0]=0;
+                 continue;
+             }}
             index=!action && same(t,"idle")?0:action && same(t,"fire")?1:action && same(t,"reload")?2:!action && same(t,"loop_fire")?3:action && same(t,"alt_fire")?4:-1;
             if(index<0)continue;
             if(mask&(2u<<index))return RF_FORMAT;

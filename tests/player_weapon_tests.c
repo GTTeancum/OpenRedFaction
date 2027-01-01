@@ -318,7 +318,7 @@ int main(int argc,char **argv)
     rf_vpp_close(&meshes);rf_vpp_close(&motions);for(i=0;i<5;i++)rf_vpp_close(maps+i);
     CHECK(!rf_player_weapon_step(riot,3,1.0f/60));
     for(i=0;i<240;i++)CHECK(!rf_player_weapon_step(riot,-1,1.0f/60) && riot->current==3);
-    CHECK(!rf_player_weapon_step(riot,0,1.0f/60) && riot->current==0 && riot->playback.completion.active.count==1);
+    CHECK(!rf_player_weapon_step(riot,0,1.0f/60) && riot->current==0 && riot->playback.completion.active.count<=2); /* the loop fades out */
     rf_player_weapon_close(&riot);CHECK(!riot);
     {
         uint32_t ticks;
@@ -348,7 +348,7 @@ int main(int argc,char **argv)
         for(ticks=0;ticks<600 && w->current!=0;ticks++)CHECK(rf_player_weapon_step(w,-1,1.0f/60)==RF_OK);
         CHECK(w->current==0 && ticks<600);
         for(i=0;i<50;i++){CHECK(rf_player_weapon_step(w,1,0)==RF_OK);CHECK(rf_player_weapon_step(w,2,0)==RF_OK);}
-        CHECK(w->resources[0].references==0 && w->resources[1].references==0 && w->resources[2].references==1);
+        CHECK(w->resources[0].references==1 && w->resources[1].references==0 && w->resources[2].references==1); /* the state stays under the action */
         CHECK(rf_player_weapon_step(w,3,0)==RF_RANGE);
         printf("Playback PASS reload-return=%u frames repeated-actions=100\n",ticks);
     }

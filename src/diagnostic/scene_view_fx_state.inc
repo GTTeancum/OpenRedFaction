@@ -15,6 +15,7 @@ static rf_random_state scene_view_fx_random={1};
 /* glow, smoke puffs, sparks started, pilot flames, blast frames, shield marks, shatters, last status */
 uint32_t rf_scene_view_fx[8];
 static uint32_t scene_pass_human(void);
+static void scene_view_motion_hit(void);
 static int scene_player_shield_bones(const rf_player_weapon *,uint8_t[50]);
 static int scene_player_shield_triangle(const rf_player_weapon *,const rf_model_draw_batch *,const rf_model_triangle *,
     const uint8_t[50],rf_collision_model_triangle *,uint32_t *);

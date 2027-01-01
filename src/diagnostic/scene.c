@@ -824,6 +824,7 @@ typedef struct scene_particle_workspace {
 } scene_particle_workspace;
 enum { SCENE_WEAPON_SLOTS=18, SCENE_ROCKETS=50, SCENE_RIPPLES=16 };
 #include "scene_player_rocket_lock_types.inc"
+enum {SCENE_VIEW_EXTRA_BUDGET=96*1024}; /* the clips of scene_view_motion.inc, for each view model */
 uint32_t rf_scene_player_shield_resources,rf_scene_fusion_enabled,rf_scene_firearms_enabled,rf_scene_dev_start_slot;
 uint32_t rf_scene_crash_loadout;
 uint32_t rf_scene_crash_aim,rf_scene_crash_aim_uid;
@@ -1210,6 +1211,10 @@ static int scene_water_splash(scene_stream *,uint32_t,const float *,float,uint32
 static int scene_water_splash_round(scene_stream *,int32_t,const float *,float,uint32_t);
 static uint32_t scene_water_surface(const scene_stream *,const float *,double *);
 static int scene_view_fx_tick(scene_stream *,uint32_t,uint32_t);
+static uint32_t scene_view_shown(void);
+extern uint32_t rf_scene_view_motion[7];
+static uint32_t scene_view_changing(const scene_stream *);
+static void scene_view_motion_reset(void);
 static int scene_view_fx_draw(scene_stream *,const rf_player_weapon *,const rf_model_projection *);
 static int scene_view_fx_shatter_draw(scene_stream *);
 static int scene_view_fx_screen(rf_scene_particle_sink,void *);
@@ -18809,6 +18814,11 @@ static int campaign_combat_input_tick(scene_stream *stream,uint32_t frame,const 
                 rf_scene_combat[6]=0;++rf_scene_weapon_selection[1];campaign_ammo_publish();
             }
         }
+        if(scene_view_changing(stream)) { /* 4a4f40; a semi-automatic wants a fresh pull after it */
+            if(campaign_pistol.semi_automatic)scene_player_holster_release|=scene_player_holster_controls()&3u;
+            if(player_input.fire || player_input.alt_fire)++rf_scene_view_motion[6];
+            player_input.fire=player_input.alt_fire=player_input.reload=0;
+        }
     }
     weapon_cycle_held=player_input.cycle_weapon;
     status=scene_machine_mode_input(stream,frame,position);if(status)return scene_player_failure_return(status,__LINE__,frame);
@@ -23300,15 +23310,19 @@ static int scene_ripples_draw(scene_stream *s,uint32_t frame)
         rf_scene_ripple_vertex_state[2]*sizeof(rf_preview_vertex));
     return RF_OK;
 }
+#include "scene_view_motion.inc"
 static int scene_player_weapon_advance(scene_stream *stream,uint32_t frame)
 {
-    rf_player_weapon *w=stream->player_weapon[campaign_view_slot()];int status,request=-1;
-    if(stream->player_pose_frame==frame+1 && stream->player_slot==campaign_view_slot())return RF_OK;
+    rf_player_weapon *w=stream->player_weapon[campaign_view_slot()];rf_player_weapon_motion walk;uint32_t busy,fresh;int status,request=-1;
+    if(stream->player_pose_frame==frame+1 && (stream->player_slot==campaign_view_slot() || scene_view_motion[scene_pass_human()].frame==frame+1))return RF_OK;
     if(!frame)memset(rf_scene_player_weapon,0,sizeof(rf_scene_player_weapon));
     status=scene_view_fx_tick(stream,frame,frame && rf_scene_combat[0]!=stream->player_shots);if(status)return status;
+    status=scene_view_motion_change(stream,frame,&busy,&fresh);if(status)return status;
+    if(busy){rf_scene_player_weapon[0]=frame+1;stream->player_slot=UINT32_MAX;stream->player_pose_frame=frame+1;stream->player_shots=rf_scene_combat[0];stream->player_reload=rf_scene_combat[6];return RF_OK;}
     if(scene_player_weapon_holstered() || campaign_explicit_unarmed || !campaign_player_inventory.owned[campaign_slot_weapon(campaign_equipped_slot)]){rf_scene_player_weapon[2]=0;stream->player_slot=UINT32_MAX;return RF_OK;}
     if(!w)return RF_OK;
-    if(!frame || stream->player_slot!=campaign_view_slot())request=campaign_equipped_slot==11 && rf_scene_combat[0]!=stream->player_shots?1:0;
+    if(fresh==1){w->initialized=0;request=w->payloads[RF_PLAYER_WEAPON_DRAW]?RF_PLAYER_WEAPON_DRAW:0;rf_scene_view_motion[1]+=request!=0;} /* 4aaedc */
+    else if(!frame || stream->player_slot!=campaign_view_slot())request=campaign_equipped_slot==11 && rf_scene_combat[0]!=stream->player_shots?1:0;
     else if(rf_scene_combat[6]>stream->player_reload)request=2;
     else if(campaign_equipped_slot==2 && rf_scene_riot[0]){if(w->current!=3)request=3;}
     else if(w->current==3 && campaign_equipped_slot==2)request=0;
@@ -23333,7 +23347,9 @@ static int scene_player_weapon_advance(scene_stream *stream,uint32_t frame)
     if(frame && rf_scene_combat[0]!=stream->player_shots)scene_muzzle_flash_player(stream);
     if(frame)scene_piece_player_step(stream,rf_scene_combat[0]!=stream->player_shots,rf_scene_combat[6],campaign_last_alt);
     stream->player_slot=campaign_view_slot();stream->player_shots=rf_scene_combat[0];stream->player_reload=rf_scene_combat[6];
-    status=rf_player_weapon_step(w,request,scene_step_seconds);if(status)return status;
+    scene_view_motion_actions(stream,w,&request);walk=scene_view_motion_walk();
+    status=rf_player_weapon_advance(w,request,&walk,scene_step_seconds*(rf_scene_mp[0] && w->current==RF_PLAYER_WEAPON_DRAW?1.5f:1.f));if(status)return status;
+    {scene_view_motion_player *p=scene_view_motion+scene_pass_human();if(p->phase==SCENE_RAISE_DRAW && w->current!=RF_PLAYER_WEAPON_DRAW)p->phase=SCENE_RAISE_STEADY;}
     status=scene_undercover_after_advance(stream);if(status)return status;
     rf_scene_player_weapon[0]=frame+1;rf_scene_player_weapon[1]=w->current;
     rf_scene_player_weapon[2]=0;rf_scene_player_weapon[3]=w->resident_bytes;rf_scene_player_weapon[4]=w->peak_bytes;
@@ -23343,8 +23359,7 @@ static int scene_player_weapon_advance(scene_stream *stream,uint32_t frame)
 #include "scene_player_weapon_view.inc"
 static int scene_player_weapon_draw(scene_stream *stream,uint32_t frame)
 {
-    uint32_t view_slot=campaign_view_slot();
-    rf_player_weapon *w=stream->player_weapon[view_slot];rf_model_projection view={0};
+    uint32_t view_slot;rf_player_weapon *w;rf_model_projection view={0};
     rf_model_render_buffers buffers={0};rf_model_lighting lights={0};
     rf_model_render_output attributes={1,{255,255,255},255,1,1};
     rf_model_clip_planes planes={0};rf_model_clip_projection projection={0};
@@ -23352,12 +23367,12 @@ static int scene_player_weapon_draw(scene_stream *stream,uint32_t frame)
     memset(rf_scene_player_weapon_view,0,sizeof(rf_scene_player_weapon_view));
     rf_scene_player_weapon[7]=0;rf_scene_player_weapon_view[0]=frame+1;scene_player_muzzle_slot=UINT32_MAX;
     rf_scene_player_weapon_view[1]=(uint32_t)campaign_slot_weapon(campaign_equipped_slot);
-    rf_scene_player_weapon_view[2]=view_slot;
     scene_muzzle_flash_pose(0);
     if(scene_turret_player_active())return RF_OK;
     status=scene_player_weapon_advance(stream,frame);if(status)goto done;
     if(scene_view_fx_shattering()){status=scene_view_fx_shatter_draw(stream);goto done;}
-    if(scene_player_weapon_holstered() || campaign_explicit_unarmed || !campaign_player_inventory.owned[campaign_slot_weapon(campaign_equipped_slot)] || !w)return RF_OK;
+    view_slot=scene_view_shown();if(view_slot>=SCENE_WEAPON_SLOTS)return RF_OK; /* none, or between two: 4ab33c */
+    w=stream->player_weapon[view_slot];rf_scene_player_weapon_view[2]=view_slot;if(!w || !w->initialized)return RF_OK;
     if(campaign_player_damage.state.effects.health<=0)return RF_OK;
     /* Looking through the sniper or scoped-rifle sight shows only the scope
      * picture: the first-person weapon is not drawn while it is up. */
@@ -23396,9 +23411,11 @@ static int scene_player_weapon_draw(scene_stream *stream,uint32_t frame)
             v->position[2]=16384.0f/(1.0f+v->texture[2]);
         }
     }
+    if(view_slot!=campaign_view_slot())goto lowered; /* what follows belongs to the weapon chosen */
     status=scene_ammo_digits_draw(stream,w,&view);if(status){rf_scene_weapon_digits[3]=(uint32_t)status;goto done;}
     status=scene_remote_hand_draw(stream,w,&view);if(status)goto done;
     status=scene_view_fx_draw(stream,w,&view);rf_scene_view_fx[7]=status?(uint32_t)status:rf_scene_view_fx[7];if(status)goto done;
+lowered:
     rf_scene_player_weapon[2]=stream->mesh->count-start;
 done:
     rf_scene_player_weapon_view[13]=stream->mesh->count-start;
@@ -25645,8 +25662,9 @@ static int scene_miner(const rf_level *level,int32_t uid,const char *meshes_path
                  if(!status)rf_scene_campaign_load_detail=900001+i*10;
                  /* Rifle loop adds5152bytes; allow one bounded8KiB extension. */
                  if(!status && i==0)view.clips[3][0]=0;
+                 if(!status && i!=11)view.more[RF_PLAYER_WEAPON_CUSTOM-RF_PLAYER_WEAPON_RUN][0]=0; /* 13, 16 and 17 keep their own */
                  {extern uint32_t rf_scene_weapon_load_ms[2][SCENE_WEAPON_SLOTS];uint32_t t0=profile_clock?profile_clock():0;
-                 if(!status)status=rf_player_weapon_open_view(&archive,&motions,maps,map_count,&view,(i==6?1280*1024:i==12?1152*1024:1024*1024+(i==1?8192:0)),&stream->player_weapon[i]);
+                 if(!status)status=rf_player_weapon_open_view(&archive,&motions,maps,map_count,&view,(i==6?1280*1024:i==12?1152*1024:1024*1024+(i==1?8192:0))+SCENE_VIEW_EXTRA_BUDGET,&stream->player_weapon[i]);
                  rf_scene_weapon_load_ms[1][i]=(profile_clock?profile_clock():0)-t0;}
                  if(!status && (i==10 || i==13 || i==14 || i==17))stream->player_weapon[i]->resources[1].looping=1;
              }
@@ -26027,7 +26045,7 @@ static int scene_miner(const rf_level *level,int32_t uid,const char *meshes_path
     if(campaign_spawn){scene_pieces_open(tables_path,&archive,maps,map_count);
         scene_vclips_open(tables_path,&archive,maps,map_count,materials);
         scene_vehicle_death_open(tables_path,&archive,maps,map_count,materials);scene_pieces_merge(materials);
-        scene_view_fx_open(stream,&archive,maps,map_count,materials);
+        scene_view_fx_open(stream,&archive,maps,map_count,materials);scene_view_motion_reset();
         scene_steam_close();{rf_vpp tables={0};if(tables_path && !rf_vpp_open(&tables,tables_path)){scene_steam_open(geometry,&tables,maps,map_count);rf_vpp_close(&tables);}}}
     if(sink) {
         rf_preview_close(&actor);

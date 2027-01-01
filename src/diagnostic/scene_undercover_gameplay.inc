@@ -116,9 +116,7 @@ static int scene_undercover_draw(scene_stream *s)
 {
     scene_undercover_resources *o=s->undercover;float pose[12];uint32_t initial=s->mesh->count;int status;
     rf_scene_undercover[6]=0;
-    if(!o || scene_player_weapon_holstered() || campaign_equipped_slot!=16 || campaign_explicit_unarmed ||
-       !campaign_player_inventory.owned[campaign_slot_weapon(16)] || campaign_player_damage.state.effects.health<=0 ||
-       !scene_undercover_mode_visible(&o->mode))return RF_OK;
+    if(!o || scene_view_shown()!=16 || campaign_player_damage.state.effects.health<=0 || !scene_undercover_mode_visible(&o->mode))return RF_OK;
     /* RF.exe4ac21a places the silencer tag through the current weapon pose;
      * 4ac247 draws it before4ac393 restores the world FOV. Use the same
      * authored view/clip projection as its parent, then enter tag-local space.

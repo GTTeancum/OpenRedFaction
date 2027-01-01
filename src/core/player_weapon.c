@@ -55,7 +55,7 @@ done:
 void rf_player_weapon_close(rf_player_weapon **weapon)
 {
     uint32_t i;rf_player_weapon *w;if(!weapon || !(w=*weapon))return;
-    for(i=0;i<4;i++)free(w->payloads[i]);
+    for(i=0;i<RF_PLAYER_WEAPON_CLIPS;i++)free(w->payloads[i]);
     rf_model_geometry_close(&w->geometry);rf_model_materials_close(&w->materials);
     free(w);*weapon=NULL;
 }
@@ -131,6 +131,21 @@ int rf_player_weapon_open_view(rf_vpp *meshes,rf_vpp *motions,rf_vpp *maps,uint3
         w->resources[i].comparison=track.envelope;w->resources[i].looping=i==0 || (i==3 && definition->alt_loop);
         w->clips[i].archive=NULL;used+=w->clips[i].entry.size;
     }
+    /* The clips that only show: one that is missing or too large is left out. */
+    for(i=RF_PLAYER_WEAPON_RUN;i<RF_PLAYER_WEAPON_CLIPS;i++) {
+        const char *name=definition->more[i-RF_PLAYER_WEAPON_RUN];rf_motion_file *clip=w->clips+i;rf_motion_track track;
+        if(!memchr(name,0,64) || !name[0] || rf_motion_file_open(clip,motions,name))continue;
+        if(clip->entry.size<=budget-used-scratch && clip->entry.size<=RF_PLAYER_WEAPON_EXTRA_CLIP && (w->payloads[i]=malloc(clip->entry.size))!=NULL) {
+            status=rf_vpp_read(motions,&clip->entry,0,w->payloads[i],clip->entry.size);
+            if(!status)status=rf_motion_file_bind_memory(clip,w->payloads[i],clip->entry.size);
+            if(!status && clip->header[6]!=w->bone_count)status=RF_FORMAT;
+            for(j=0;!status && j<w->bone_count;j++)status=rf_motion_file_track(clip,j,&track);
+            if(!status)status=rf_motion_file_track(clip,0,&track);
+            if(!status){w->resources[i].comparison=track.envelope;w->resources[i].looping=i==RF_PLAYER_WEAPON_RUN;clip->archive=NULL;used+=clip->entry.size;w->extra_bytes+=clip->entry.size;continue;}
+        }
+        free(w->payloads[i]);w->payloads[i]=NULL;memset(clip,0,sizeof(*clip));
+    }
+    status=RF_OK;
     w->resident_bytes=used;if(used+scratch>w->peak_bytes)w->peak_bytes=used+scratch;
     *result=w;w=NULL;status=RF_OK;
 done:
@@ -145,27 +160,64 @@ int rf_player_weapon_open(rf_vpp *meshes,rf_vpp *motions,rf_vpp *maps,uint32_t m
     return rf_player_weapon_open_view(meshes,motions,maps,map_count,&pistol,budget,result);
 }
 
-static int player_weapon_start(rf_player_weapon *w,uint32_t clip)
+int rf_player_weapon_choose(rf_motion_controller *c,const int32_t motions[23],const rf_player_weapon_motion *m)
 {
-    uint32_t i;rf_motion_playback_initialize(&w->playback);
-    for(i=0;i<w->clip_count;i++)w->resources[i].references=0; /* This owner is the only consumer. */
-    memset(w->generations,0xff,sizeof(w->generations));memset(w->prepared_generations,0xff,sizeof(w->prepared_generations));
-    w->current=clip;w->initialized=1;
-    /* Recovered action-start deliberately ignores loop resources; loops enter
-     * through the state-weight operation instead (also fixes idle playback). */
-    if(w->resources[clip].looping)return rf_motion_set_weight(&w->playback,w->resources,w->clip_count,(int32_t)clip,1);
-    return rf_motion_start(&w->playback,w->resources,w->clip_count,(int32_t)clip,1,0);
+    const float *v;int status;
+    if(!c || !motions || !m || !isfinite(m->command[0]) || !isfinite(m->command[1]) || !isfinite(m->command[2]))return RF_RANGE;
+    if(m->firing)return rf_motion_has_state(c,2)?RF_OK:rf_motion_request_state(c,motions,2,.2f);
+    if(!rf_motion_has_state(c,0)){status=rf_motion_request_state(c,motions,0,.2f);if(status)return status;}
+    v=m->command;
+    /* 4aa423..4aa490 looks at swimming, falling and speed only to ask for idle
+     * again, which the line above has just done. */
+    if(!m->running || (v[0]==0 && v[1]==0 && v[2]==0) || rf_motion_has_state(c,1))return RF_OK;
+    return rf_motion_request_state(c,motions,v[0]>.1f || v[0]<-.1f || v[2]>.1f || v[2]<-.1f?1:0,.2f);
 }
-int rf_player_weapon_step(rf_player_weapon *w,int32_t request,float elapsed)
+static int player_weapon_action(const rf_player_weapon *w,uint32_t *playing)
 {
-    const rf_motion_file *files[4]={0};float displacement[3]={0};uint32_t i;int status;
-    if(!w || request<-1 || request>3 || (request>=0 && ((uint32_t)request>=w->clip_count || !w->payloads[request])) || !isfinite(elapsed) || elapsed<0 || elapsed>1)return RF_RANGE;
-    if(!w->initialized || request>=0){status=player_weapon_start(w,request<0?0:(uint32_t)request);if(status)return status;}
-    status=rf_motion_update(&w->playback,w->resources,w->clip_count,elapsed);if(status)return status;
-    if(!w->playback.completion.active.count){status=player_weapon_start(w,0);if(status)return status;}
-    for(i=0;i<w->clip_count;i++)if(w->payloads[i])files[i]=w->clips+i;
-    status=rf_model_evaluate_playback(w->bones,w->bone_count,&w->playback,files,w->resources,w->clip_count,
+    float left=0;int status=RF_OK;*playing=0;
+    if(w->action){status=rf_motion_remaining(&w->playback,w->resources,RF_PLAYER_WEAPON_CLIPS,(int32_t)w->action,&left);*playing=!status && left>0;}
+    return status;
+}
+int rf_player_weapon_advance(rf_player_weapon *w,int32_t request,const rf_player_weapon_motion *motion,float elapsed)
+{
+    const rf_motion_file *files[RF_PLAYER_WEAPON_CLIPS]={0};rf_player_weapon_motion m={0};float displacement[3]={0};
+    int32_t motions[23];uint32_t i,playing;int status;
+    if(!w || request<-1 || request>=RF_PLAYER_WEAPON_CLIPS || request==RF_PLAYER_WEAPON_RUN || (request>=0 && !w->payloads[request]) ||
+       (request>=0 && request<4 && (uint32_t)request>=w->clip_count) || !isfinite(elapsed) || elapsed<0 || elapsed>1)return RF_RANGE;
+    if(!w->initialized) {
+        rf_motion_playback_initialize(&w->playback);
+        for(i=0;i<RF_PLAYER_WEAPON_CLIPS;i++)w->resources[i].references=0; /* This owner is the only consumer. */
+        memset(w->generations,0xff,sizeof(w->generations));memset(w->prepared_generations,0xff,sizeof(w->prepared_generations));
+        w->states=(rf_motion_controller){.next=-1};w->loop=-1;w->action=0;w->initialized=1;
+    }
+    if(request>=0) {
+        rf_motion_slot_state *active=&w->playback.completion.active;
+        for(i=0;i<active->count;)if(!w->resources[active->slots[i].motion].looping) { /* 503400 */
+            status=rf_motion_remove_slot(active,active->slots[i].motion,&w->resources[active->slots[i].motion].references);if(status)return status;
+        } else i++;
+        w->playback.completion.frozen=0;w->action=0;w->loop=-1;
+        if(request && w->resources[request].looping)w->loop=request;
+        else if(request){w->action=(uint32_t)request;status=rf_motion_start(&w->playback,w->resources,RF_PLAYER_WEAPON_CLIPS,request,1,0);if(status)return status;}
+    }
+    for(i=0;i<23;i++)motions[i]=-1;
+    motions[0]=0;if(w->payloads[RF_PLAYER_WEAPON_RUN])motions[1]=RF_PLAYER_WEAPON_RUN;motions[2]=w->loop;
+    if(motion)m=*motion;
+    m.firing=w->loop>=0;
+    if(w->loop<0) { /* the clip of a held fire that has ended fades out */
+        if(w->states.current==2 || w->states.next==2)for(i=1;i<4;i++)if(w->resources[i].looping && w->resources[i].references>0)motions[2]=(int32_t)i;
+        if(motions[2]<0){if(w->states.current==2)w->states=(rf_motion_controller){.next=-1};else if(w->states.next==2){w->states.next=-1;w->states.duration=0;}}
+    }
+    status=rf_player_weapon_choose(&w->states,motions,&m);if(status)return status;
+    status=rf_motion_apply_controller(&w->states,motions,elapsed,&w->playback,w->resources,RF_PLAYER_WEAPON_CLIPS);if(status)return status;
+    status=rf_motion_update(&w->playback,w->resources,RF_PLAYER_WEAPON_CLIPS,elapsed);if(status)return status;
+    status=player_weapon_action(w,&playing);if(status)return status;
+    if(!playing)w->action=0;
+    w->current=w->action && (w->action<4 || w->action==RF_PLAYER_WEAPON_DRAW || w->action==RF_PLAYER_WEAPON_HOLSTER ||
+        w->action==RF_PLAYER_WEAPON_FIRE_FAIL)?w->action:w->loop>0?(uint32_t)w->loop:0;
+    for(i=0;i<RF_PLAYER_WEAPON_CLIPS;i++)if(w->payloads[i])files[i]=w->clips+i;
+    status=rf_model_evaluate_playback(w->bones,w->bone_count,&w->playback,files,w->resources,RF_PLAYER_WEAPON_CLIPS,
         displacement,w->pose,w->generations,50);if(status)return status;
     return rf_model_prepare_skinning(w->stored,w->pose,w->bone_count,(uint16_t)w->playback.generation,
         w->prepared,w->prepared_generations,50);
 }
+int rf_player_weapon_step(rf_player_weapon *w,int32_t request,float elapsed){return rf_player_weapon_advance(w,request,NULL,elapsed);}

@@ -7,13 +7,21 @@
 /* First-pass weapon resource owner, shared by PC/Xbox. Archives can close after
  * success. Fixed50-bone/four-clip bound; no playback-time file I/O. The budget
  * conservatively includes embedded descriptors and loader scratch, not allocator overhead. */
+/* The clips of a view: the four of the gameplay layout, then those that only
+ * show. RUN is a state; the others are actions (5a0b00). */
+#define RF_PLAYER_WEAPON_EXTRA_CLIP 65536u /* port limit for one of the latter */
+enum {RF_PLAYER_WEAPON_RUN=4,RF_PLAYER_WEAPON_DRAW,RF_PLAYER_WEAPON_HOLSTER,RF_PLAYER_WEAPON_JUMP,RF_PLAYER_WEAPON_FIRE_FAIL,
+    RF_PLAYER_WEAPON_IDLE_1,RF_PLAYER_WEAPON_IDLE_3=RF_PLAYER_WEAPON_IDLE_1+2,RF_PLAYER_WEAPON_CUSTOM,RF_PLAYER_WEAPON_CLIPS};
 typedef struct rf_player_weapon {
     rf_model_geometry geometry;rf_model_materials materials;
     rf_model_bone bones[50];uint32_t bone_count;
-    float stored[50][12];rf_motion_file clips[4];void *payloads[4];
-    rf_motion_playback_state playback;rf_motion_playback_resource resources[4];
+    float stored[50][12];rf_motion_file clips[RF_PLAYER_WEAPON_CLIPS];void *payloads[RF_PLAYER_WEAPON_CLIPS];
+    rf_motion_playback_state playback;rf_motion_playback_resource resources[RF_PLAYER_WEAPON_CLIPS];
+    rf_motion_controller states;int32_t loop;uint32_t action; /* loop: the held-fire clip or -1; action: the clip played over the states, or 0 */
     float pose[50][12],prepared[50][12];uint16_t generations[50],prepared_generations[50];
-    uint32_t current,initialized,resident_bytes,peak_bytes,clip_count;
+    /* current: clip 1 to 3, DRAW, HOLSTER or FIRE_FAIL while it plays, else 0,
+     * also during the clips that hold nothing up. clip_count: of the first four. */
+    uint32_t current,initialized,resident_bytes,peak_bytes,clip_count,extra_bytes;
     /* Retained authored normal first-person placement; pose/skinning remain in
      * model space. Scene placement consumes this once, after animation. */
     float position[3],fov;
@@ -47,11 +55,23 @@ int rf_player_weapon_open(rf_vpp *meshes,rf_vpp *motions,rf_vpp *maps,uint32_t m
  * valid_mask. This does not change the renderer's four-slot action layout. */
 int rf_player_weapon_state_validate(rf_vpp *meshes,rf_vpp *motions,
     const rf_weapon_fp_state_definition *definition,uint32_t budget,uint32_t *valid_mask);
-/* request=-1 continues,0 idle,1 fire,2 optional reload,3 optional alternate fire.
- * Missing actions return RF_RANGE without changing playback; slots keep their IDs.
- * Actions return to idle; caller ends an authored held-fire loop with request0.
- * Request restarts that clip. Private playback references, no allocation/I/O.
- * Prepared skinning matrices remain borrowed until next step/close. */
-int rf_player_weapon_step(rf_player_weapon *weapon,int32_t request,float elapsed);
+/* 4aa3a0 after 41a830: the state of the player's own weapon. Logical states are
+ * 0 idle, 1 run, 2 loop_fire. Anything but 2 asks for 0 first, so a steady run
+ * swings between idle and run every .4 s, which is the bob. */
+typedef struct rf_player_weapon_motion {
+    uint32_t firing,running; /* 41a830; 429ff0 or 40a130 */
+    float command[3];        /* entity+714 */
+} rf_player_weapon_motion;
+int rf_player_weapon_choose(rf_motion_controller *controller,const int32_t motions[23],const rf_player_weapon_motion *motion);
+/* One frame, as 4aa230 and 4a9380 do it: idle, run and held fire are states
+ * that change over .2 s; an action starts over them at once, in place of any
+ * other, and ends by itself. request -1 goes on, 0 ends held fire and cuts any
+ * action, 1 and up start that clip, as held fire where it loops. Missing clips
+ * return RF_RANGE and change nothing. motion NULL: standing still. Call with
+ * initialized cleared to start afresh. Private playback references, no
+ * allocation or I/O. Prepared skinning matrices stay valid until the next step
+ * or close. */
+int rf_player_weapon_advance(rf_player_weapon *weapon,int32_t request,const rf_player_weapon_motion *motion,float elapsed);
+int rf_player_weapon_step(rf_player_weapon *weapon,int32_t request,float elapsed); /* motion NULL */
 void rf_player_weapon_close(rf_player_weapon **weapon);
 #endif

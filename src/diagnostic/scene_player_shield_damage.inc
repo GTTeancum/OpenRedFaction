@@ -69,7 +69,7 @@ static int scene_player_shield_commit(const scene_player_shield_candidate *candi
     ++rf_scene_player_shield[0];rf_scene_player_shield[1]+=result.broken;
     memcpy(rf_scene_player_shield+2,&scene_player_shield_damage_state.damage.health,4);rf_scene_player_shield[3]=request->source;
     if(result.broken)scene_view_fx_shatter();
-    else if(scene_actor_collision_owner){status=scene_view_fx_shield_mark(scene_actor_collision_owner->player_weapon[11],candidate->point,candidate->normal);if(status)return status;}
+    else if(scene_actor_collision_owner){status=scene_view_fx_shield_mark(scene_actor_collision_owner->player_weapon[11],candidate->point,candidate->normal);if(status)return status;scene_view_motion_hit();}
     if(result.remove_weapon){
         campaign_player_inventory.owned[campaign_shield_id]=0;campaign_player_inventory.loaded[campaign_shield_id]=0;
         /* Publish selects an existing supported weapon. Explicitly unarm if
