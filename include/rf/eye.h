@@ -162,4 +162,9 @@ typedef struct rf_look_pose {
  * Does not commit physics or auxiliary entity vectors. Error preserves result;
  * state may point into result. */
 int rf_look_update_pose(const rf_look_state *state,float angular_speed,float dt,rf_look_pose *result);
+/* 438a90: the brackets around a switch the player can use. Center is where the
+ * switch's middle shows, edge where .6 of its radius up and to the viewer's
+ * right shows, or opposite (then mirrored is set). They swell by three pixels,
+ * 7 radians a second. Eight lines, each a fifth of a side: x,y to x,y. */
+void rf_switch_brackets(const float center[2],const float edge[2],uint32_t mirrored,float seconds,float lines[8][4]);
 #endif

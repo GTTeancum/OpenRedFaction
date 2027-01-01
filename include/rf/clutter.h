@@ -266,4 +266,6 @@ int rf_clutter_shared_static_base_open_accounted(rf_clutter_shared_static_model 
  * needs 60 hours for a turn, as in the original. */
 int rf_clutter_clock_hand(const float position[3],const float basis[9],float radius,float seconds,uint32_t hand,
     float vertices[4][3],float uv[4][2]);
+/* The name of a class's n-th $Skin in clutter.tbl (411f50), 63 characters at most. */
+int rf_clutter_skin_name(const void *text,uint32_t bytes,const char *class_name,uint32_t ordinal,char name[64]);
 #endif

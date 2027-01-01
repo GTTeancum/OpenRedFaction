@@ -770,3 +770,14 @@ int rf_look_update_pose(const rf_look_state *state,float angular_speed,float dt,
     status=rf_look_orientation(angles,value.eye_orientation);if(status)return status;
     *result=value;return RF_OK;
 }
+void rf_switch_brackets(const float center[2],const float edge[2],uint32_t mirrored,float seconds,float lines[8][4])
+{
+    float swell=(float)(sin((double)seconds*7.0f)*3.0f),right=edge[0],top=edge[1],left,bottom,w,h;
+    if(mirrored){right=(float)(((double)center[0]-right)*2+right);top=(float)(((double)center[1]-top)*2+top);}
+    right=(float)((double)right+swell);top=(float)((double)top-swell);
+    left=(float)(right-((double)right-center[0])*2);bottom=(float)(top-((double)top-center[1])*2);
+    w=(float)(((double)right-left)*.2f);h=(float)(((double)bottom-top)*.2f);
+    {const float all[8][4]={{left,top,left+w,top},{right,top,right-w,top},{right,top,right,top+h},{right,bottom,right,bottom-h},
+        {right,bottom,right-w,bottom},{left,bottom,left+w,bottom},{left,top,left,top+h},{left,bottom,left,bottom-h}};
+     memcpy(lines,all,sizeof(all));}
+}

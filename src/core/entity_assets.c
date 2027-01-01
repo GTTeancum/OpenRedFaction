@@ -4762,3 +4762,21 @@ int rf_clutter_clock_hand(const float position[3],const float basis[9],float rad
     }
     return RF_OK;
 }
+int rf_clutter_skin_name(const void *text,uint32_t bytes,const char *class_name,uint32_t ordinal,char name[64])
+{
+    lexer l={(const unsigned char *)text,bytes,0};char t[256];int quoted,status,selected=0;
+    if(!text || !class_name || !*class_name || !name)return RF_RANGE;
+    while((status=token(&l,t,&quoted))==RF_OK) {
+        if(quoted)continue;
+        if(same(t,"$Class") && metadata_tag(&l,"Name:")) {
+            if(selected)return RF_NOT_FOUND;
+            status=token(&l,t,&quoted);if(status || !quoted)return RF_FORMAT;selected=same(t,class_name);
+        } else if(selected && same(t,"$Skin:")) {
+            status=token(&l,t,&quoted);if(status || !quoted)return RF_FORMAT;
+            if(ordinal--)continue;
+            if(strlen(t)>=64)return RF_RANGE;
+            strcpy(name,t);return RF_OK;
+        }
+    }
+    return status;
+}

@@ -93,6 +93,7 @@ static int scene_hud_original_draw(rf_scene_particle_sink sink,void *context,uin
     for(i=0;i<19;i++){status=rf_hud_assets_position(a,i,p[i]);if(status)return status;}
     memset(rf_hud_vehicle_diagnostic+1,0,7*sizeof(uint32_t));
     rf_scene_hud_anchor=0;
+    status=scene_switches_draw(particle_draw_stream,sink,context);if(status)return status;
     status=scene_damage_arrows_draw(a,sink,context,vehicle);if(status)return status;
     rf_scene_hud_anchor=1; /* Health/armor (and vehicle health) panel: left edge. */
     if(vehicle){

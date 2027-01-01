@@ -1447,7 +1447,10 @@ static void runtime_link_dispatch(void *context,rf_trigger_activation *activatio
     runtime_link_context *c=context;uint32_t i;
     for(i=0;i<c->trigger->authored->record.link_count;++i) {
         const rf_level_link_target *target=c->trigger->links+i;rf_event_links links;
+        const void *object;uint32_t word=0;
         if(target->kind!=1 && target->kind!=2)continue;
+        object=rf_object_registry_lookup(c->owner->registry,target->value);if(object)memcpy(&word,object,4);
+        if(object && word==(uint32_t)(uintptr_t)object){ /* a prop's state begins with its own address, not a kind */c->status=c->effect(c->context,4,target->value,activation->state.handle,actor);if(c->status)return;continue;} /* 4c03fa */
         links.count=1;links.handles=&target->value;
         c->status=rf_trigger_links_dispatch(c->owner->registry,&links,activation->state.handle,
             actor,suppress_movers,c->effect,c->context);

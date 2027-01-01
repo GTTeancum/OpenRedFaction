@@ -3952,9 +3952,14 @@ static int campaign_npc_door_occupied(const rf_trigger_volume *volume,uint32_t *
 uint32_t rf_scene_live_activation[8]; /* fired, controller calls/starts, event calls, pending effects, status, door8593/8591 start frame+1 */
 typedef struct campaign_activation_context {int32_t now;uint32_t frame;rf_level_particles *particles;} campaign_activation_context;
 static void scene_sight_player_mover(const float[3],uint32_t);
+#define SCENE_SWITCH_SKINS 64 /* scene_switches.inc */
+static int scene_switches_draw(scene_stream *s,rf_scene_particle_sink sink,void *context);
+static void scene_switch_pressed(uint32_t source,uint32_t handle,int32_t now);
+static uint32_t scene_switch_skin(uint32_t n,uint32_t look,uint32_t *clutter,const char **name,uint32_t **appearance,int32_t **glare);
 static int campaign_link_effect(void *context,uint32_t kind,uint32_t handle,uint32_t source,uint32_t actor)
 {
     campaign_activation_context *c=context;int status;
+    if(kind==4){scene_switch_pressed(source,handle,c->now);return RF_OK;}
     if(kind==5) {
         /* Original4c0378 ->4c0200 enables a linked trigger; it does not fire it. */
         rf_runtime_trigger *trigger=rf_object_registry_lookup(&campaign_registry,handle);
@@ -4827,12 +4832,23 @@ static int campaign_glare_instances_open(const char *tables_path)
     for(i=0;i<appearances;++i) {
         const rf_level_clutter *record;skins[i]=-1;
         for(j=0;j<campaign_clutter_records.count;++j)if(campaign_clutter_appearance_slots[j]==i)break;
-        if(j==campaign_clutter_records.count){status=RF_FORMAT;goto done;}record=campaign_clutter_records.items+j;
+        if(j==campaign_clutter_records.count) { /* only for a swap */
+            uint32_t n,look,clutter,*slot;int32_t *lamp;const char *name=NULL;record=NULL;
+            for(n=0;n<SCENE_SWITCH_SKINS && !record;n++)for(look=0;look<2;look++)if(scene_switch_skin(n,look,&clutter,&name,&slot,&lamp) && *slot==i){record=campaign_clutter_records.items+clutter;break;}
+            if(!record){status=RF_FORMAT;goto done;}
+            status=rf_clutter_skin_assets_read(text,entry.size,record->class_name,name,assets,glare,&present);
+            if(status==RF_NOT_FOUND){status=RF_OK;continue;}if(status)goto done;
+            if(present)skins[i]=rf_glare_name_lookup(campaign_clutter_catalogs.names.glares,campaign_clutter_catalogs.names.glare_count,glare);
+            continue;
+        }
+        record=campaign_clutter_records.items+j;
         if(!*record->resource_name)continue;
         status=rf_clutter_skin_assets_read(text,entry.size,record->class_name,record->resource_name,assets,glare,&present);
         if(status==RF_NOT_FOUND){status=RF_OK;continue;}if(status)goto done;
         if(present)skins[i]=rf_glare_name_lookup(campaign_clutter_catalogs.names.glares,campaign_clutter_catalogs.names.glare_count,glare);
     }
+    {uint32_t n,look,clutter,*slot;int32_t *lamp;const char *name;
+     for(n=0;n<SCENE_SWITCH_SKINS;n++)for(look=0;look<2;look++)if(scene_switch_skin(n,look,&clutter,&name,&slot,&lamp) && *slot<appearances)*lamp=skins[*slot];}
     free(text);text=NULL;free(assets);assets=NULL;scratch=appearances*4;
     for(i=0;i<campaign_clutter_records.count;++i)if(campaign_clutter_bodies[i]) {
         rf_clutter_base_owner *parent=campaign_clutter_bodies[i];campaign_glare_context context={parent,scratch};
@@ -5200,7 +5216,7 @@ static int campaign_clutter_materials_open(const char *tables_path,rf_vpp *archi
      * its retained64px set. Keep a bounded2MiB cap, as for NPC materials. */
     const uint32_t budget=2*1024*1024+(scene_prop_remains.count>campaign_clutter_authored()?SCENE_PROP_REMAINS_BYTES:0);uint8_t (*records)[84]=NULL;
     uint64_t count=0,scratch,offset_bytes,persistent,stage_peak,peak;uint32_t i,j,k,h=2166136261u,p=2166136261u,appearance_count=0;
-    uint32_t *representatives=NULL;char *table=NULL,(*replacement_names)[64]=NULL;const char **overrides=NULL;
+    uint32_t *representatives=NULL;const char **extra=NULL;char *table=NULL,(*replacement_names)[64]=NULL;const char **overrides=NULL;
     rf_entity_assets *assets=NULL;rf_vpp tables={0};rf_vpp_entry entry;int status,again=0;
     if(campaign_clutter_material_offsets || campaign_clutter_appearance_slots || campaign_clutter_materials.items)return RF_RANGE;
     memset(rf_scene_clutter_load_trace,0,sizeof(rf_scene_clutter_load_trace));
@@ -5210,8 +5226,8 @@ static int campaign_clutter_materials_open(const char *tables_path,rf_vpp *archi
     if(!campaign_clutter_model_count)return RF_OK;
     persistent=(uint64_t)campaign_clutter_records.count*4;
     if(persistent*2>budget)return RF_RANGE;
-    representatives=malloc((size_t)persistent);campaign_clutter_appearance_slots=malloc((size_t)persistent);
-    if(!representatives || !campaign_clutter_appearance_slots){status=RF_IO;goto fail;}
+    representatives=malloc((size_t)persistent+2*SCENE_SWITCH_SKINS*4);extra=calloc(campaign_clutter_records.count+2*SCENE_SWITCH_SKINS,sizeof(*extra));campaign_clutter_appearance_slots=malloc((size_t)persistent);
+    if(!representatives || !extra || !campaign_clutter_appearance_slots){status=RF_IO;goto fail;}
     for(i=0;i<campaign_clutter_records.count;++i) {
         const rf_level_clutter *record=campaign_clutter_records.items+i;uint32_t model=campaign_clutter_model_slots[i];
         campaign_clutter_appearance_slots[i]=UINT32_MAX;if(model==UINT32_MAX)continue;
@@ -5226,6 +5242,18 @@ static int campaign_clutter_materials_open(const char *tables_path,rf_vpp *archi
         campaign_clutter_appearance_slots[i]=j;++rf_scene_clutter_skins[1];
         if(*record->resource_name)++rf_scene_clutter_skins[2];
     }
+    /* Both looks of the props that a trigger swaps (410e10). */
+    {uint32_t n,look,clutter,*slot;int32_t *glare;const char *name;
+     for(n=0;n<SCENE_SWITCH_SKINS;n++)for(look=0;look<2;look++)if(scene_switch_skin(n,look,&clutter,&name,&slot,&glare)) {
+        const rf_level_clutter *record=campaign_clutter_records.items+clutter;
+        for(j=0;j<appearance_count;++j) {
+            const rf_level_clutter *key=campaign_clutter_records.items+representatives[j];const char *skin=extra[j]?extra[j]:key->resource_name;
+            if(campaign_clutter_model_slots[representatives[j]]==campaign_clutter_model_slots[clutter] &&
+               rf_emitter_name_lookup(&key->class_name,1,record->class_name)==0 && rf_emitter_name_lookup(&skin,1,name)==0)break;
+        }
+        if(j==appearance_count){representatives[appearance_count]=clutter;extra[appearance_count++]=name;count+=campaign_clutter_models[campaign_clutter_model_slots[clutter]].resource.material_count;}
+        *slot=j;
+     }}
     offset_bytes=((uint64_t)appearance_count+1)*4;scratch=count*(84+64+sizeof(*overrides));persistent+=offset_bytes;
     status=rf_vpp_open(&tables,tables_path);if(status)goto fail;
     status=rf_vpp_find(&tables,"clutter.tbl",&entry);if(status)goto fail;
@@ -5245,10 +5273,11 @@ static int campaign_clutter_materials_open(const char *tables_path,rf_vpp *archi
         const rf_static_render_resource *r=&campaign_clutter_models[campaign_clutter_model_slots[representatives[i]]].resource;
         campaign_clutter_material_offsets[i]=k;
         if(r->material_count)memcpy(records+k,r->materials,r->material_count*84);
+        const char *skin=extra[i]?extra[i]:record->resource_name;
         h=npc_hash_bytes(h,record->class_name,(uint32_t)strlen(record->class_name)+1);
-        h=npc_hash_bytes(h,record->resource_name,(uint32_t)strlen(record->resource_name)+1);
-        if(*record->resource_name) {
-            status=rf_clutter_assets_read(table,entry.size,record->class_name,record->resource_name,assets);
+        h=npc_hash_bytes(h,skin,(uint32_t)strlen(skin)+1);
+        if(*skin) {
+            status=rf_clutter_assets_read(table,entry.size,record->class_name,skin,assets);
             if(status==RF_NOT_FOUND){++rf_scene_clutter_skins[4];status=RF_OK;}
             else if(status)goto fail;
             else for(j=0;j<assets->texture_count && j<r->material_count;++j) {
@@ -5261,7 +5290,7 @@ static int campaign_clutter_materials_open(const char *tables_path,rf_vpp *archi
     campaign_clutter_material_offsets[i]=k;
     rf_scene_clutter_skins[0]=appearance_count;
     h=npc_hash_bytes(h,campaign_clutter_appearance_slots,campaign_clutter_records.count*4);rf_scene_clutter_skins[5]=h;
-    free(table);table=NULL;free(assets);assets=NULL;free(representatives);representatives=NULL;
+    free(table);table=NULL;free(assets);assets=NULL;free(representatives);representatives=NULL;free(extra);extra=NULL;
     rf_scene_clutter_load_trace[0]=3;rf_scene_clutter_load_trace[7]=(uint32_t)(budget-persistent-scratch);
     status=rf_model_materials_open_records_overrides(&campaign_clutter_materials,records,k,overrides,archives,archive_count,(uint32_t)(budget-persistent-scratch));
     if(status && scene_prop_remains_drop()){again=1;goto fail;} /* before the level's own textures lose detail */
@@ -5289,7 +5318,7 @@ static int campaign_clutter_materials_open(const char *tables_path,rf_vpp *archi
     rf_scene_clutter_materials[5]=h;rf_scene_clutter_materials[7]=p;return RF_OK;
  fail:
     rf_scene_clutter_load_trace[6]=(uint32_t)status;
-    rf_vpp_close(&tables);free(table);free(assets);free(representatives);free(overrides);free(replacement_names);
+    rf_vpp_close(&tables);free(table);free(assets);free(representatives);free(extra);free(overrides);free(replacement_names);
     free(campaign_clutter_appearance_slots);campaign_clutter_appearance_slots=NULL;
     free(records);free(campaign_clutter_material_offsets);campaign_clutter_material_offsets=NULL;
     rf_model_materials_close(&campaign_clutter_materials);
@@ -23008,6 +23037,7 @@ static int scene_weapon_submit(void *context,uint32_t model,const rf_weapon_hand
 #include "scene_blood_pools.inc"
 #include "scene_shadows.inc"
 #include "scene_clocks.inc"
+#include "scene_switches.inc"
 #include "scene_glass.inc"
 #include "scene_npc_fear.inc"
 #include "scene_security_camera.inc"
@@ -24676,6 +24706,7 @@ static int scene_frame(void *context,uint32_t frame,rf_preview_mesh *actor)
                 /* Owned 60-Hz replay clock. Original 4333ea calls event tick
                  * after physics; full wall-clock/whole-frame parity is open. */
                 status=scene_group_control_fixture_tick(frame,now,&stream->particles);if(status)return scene_frame_late_failure(status,__LINE__,frame);
+                scene_switches_tick(now);
                 status=campaign_trigger_contacts(stream->collision,&rf_scene_actor_pose,now,frame,&stream->particles,player_poll?scene_use_trigger_input():0);if(status)return scene_frame_late_failure(status,__LINE__,frame);
                 status=scene_vehicle_trigger_contacts(stream,now,frame);if(status)return scene_frame_late_failure(status,__LINE__,frame);
                 status=campaign_watch_fixture(frame);if(status)return scene_frame_late_failure(status,__LINE__,frame);
@@ -25506,7 +25537,7 @@ static int scene_miner(const rf_level *level,int32_t uid,const char *meshes_path
             for(i=0;i<stream->pickups.count;i++)if(pickup_class(stream->pickups.items[i].class_name)>=0)++rf_scene_pickups[0];
 
             campaign_load_stage_set(13);status=campaign_clutter_render_open(&archive);if(status)goto done;
-            campaign_load_stage_set(14);status=campaign_clutter_materials_open(tables_path,maps,map_count);if(status)goto done;
+            campaign_load_stage_set(14);status=scene_switch_skins_open(tables_path);if(!status)status=campaign_clutter_materials_open(tables_path,maps,map_count);if(status)goto done;
             campaign_load_stage_set(15);status=campaign_glare_resources_open(tables_path,maps,map_count);if(status)goto done;
             campaign_load_stage_set(16);status=campaign_clutter_bodies_open(collision);if(status)goto done;
             memset(rf_scene_live_activation,0,sizeof(rf_scene_live_activation));campaign_actor_controller=UINT32_MAX;
@@ -26190,7 +26221,7 @@ static int scene_miner(const rf_level *level,int32_t uid,const char *meshes_path
         /* The level's own collision is only borrowed const by its readers. */
         if(campaign_spawn){status=scene_muzzle_flash_open(tables_path,maps,map_count);if(status)goto done;}
         if(campaign_spawn){status=scene_glass_open(stream,geometry,(rf_geometry_collision_world *)collision,maps,map_count);if(status)goto done;}
-        if(campaign_spawn){status=scene_decals_open(stream,geometry,level,maps,map_count);if(status)goto done;scene_blood_open(maps,map_count);scene_shadows_open(maps,map_count);scene_clocks_open(maps,map_count);}
+        if(campaign_spawn){status=scene_decals_open(stream,geometry,level,maps,map_count);if(status)goto done;scene_blood_open(maps,map_count);scene_shadows_open(maps,map_count);scene_clocks_open(maps,map_count);status=scene_switches_open();if(status)goto done;}
         scene_late_load_mark(60,materials);
         if(terrain_ui.stream) {
             rf_vpp identity_sources[9];
@@ -26379,7 +26410,7 @@ done:
     scene_hearing_view_set(NULL); /* the stream and its room flags go away; the next rendered frame sets it again */
     rf_level_visibility_close(&stream->visibility);
     free(stream->light_scratch_memory);
-    scene_glass_close(stream);scene_decals_close();scene_prop_lights_close();scene_moving_lights_close();scene_fire_close();scene_weapon_drops_close();scene_floor_lightmaps=NULL;memset(scene_player_lights,0,sizeof(scene_player_lights));
+    scene_switches_close();scene_glass_close(stream);scene_decals_close();scene_prop_lights_close();scene_moving_lights_close();scene_fire_close();scene_weapon_drops_close();scene_floor_lightmaps=NULL;memset(scene_player_lights,0,sizeof(scene_player_lights));
     scene_muzzle_flash_close();scene_view_fx_close();scene_pieces_close();scene_vclips_close();scene_steam_close();
     scene_light_regeneration_close(stream);
     rf_lightmap_rgb_close(&stream->light_rgb);free(stream->light_overlay_work);
