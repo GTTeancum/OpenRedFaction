@@ -167,4 +167,18 @@ int rf_look_update_pose(const rf_look_state *state,float angular_speed,float dt,
  * right shows, or opposite (then mirrored is set). They swell by three pixels,
  * 7 radians a second. Eight lines, each a fifth of a side: x,y to x,y. */
 void rf_switch_brackets(const float center[2],const float edge[2],uint32_t mirrored,float seconds,float lines[8][4]);
+/* 439610: the box of a radio message. Its fade is at once full, and falls to
+ * its target by 4/3 a second. Top is hud.tbl row 30's Y, lowered is row 36's Y
+ * in any vehicle but the APC (else 0). Colors are 0xAARRGGBB of hud.tbl. */
+typedef struct rf_persona_box {
+    struct {int32_t x,y,width,height;uint32_t color;} rects[6]; /* behind the portrait, four edges, behind the words */
+    int32_t name_center[2],text[2],image[2];uint32_t name_color,text_color; /* the portrait takes the text's */
+} rf_persona_box;
+float rf_persona_fade(float fade,float target,float seconds);
+void rf_persona_box_layout(float fade,int32_t top,int32_t lowered,int32_t screen_width,
+    uint32_t background,uint32_t message,uint32_t plain,rf_persona_box *out);
+typedef struct rf_hud_persona {char name[35],display[35],image[35];} rf_hud_persona;
+/* hud_personas.tbl (4391e0): $Name:, $Display Name: (may be missing), $Image:,
+ * up to #End. Names over 34 characters are cut, as there. */
+int rf_hud_personas_read(const void *text,uint32_t bytes,rf_hud_persona *rows,uint32_t capacity,uint32_t *count);
 #endif

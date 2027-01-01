@@ -6,6 +6,7 @@
 #include "rf/model_file.h"
 #include "rf/effect.h"
 #include "rf/audio.h"
+#include "rf/eye.h"
 #include <string.h>
 #include <stdlib.h>
 #include <math.h>
@@ -4779,4 +4780,22 @@ int rf_clutter_skin_name(const void *text,uint32_t bytes,const char *class_name,
         }
     }
     return status;
+}
+int rf_hud_personas_read(const void *text,uint32_t bytes,rf_hud_persona *rows,uint32_t capacity,uint32_t *count)
+{
+    lexer l={(const unsigned char *)text,bytes,0};char t[256],*out;int quoted,status,inside=0;uint32_t n=0;
+    if(!text || !rows || !capacity || !count)return RF_RANGE;
+    while((status=token(&l,t,&quoted))==RF_OK) {
+        if(quoted)continue;
+        if(!inside){inside=same(t,"#Personas");continue;}
+        if(same(t,"#End"))break;
+        if(same(t,"$Name:")){if(n==capacity)break;memset(rows+n,0,sizeof(*rows));out=rows[n++].name;}
+        else if(n && same(t,"$Display") && metadata_tag(&l,"Name:"))out=rows[n-1].display;
+        else if(n && same(t,"$Image:"))out=rows[n-1].image;
+        else continue;
+        status=token(&l,t,&quoted);if(status || !quoted)return RF_FORMAT;
+        t[34]=0;strcpy(out,t);
+    }
+    if(status!=RF_OK && status!=RF_NOT_FOUND)return status;
+    *count=n;return inside?RF_OK:RF_FORMAT;
 }

@@ -781,3 +781,19 @@ void rf_switch_brackets(const float center[2],const float edge[2],uint32_t mirro
         {right,bottom,right-w,bottom},{left,bottom,left+w,bottom},{left,top,left,top+h},{left,bottom,left,bottom-h}};
      memcpy(lines,all,sizeof(all));}
 }
+float rf_persona_fade(float fade,float target,float seconds)
+{
+    if(fade>target){fade=(float)((double)fade-(double)seconds*1.33333337f);return fade<target?target:fade;}
+    return target;
+}
+static uint32_t persona_color(uint32_t color,float fade){return (color&0xffffffu)|((uint32_t)((double)(color>>24)*fade)&255u)<<24;}
+void rf_persona_box_layout(float fade,int32_t top,int32_t lowered,int32_t screen_width,
+    uint32_t background,uint32_t message,uint32_t plain,rf_persona_box *out)
+{
+    int32_t y=top+lowered,wide=screen_width-317;uint32_t i,edge=((uint32_t)((double)fade*77.f)&255u)<<24|0xffffffu,black=((uint32_t)((double)fade*128.f)&255u)<<24;
+    const int32_t at[6][4]={{158,lowered+11,70,(int32_t)((double)fade*85.f)},{157,y,2,106},{screen_width-158,y,2,106},{159,y,wide,2},{159,lowered+114,wide,2},{159,y+2,wide,102}};
+    for(i=0;i<6;i++){out->rects[i].x=at[i][0];out->rects[i].y=at[i][1];out->rects[i].width=at[i][2];out->rects[i].height=at[i][3];
+        out->rects[i].color=!i?persona_color(background,fade):i<5?edge:black;}
+    out->name_center[0]=193;out->name_center[1]=lowered+82;out->text[0]=235;out->text[1]=y+6;out->image[0]=161;out->image[1]=y+4;
+    out->name_color=persona_color(message,fade);out->text_color=persona_color(plain,fade);
+}

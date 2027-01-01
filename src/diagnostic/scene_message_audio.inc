@@ -2,8 +2,9 @@
  * UID, trunc(values0)=persona, flags0=radio. Original dialogue registration
  * 467953..46796f uses near7, volume.9, rolloff1. Keep independent audio owners:
  * per-persona radio439400, per-actor speech4299b0, per-event flat4bb2f1.
- * This is the playable owner/routing slice, not radio beeps/350ms delay, mouth
- * animation, every original AI eligibility gate or a persona-portrait system. */
+ * This is the playable owner/routing slice, not mouth animation or every
+ * original AI eligibility gate; scene_persona_box.inc has the radio's clicks,
+ * 350 ms delay and portrait box. */
 enum {SCENE_MESSAGE_FLAT=1,SCENE_MESSAGE_RADIO=2,SCENE_MESSAGE_ACTOR=3};
 typedef struct scene_message_voice {
     uint32_t uid,key,route,handle,sample,duration;

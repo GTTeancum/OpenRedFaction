@@ -11693,6 +11693,8 @@ static uint32_t campaign_subtitle_uid;
 static int32_t campaign_message_voice=-1;
 #include "scene_message_history.inc"
 #include "scene_message_audio.inc"
+static uint32_t scene_persona_start(const rf_level_event *event,const rf_level_message *message,int32_t now);
+static uint32_t scene_persona_shows(uint32_t uid);
 #include "scene_medic_action.inc"
 #include "scene_medic_speech.inc"
 #include "scene_npc_use_dialogue.inc"
@@ -12033,7 +12035,7 @@ static int campaign_show_message(void *context,const rf_level_event *event,int32
     /* Subtitle-only/missing-resource fallback stays readable. Audio ownership
      * is independent: another speaker must not truncate an active line. */
     duration=(int32_t)strlen(next.text)*55;if(duration<4000)duration=4000;if(duration>12000)duration=12000;
-    voice_duration=campaign_message_play(event,next.voice);
+    voice_duration=scene_persona_start(event,&next,now)?0:campaign_message_play(event,next.voice);
     if(voice_duration>(uint32_t)duration)duration=(int32_t)voice_duration;
     status=rf_timer_set(&deadline,now,duration);if(status)return status;
     campaign_subtitle=next;campaign_subtitle_uid=event->uid;campaign_subtitle_deadline=deadline;
@@ -19642,6 +19644,7 @@ static int campaign_draw_subtitle(rf_scene_particle_sink sink,void *context)
     if(campaign_subtitle_deadline<0 || combat_frame==UINT32_MAX)return RF_OK;
     status=rf_timer_expired(campaign_subtitle_deadline,now,&expired);if(status)return status;
     if(expired){campaign_subtitle_deadline=-1;return RF_OK;}
+    if(scene_persona_shows(campaign_subtitle_uid))return RF_OK;
     {
         uint32_t bound=0,unbound=0,unknown=0,bytes=0;
         status=scene_hud_control_text(campaign_subtitle.text,sizeof(campaign_subtitle.text),expanded,sizeof(expanded),
@@ -19676,9 +19679,12 @@ static int scene_scanner_draw(rf_scene_particle_sink sink,void *context)
     rf_scene_scanner[1]=scene_scanner_result.count;rf_scene_scanner[2]=scene_scanner_result.truncated;
     return scene_rail_scope_draw(sink,context);
 }
+static void scene_persona_open(rf_vpp *ui,rf_vpp *maps,uint32_t map_count,rf_vpp *tables);
+static int scene_persona_draw(const rf_hud_assets *a,rf_scene_particle_sink sink,void *context,uint32_t lowered);
 #include "scene_hud_assets.inc"
 #include "scene_hud_scope.inc"
 #include "scene_hud_messages.inc"
+#include "scene_persona_box.inc"
 #include "scene_message_history_menu.inc"
 int rf_scene_draw_combat_hud(rf_scene_particle_sink sink,void *context)
 {
@@ -24709,7 +24715,7 @@ static int scene_frame(void *context,uint32_t frame,rf_preview_mesh *actor)
                 /* Owned 60-Hz replay clock. Original 4333ea calls event tick
                  * after physics; full wall-clock/whole-frame parity is open. */
                 status=scene_group_control_fixture_tick(frame,now,&stream->particles);if(status)return scene_frame_late_failure(status,__LINE__,frame);
-                scene_switches_tick(now);
+                scene_switches_tick(now);scene_persona_tick(now);
                 status=campaign_trigger_contacts(stream->collision,&rf_scene_actor_pose,now,frame,&stream->particles,player_poll?scene_use_trigger_input():0);if(status)return scene_frame_late_failure(status,__LINE__,frame);
                 status=scene_vehicle_trigger_contacts(stream,now,frame);if(status)return scene_frame_late_failure(status,__LINE__,frame);
                 status=campaign_watch_fixture(frame);if(status)return scene_frame_late_failure(status,__LINE__,frame);
@@ -26414,7 +26420,7 @@ done:
     scene_hearing_view_set(NULL); /* the stream and its room flags go away; the next rendered frame sets it again */
     rf_level_visibility_close(&stream->visibility);
     free(stream->light_scratch_memory);
-    scene_switches_close();scene_glass_close(stream);scene_decals_close();scene_prop_lights_close();scene_moving_lights_close();scene_fire_close();scene_weapon_drops_close();scene_floor_lightmaps=NULL;memset(scene_player_lights,0,sizeof(scene_player_lights));
+    scene_switches_close();scene_persona_close();scene_glass_close(stream);scene_decals_close();scene_prop_lights_close();scene_moving_lights_close();scene_fire_close();scene_weapon_drops_close();scene_floor_lightmaps=NULL;memset(scene_player_lights,0,sizeof(scene_player_lights));
     scene_muzzle_flash_close();scene_view_fx_close();scene_pieces_close();scene_vclips_close();scene_steam_close();
     scene_light_regeneration_close(stream);
     rf_lightmap_rgb_close(&stream->light_rgb);free(stream->light_overlay_work);
