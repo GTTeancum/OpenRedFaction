@@ -105,19 +105,8 @@ static void scene_mp_items_tick(scene_stream *stream,uint32_t frame)
         }
     }
 }
-/* 16c2f0 touch: the item's 0.25 sphere against the character's collision
- * spheres (local centres turned by the body orientation). */
-static uint32_t scene_mp_item_touch(const campaign_npc_body *npc,const float item[3])
-{
-    uint32_t n,j,k;
-    for(n=0;n<npc->body.spheres.count;n++){
-        const rf_physics_sphere *sp=npc->body.spheres.items+n;float c[3],d=0,r=sp->radius+.25f;
-        for(k=0;k<3;k++){c[k]=npc->body.state.position[k];for(j=0;j<3;j++)c[k]+=sp->center[j]*npc->body.state.orientation[j*3+k];}
-        for(k=0;k<3;k++)d+=(item[k]-c[k])*(item[k]-c[k]);
-        if(d<r*r)return 1;
-    }
-    return 0;
-}
+/* 16c2f0 */
+static uint32_t scene_mp_item_touch(const campaign_npc_body *npc,const float item[3]){return scene_item_touch(&npc->body,item);}
 
 /* PS2 129410 target choice for multiplayer bots, run by 12b580 on the skill
  * timer (scene_mp_scan_due). Candidates: every other live, shown character

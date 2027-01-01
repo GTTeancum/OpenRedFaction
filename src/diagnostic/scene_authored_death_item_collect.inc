@@ -7,7 +7,7 @@ static int scene_death_items_tick(scene_stream *stream,const float eye[3])
     if(rf_scene_defeated_actors.count>RF_CAMPAIGN_ACTOR_SLOTS)return RF_RANGE;
     for(i=0;i<rf_scene_defeated_actors.count;i++) {
         rf_campaign_item_drop *drop=rf_scene_defeated_actors.item_drops+i;const rf_item_definition *definition;
-        rf_weapon_pickup_grant grant={0};float delta[3],distance=0,restored=0;uint32_t blocked=0;
+        rf_weapon_pickup_grant grant={0};float delta[3],restored=0;uint32_t blocked=0;
         status=scene_death_item_current_slot(i,&current);if(status)return status;
         if(!current||drop->state!=RF_CAMPAIGN_ITEM_DROP_AVAILABLE)continue;
         status=rf_campaign_item_drop_validate(drop);if(status)return status;
@@ -16,8 +16,8 @@ static int scene_death_items_tick(scene_stream *stream,const float eye[3])
         status=scene_death_item_resource_admit(stream->pickup_resources+kind-1,drop->stable_definition_id);if(status)return status;
         definition=&stream->pickup_resources[kind-1].definition;
         if(drop->quantity!=definition->count)return RF_FORMAT;
-        for(k=0;k<3;k++){float d=drop->position[k]-scene_actor_body.state.position[k];distance+=d*d;delta[k]=drop->position[k]-eye[k];}
-        if(distance>4)continue;
+        for(k=0;k<3;k++)delta[k]=drop->position[k]-eye[k];
+        if(!scene_item_touch(&scene_actor_body,drop->position))continue;
         status=combat_shot_obstructed(stream,eye,delta,1,&blocked);if(status)return status;if(blocked)continue;
         if(kind==1) {
             rf_damage_effect_state *v=&campaign_player_damage.state.effects;float total;

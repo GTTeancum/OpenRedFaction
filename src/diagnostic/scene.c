@@ -14660,16 +14660,30 @@ static int campaign_pickups_restore(scene_stream *stream)
     }
     return RF_OK;
 }
+/* 4278a4, 48a427: an item is taken on contact, its sphere of .25 (4591b3)
+ * against the character's collision spheres (local centres turned by the body
+ * orientation). */
+static uint32_t scene_item_touch(const rf_physics_body *body,const float item[3])
+{
+    uint32_t n,j,k;
+    for(n=0;n<body->spheres.count;n++) {
+        const rf_physics_sphere *sp=body->spheres.items+n;float c[3],d=0,r=sp->radius+.25f;
+        for(k=0;k<3;k++){c[k]=body->state.position[k];for(j=0;j<3;j++)c[k]+=sp->center[j]*body->state.orientation[j*3+k];}
+        for(k=0;k<3;k++)d+=(item[k]-c[k])*(item[k]-c[k]);
+        if(d<r*r)return 1;
+    }
+    return 0;
+}
 static int campaign_weapon_drops_tick(scene_stream *stream,const float eye[3])
 {
     uint32_t i,k,blocked;int status;rf_scene_weapon_drops[4]=0;rf_scene_weapon_drops[5]=2166136261u;
     rf_scene_weapon_drops[6]=sizeof(rf_scene_defeated_actors.drops);
     for(i=0;i<campaign_npc_body_count;i++) {
-        campaign_npc_body *owner=campaign_npc_bodies+i;rf_campaign_weapon_drop *drop;float distance=0,delta[3];rf_weapon_pickup_grant grant={0};
+        campaign_npc_body *owner=campaign_npc_bodies+i;rf_campaign_weapon_drop *drop;float delta[3];rf_weapon_pickup_grant grant={0};
         if(!owner->persistence_registered)continue;drop=rf_scene_defeated_actors.drops+owner->persistence_slot;
         if(drop->state==1 && campaign_player_damage.state.effects.health>0) {
-            for(k=0;k<3;k++){float d=drop->position[k]-scene_actor_body.state.position[k];distance+=d*d;delta[k]=drop->position[k]-eye[k];}
-            if(distance<=4) {
+            for(k=0;k<3;k++)delta[k]=drop->position[k]-eye[k];
+            if(scene_item_touch(&scene_actor_body,drop->position)) {
                 delta[1]+=.1f; /* it lies on the floor, which is no cover */
                 status=combat_shot_obstructed(stream,eye,delta,1,&blocked);if(status)return status;
                 if(!blocked) {
@@ -14700,12 +14714,12 @@ static int campaign_pickups_tick(scene_stream *stream,const float eye[3])
     uint32_t i;int status;
     if(campaign_player_damage.state.effects.health<=0)return RF_OK;
     for(i=0;i<stream->pickups.count;i++) {
-        const rf_level_item *item=stream->pickups.items+i;float delta[3],distance=0;uint32_t k,blocked=0;rf_weapon_pickup_grant grant={0};int32_t acquired_weapon=-1;int kind=pickup_class(item->class_name);float restored=0;const rf_item_definition *definition;
+        const rf_level_item *item=stream->pickups.items+i;float delta[3];uint32_t k,blocked=0;rf_weapon_pickup_grant grant={0};int32_t acquired_weapon=-1;int kind=pickup_class(item->class_name);float restored=0;const rf_item_definition *definition;
         scene_armed_pickup_request pickup_selection={0,UINT32_MAX,-1};
         if(stream->pickup_taken[i] || kind<0)continue;
         definition=kind?&stream->pickup_resources[kind-1].definition:&stream->handgun_pickup;
-        for(k=0;k<3;k++){float d=item->position[k]-scene_actor_body.state.position[k];distance+=d*d;delta[k]=item->position[k]-eye[k];}
-        if(distance>4)continue;
+        for(k=0;k<3;k++)delta[k]=item->position[k]-eye[k];
+        if(!scene_item_touch(&scene_actor_body,item->position))continue;
         if(!scene_item_pickup_enabled(stream,i,definition)){scene_item_pickup_blocked(stream,i);continue;}
         ++rf_scene_pickups[1];
         status=combat_shot_obstructed(stream,eye,delta,1,&blocked);if(status){printf("PICKUP_COVER_ERROR %u %d\n",item->uid,status);return status;}

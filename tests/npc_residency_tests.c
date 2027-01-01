@@ -916,6 +916,7 @@ static int combat_shot_geometry_check(void)
     CHECK(combat_shot_obstructed(&stream,start,delta,.4f,&hit)==RF_OK && !hit); /* Target before the panel. */
     {
         rf_level_item item={0};uint8_t taken=0;uint32_t pickup_slot;float eye[3]={1,-1,4};
+        rf_physics_sphere touch={.radius=2};rf_physics_body saved_body=scene_actor_body;
         rf_weapon_inventory saved_inventory=campaign_player_inventory;
         rf_weapon_acquire_definition saved_definition=campaign_weapon_supply.definitions[3];
         uint32_t saved_supply_count=campaign_weapon_supply.names.count;
@@ -929,6 +930,7 @@ static int combat_shot_geometry_check(void)
         campaign_weapon_supply.names.count=4;
         campaign_player_inventory.owned[3]=1;campaign_player_inventory.loaded[3]=16;campaign_player_inventory.reserve[0]=100;
         campaign_player_damage.state.effects.health=100;memcpy(scene_actor_body.state.position,eye,12);
+        scene_actor_body.spheres.items=&touch;scene_actor_body.spheres.count=1;
         strcpy(item.class_name,"Handgun");item.uid=777;item.quantity=16;item.position[0]=1;item.position[1]=-1;item.position[2]=6;
         stream.pickups.items=&item;stream.pickups.count=1;stream.pickup_taken=&taken;stream.handgun_pickup.gives_weapon=1;
         stream.pickup_slots=&pickup_slot;strcpy(campaign_current_level,"L1S1.rfl");
@@ -967,7 +969,7 @@ static int combat_shot_geometry_check(void)
         solid.input_origin[0]=0;solid.minimum[0]-=20;solid.maximum[0]-=20;
         campaign_player_inventory=saved_inventory;campaign_weapon_supply.definitions[3]=saved_definition;campaign_pistol_id=saved_id;
         campaign_weapon_supply.names.count=saved_supply_count;
-        campaign_player_damage.state.effects.health=saved_health;memcpy(scene_actor_body.state.position,saved_position,12);
+        campaign_player_damage.state.effects.health=saved_health;memcpy(scene_actor_body.state.position,saved_position,12);scene_actor_body.spheres=saved_body.spheres;
         memcpy(rf_scene_pickups,saved_pickups,sizeof(saved_pickups));memcpy(rf_scene_player_ammo,saved_ammo,sizeof(saved_ammo));memcpy(rf_scene_combat,saved_combat,sizeof(saved_combat));
     }
     solid.input_origin[0]=20;solid.minimum[0]+=20;solid.maximum[0]+=20;

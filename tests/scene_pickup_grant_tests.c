@@ -7,6 +7,7 @@ static rf_geometry_collision_world world;
 static scene_pickup_resource resources[SCENE_PICKUP_CLASSES-1];
 int main(void)
 {
+    static rf_physics_sphere touch[1]={{.radius=1}};
     rf_vpp tables={0};rf_level_item items[13]={{0}};uint8_t taken[13]={0};uint32_t slots[13]={0},i;
     const char *names[]={"Remote Charges","Sniper Rifle",".50cal_ammo","rail gun","railgun_bolts","flamethrower","Napalm","Machine Pistol","heavy machine gun","scope assault rifle","7.62mm_ammo","explosive 5.56mm rounds","12mm_ammo"};
     const int quantities[]={3,6,6,8,8,100,100,32,99,20,99,20,32};float eye[3]={0,1,0};rf_weapon_inventory before;
@@ -36,6 +37,7 @@ int main(void)
     for(i=0;i<4;i++)campaign_extra_ids[i]=rf_weapon_name_find(&campaign_weapon_supply.names,campaign_weapon_names[13+i]);
     rf_vpp_close(&tables);campaign_player_damage.state.effects.health=100;
     strcpy(campaign_current_level,"pickup_test.rfl");campaign_equipped_slot=0;
+    scene_actor_body.spheres.items=touch;scene_actor_body.spheres.count=1;
     CHECK(campaign_pickups_restore(&stream)==RF_OK);
     CHECK(campaign_pickups_tick(&stream,eye)==RF_OK);
     CHECK(campaign_player_inventory.owned[campaign_remote_id]);

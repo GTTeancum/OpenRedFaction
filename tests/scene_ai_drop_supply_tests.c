@@ -4,6 +4,7 @@
 #include "../src/diagnostic/scene_ai_drop_supply.inc"
 #include "../src/diagnostic/scene_precision_drop_demand.inc"
 #define CHECK(x) do{if(!(x)){fprintf(stderr,"NPC drops line%d: %s\n",__LINE__,#x);return 1;}}while(0)
+static rf_physics_sphere touch;
 static unsigned char bytes[512];static uint32_t at;
 static void put(uint32_t v){memcpy(bytes+at,&v,4);at+=4;}
 static void putf(float v){memcpy(bytes+at,&v,4);at+=4;}
@@ -57,6 +58,10 @@ static int scene_emission(rf_geometry_collision_world *world,uint32_t kind,uint3
     /* Collect through the scene, including visibility and persistent retirement. */
     scene.collision=world;
     scene_actor_body.state.position[1]=1;campaign_player_damage.state.effects.health=100;
+    /* Taken on contact only: near it is not enough (4278a4). */
+    scene_actor_body.spheres.items=&touch;scene_actor_body.spheres.count=1;touch.radius=.6f;
+    CHECK(!campaign_weapon_drops_tick(&scene,eye) && !campaign_player_inventory.owned[weapon]);
+    touch.radius=1;
     CHECK(!campaign_weapon_drops_tick(&scene,eye));
     CHECK(campaign_player_inventory.owned[weapon]);
     CHECK(campaign_player_inventory.loaded[weapon]+campaign_player_inventory.reserve[ammo]==saved.quantity);
