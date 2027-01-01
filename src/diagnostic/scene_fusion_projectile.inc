@@ -108,7 +108,8 @@ static int scene_fusion_projectile_tick_owned(scene_stream *stream,uint32_t fram
              if(!handled){status=scene_clutter_projectile_damage(contact,shot->damage,3,&handled);if(status)return status;}}
             for(k=0;k<3;k++)blast[k]=contact->hit.point[k]+contact->hit.normal[k]*.01f;
             status=scene_explosion_blast_source(stream,frame,blast,shot->damage,shot->definition.damage_radius,shot->source,3);if(status)return status;
-            status=scene_explosion_terrain(stream,frame,contact,shot->definition.crater_radius);if(status)return status;
+            scene_cannon_burst(contact->hit.point,frame);
+            status=scene_weapon_terrain(stream,frame,contact,shot->definition.crater_radius,0);if(status)return status;
             scene_decal_blast(stream,campaign_fusion_id,contact);
         }
         if(shot->flight.active)++rf_scene_fusion_projectiles[3];

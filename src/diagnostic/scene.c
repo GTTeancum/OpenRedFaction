@@ -1190,6 +1190,8 @@ static void scene_blood_carve(const float *,float); /* 42e560 */
 static void scene_blood_tick(void);
 static void scene_decals_lightmaps(const rf_lightmaps *);
 static const rf_lightmaps *scene_floor_lightmaps; /* scene_model_light.inc: the live lightmaps, renderer-owned. */
+static int scene_weapon_terrain(scene_stream *,uint32_t,const rf_weapon_flight_contact *,float,uint32_t);
+static void scene_cannon_burst(const float *,uint32_t);
 static uint32_t scene_explosion_carved; /* the last explosion opened a crater, which has its own burn */
 /* scene_muzzle_flash.inc: flashes at the barrels of accepted shots. */
 static void scene_piece_shot(const scene_stream *,uint32_t,int32_t,uint32_t); /* scene_pieces.inc: thrown pieces */
@@ -18177,6 +18179,7 @@ static int scene_explosion_terrain(scene_stream *s,uint32_t frame,const rf_weapo
             }
     return RF_OK;
 }
+#include "scene_weapon_crater.inc"
 #include "scene_player_rocket_lock.inc"
 static uint8_t scene_rocket_human[SCENE_ROCKETS]; /* which human's pass flies it */
 static int scene_rockets_tick(scene_stream *s,uint32_t frame)
@@ -18260,7 +18263,7 @@ flights:
             status=scene_rocket_blast(s,frame,&event.contact);rf_scene_rocket_blast[7]=(uint32_t)status;if(status)return status;
             if(rf_scene_combat_trace)printf("ROCKET_IMPACT %u %u %.9g %.9g %.9g\n",frame,event.contact.room,
                 event.contact.hit.point[0],event.contact.hit.point[1],event.contact.hit.point[2]);
-            status=scene_explosion_terrain(s,frame,&event.contact,campaign_rocket.crater_radius);if(status)return status;
+            status=scene_weapon_terrain(s,frame,&event.contact,campaign_rocket.crater_radius,1);if(status)return status;
             scene_decal_blast(s,campaign_rocket_id,&event.contact);
         }
         if(s->rockets[i].active)++rf_scene_rockets[3];

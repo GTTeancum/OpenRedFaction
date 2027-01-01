@@ -136,7 +136,8 @@ static int scene_ai_fusion_impact(scene_stream *stream,uint32_t frame,
     status=scene_explosion_blast_source_policy(stream,frame,blast,shot->damage,
         shot->definition.damage_radius,shot->source,3,&scene_robot_death_epoch,1);if(status)return status;
     if(epoch!=scene_robot_death_epoch)return RF_OK;
-    status=scene_explosion_terrain(stream,frame,contact,shot->definition.crater_radius);
+    scene_cannon_burst(contact->hit.point,frame);
+    status=scene_weapon_terrain(stream,frame,contact,shot->definition.crater_radius,0);
     if(!status)scene_decal_blast(stream,campaign_fusion_id,contact);
     return status;
 }

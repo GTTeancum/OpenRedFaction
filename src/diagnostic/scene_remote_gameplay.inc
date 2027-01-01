@@ -150,7 +150,7 @@ static int scene_remote_tick(scene_stream *s,uint32_t frame)
             status=scene_impact_start_sized(s,&contact,frame,campaign_remote.impact_radius[0]);if(status)return status;
             scene_impact_sound(event.position,frame);
             status=scene_explosion_blast(s,frame,event.position,campaign_remote_primary.damage,campaign_remote.damage_radius);if(status)return status;
-            status=scene_explosion_terrain(s,frame,&contact,campaign_remote.crater_radius);if(status)return status;
+            status=scene_weapon_terrain(s,frame,&contact,campaign_remote.crater_radius,1);if(status)return status;
             ++rf_scene_remote[3];if(rf_scene_combat_trace)printf("REMOTE_DETONATE %u %u %.9g %.9g %.9g\n",frame,i,event.position[0],event.position[1],event.position[2]);
         }
         if(charge->flight.lifecycle.active)++rf_scene_remote[4];

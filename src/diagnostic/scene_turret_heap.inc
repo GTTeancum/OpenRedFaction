@@ -130,7 +130,7 @@ static int scene_turret_heap_tick_service(scene_stream *stream,uint32_t frame)
             for(k=0;k<3;k++)origin[k]=contact->hit.point[k]+contact->hit.normal[k]*.01f;
             status=scene_explosion_blast_source(stream,frame,origin,shot->damage,shot->blast,shot->source,3);
             if(status)return scene_turret_heap_error(status);++rf_scene_turret_heap[5];
-            status=scene_explosion_terrain(stream,frame,contact,shot->crater);if(status)return scene_turret_heap_error(status);
+            status=scene_weapon_terrain(stream,frame,contact,shot->crater,1);if(status)return scene_turret_heap_error(status);
             scene_decal_blast(stream,shot->weapon,contact);
         }
         if(shot->flight.active)++rf_scene_turret_heap[3];

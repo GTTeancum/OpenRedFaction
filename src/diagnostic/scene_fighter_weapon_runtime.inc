@@ -93,7 +93,7 @@ static int scene_fighter_weapon_tick(scene_stream *s,uint32_t frame)
             status=scene_impact_start_sized(s,contact,frame,1.5f);if(status)return status;
             scene_impact_sound(origin,frame);
             status=scene_explosion_blast_source(s,frame,origin,state->rocket.damage,state->rocket.blast,round->source,3);if(status)return status;
-            status=scene_explosion_terrain(s,frame,contact,state->rocket.crater);if(status)return status;
+            status=scene_weapon_terrain(s,frame,contact,state->rocket.crater,1);if(status)return status;
             scene_decal_blast(s,scene_vehicle_weapon_id(5,1),contact);
             ++rf_scene_fighter_weapon[4];
         }

@@ -45,7 +45,7 @@ static int scene_apc_secondary_tick(scene_stream *stream,uint32_t frame,uint32_t
             scene_impact_sound(origin,frame);
             status=scene_explosion_blast_source(stream,frame,origin,state->definition.damage,state->definition.blast,round->source,3);if(status)return status;
             /* Air expiry is not a fabricated terrain contact. */
-            if(event.kind==1){status=scene_explosion_terrain(stream,frame,&contact,state->definition.crater);if(status)return status;
+            if(event.kind==1){status=scene_weapon_terrain(stream,frame,&contact,state->definition.crater,1);if(status)return status;
                 scene_decal_blast(stream,scene_vehicle_weapon_id(2,1),&contact);}
             ++rf_scene_apc_secondary[6];
         }

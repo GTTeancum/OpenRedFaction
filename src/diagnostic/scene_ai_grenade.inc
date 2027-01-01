@@ -83,7 +83,7 @@ static int scene_ai_grenade_tick(scene_stream *stream,uint32_t frame)
             status=scene_impact_start(stream,&contact,frame);if(status)return status;
             scene_impact_sound(event.position,frame);
             status=scene_explosion_blast_source(stream,frame,event.position,shot->damage,campaign_grenade.damage_radius,shot->source,3);if(status)return status;
-            status=scene_explosion_terrain(stream,frame,&contact,campaign_grenade.crater_radius);if(status)return status;
+            status=scene_weapon_terrain(stream,frame,&contact,campaign_grenade.crater_radius,1);if(status)return status;
         }
     }
     return RF_OK;

@@ -60,7 +60,7 @@ static int scene_grenade_detonate(scene_stream *s,uint32_t frame,
     status=scene_impact_start_sized(s,&contact,frame,campaign_grenade.impact_radius[0]);if(status)return status;
     scene_impact_sound(event->position,frame);
     status=scene_explosion_blast(s,frame,event->position,campaign_primary[5].damage,campaign_grenade.damage_radius);if(status)return status;
-    status=scene_explosion_terrain(s,frame,&contact,campaign_grenade.crater_radius);if(status)return status;
+    status=scene_weapon_terrain(s,frame,&contact,campaign_grenade.crater_radius,1);if(status)return status;
     ++rf_scene_grenades[3];
     if(rf_scene_combat_trace)printf("GRENADE_DETONATE %u %.9g %.9g %.9g\n",frame,event->position[0],event->position[1],event->position[2]);
     return RF_OK;

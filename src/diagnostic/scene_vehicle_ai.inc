@@ -243,7 +243,7 @@ static int scene_vehicle_ai_flights(scene_stream *s,scene_vehicle_ai_state *a,ui
                 status=scene_impact_start_sized(s,&event.contact,frame,a->profile==4?2:1.5f);if(status)return status;
                 scene_impact_sound(origin,frame);
                 status=scene_explosion_blast_source(s,frame,origin,definition->damage,definition->blast,r->source,3);if(status)return status;
-                status=scene_explosion_terrain(s,frame,&event.contact,definition->crater);if(status)return status;
+                status=scene_weapon_terrain(s,frame,&event.contact,definition->crater,1);if(status)return status;
                 scene_decal_blast(s,scene_vehicle_weapon_id(a->profile,a->profile!=4),&event.contact);
             }
         }

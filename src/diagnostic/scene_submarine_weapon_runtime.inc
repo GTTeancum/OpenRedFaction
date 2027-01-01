@@ -131,7 +131,7 @@ static int scene_submarine_weapon_tick(scene_stream *s,uint32_t frame,uint32_t h
             status=scene_impact_start_sized(s,contact,frame,2);if(status)return status;
             scene_impact_sound(origin,frame);
             status=scene_explosion_blast_source(s,frame,origin,state->definition.damage,state->definition.blast,round->source,3);if(status)return status;
-            status=scene_explosion_terrain(s,frame,contact,state->definition.crater);if(status)return status;
+            status=scene_weapon_terrain(s,frame,contact,state->definition.crater,1);if(status)return status;
             scene_decal_blast(s,scene_vehicle_weapon_id(4,0),contact);
             ++rf_scene_submarine_weapon[6];
         }
