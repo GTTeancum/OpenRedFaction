@@ -7,6 +7,7 @@
 #include "scene_vehicle_checkpoint_record.inc"
 #include "rf/remote_checkpoint.h"
 #include "rf/checkpoint_placement.h"
+#include "rf/bolt.h"
 #include "rf/eye.h"
 #include "rf/hud_assets.h"
 #include "rf/hud_scope.h"
@@ -1647,7 +1648,9 @@ typedef struct scene_bolt {
     rf_level_bolt record;
     float endpoint[3];
     uint32_t endpoint_found;
+    float endpoint_basis[9];uint32_t started;rf_bolt state;
 } scene_bolt;
+static rf_random_state campaign_bolt_random={1},campaign_bolt_shake; /* the strands'; this tick's, for the drawing */
 static scene_bolt *campaign_bolts;
 static uint32_t campaign_bolt_count;
 static rf_particle_bitmap campaign_bolt_images[2];
@@ -1682,7 +1685,8 @@ static int campaign_bolts_open(const rf_level *level,rf_vpp *maps,uint32_t map_c
         rf_level_target target;
         status=rf_level_target_next(&targets,&target);if(status)goto failed;
         for(j=0;j<reader.count;j++)if(items[j].record.target_uid==target.uid){
-            memcpy(items[j].endpoint,target.position,sizeof(target.position));items[j].endpoint_found=1;
+            uint32_t k;memcpy(items[j].endpoint,target.position,sizeof(target.position));items[j].endpoint_found=1;
+            for(k=0;k<9;k++)items[j].endpoint_basis[((k/3+2)%3)*3+k%3]=target.orientation_disk[k];
         }
     }
     {rf_level_target check;status=rf_level_target_next(&targets,&check);}
@@ -1704,8 +1708,19 @@ static int campaign_bolt_state(void *context,const uint32_t *uids,uint32_t count
     uint32_t i,j;(void)context;
     if(count && !uids)return RF_RANGE;
     for(i=0;i<count;i++)for(j=0;j<campaign_bolt_count;j++)
-        if(campaign_bolts[j].record.uid==uids[i])campaign_bolts[j].record.enabled=on!=0;
+        if(campaign_bolts[j].record.uid==uids[i]){campaign_bolts[j].record.enabled=on!=0;if(campaign_bolts[j].started)rf_bolt_enable(&campaign_bolts[j].state,on,campaign_blackout_now);}
     return RF_OK;
+}
+/* 48d300. The level's arcs start with its first tick. */
+static void campaign_bolts_tick(int32_t now,float seconds)
+{
+    uint32_t i,draw;
+    for(i=0;i<campaign_bolt_count;i++) {
+        scene_bolt *b=campaign_bolts+i;
+        if(!b->started && rf_bolt_open(&b->record,now,&campaign_bolt_random,&b->state))continue;
+        b->started=1;rf_bolt_tick(&b->state,now,seconds,b->endpoint,b->endpoint_basis,&campaign_bolt_random);
+    }
+    rf_random_next(&campaign_bolt_random,&draw);campaign_bolt_shake=campaign_bolt_random;
 }
 static rf_campaign_triggers campaign_trigger_history;
 /* Transport-only bit in trigger history; never publish it to live flags. */
@@ -23941,65 +23956,37 @@ static int scene_volume_render(scene_corona_context *c,rf_glare_base_owner *owne
     if(!status)owner->flags|=0x10;return status;
 }
 uint32_t rf_scene_bolt_draw[6]; /* frame, active emitters, emitted spans, vertices, hash, missing endpoints */
+/* 48d4b0 and 557d40. */
 static int scene_bolts_draw(scene_stream *stream,rf_scene_particle_sink sink,void *context)
 {
     rf_particle_vertex_environment e={0};rf_particle_render_environment re={1,1,0,2};
-    rf_particle_render_states states={0};uint32_t i,j;int status;
+    static float pairs[RF_BOLT_PIECES+1][2][3];uint32_t i,j,n,k;int status;rf_random_state random=campaign_bolt_shake;
     rf_scene_bolt_draw[0]=stream->particle_frame;
     rf_scene_bolt_draw[1]=rf_scene_bolt_draw[2]=rf_scene_bolt_draw[3]=rf_scene_bolt_draw[5]=0;
     rf_scene_bolt_draw[4]=2166136261u;
-    if(!campaign_bolt_count)return RF_OK;
-    status=rf_particle_render_decode(RF_PARTICLE_GLOW_MODE,&re,&states);if(status)return status;
-    e.vertex_color=states.vertex_color;e.vertex_alpha=states.vertex_alpha;
-    e.depth_scale=e.reciprocal_scale=stream->particle_camera.view.scale[2];
-    e.uv_scale[0]=e.uv_scale[1]=1;
-    for(i=0;i<campaign_bolt_count;i++){
-        const scene_bolt *bolt=campaign_bolts+i;const rf_image *image;
-        float axis[3],perp[3],view[3],previous[3],distance,length,side,jitter,width;
-        uint32_t seed,texture;
-        if(!bolt->record.enabled)continue;
+    e.depth_scale=e.reciprocal_scale=stream->particle_camera.view.scale[2];e.uv_scale[0]=e.uv_scale[1]=1;
+    for(i=0;i<campaign_bolt_count;i++) {
+        const scene_bolt *bolt=campaign_bolts+i;const rf_image *image=&campaign_bolt_images[!strcmp(bolt->record.bitmap,"fatbolt.tga")].image;
+        uint32_t mode=bolt->state.flags&RF_BOLT_GLOWS?RF_PARTICLE_GLOW_MODE:RF_PARTICLE_NORMAL_MODE;rf_particle_render_states states={0};unsigned char color[4];
+        if(!bolt->started || !bolt->state.enabled)continue;
         ++rf_scene_bolt_draw[1];
-        if(!bolt->endpoint_found){++rf_scene_bolt_draw[5];continue;}
-        texture=!strcmp(bolt->record.bitmap,"fatbolt.tga");
-        image=&campaign_bolt_images[texture].image;
         if(!image->rgba)return RF_FORMAT;
-        for(j=0;j<3;j++){
-            axis[j]=bolt->endpoint[j]-bolt->record.position[j];
-            view[j]=stream->particle_camera.view.origin[j]-(bolt->endpoint[j]+bolt->record.position[j])*.5f;
-            previous[j]=bolt->record.position[j];
-        }
-        length=sqrtf(axis[0]*axis[0]+axis[1]*axis[1]+axis[2]*axis[2]);
-        if(length<.001f)continue;
-        for(j=0;j<3;j++)axis[j]/=length;
-        perp[0]=axis[1]*view[2]-axis[2]*view[1];
-        perp[1]=axis[2]*view[0]-axis[0]*view[2];
-        perp[2]=axis[0]*view[1]-axis[1]*view[0];
-        distance=sqrtf(perp[0]*perp[0]+perp[1]*perp[1]+perp[2]*perp[2]);
-        if(distance<.001f){perp[0]=-axis[1];perp[1]=axis[0];perp[2]=0;
-            distance=sqrtf(perp[0]*perp[0]+perp[1]*perp[1]);
-            if(distance<.001f){perp[0]=1;perp[1]=perp[2]=0;distance=1;}}
-        for(j=0;j<3;j++)perp[j]/=distance;
-        width=fmaxf(.015f,fminf(.2f,bolt->record.leading_values[3]));
-        jitter=fmaxf(0,fminf(.5f,bolt->record.trailing_values[0]));
-        seed=bolt->record.uid^(stream->particle_frame/3*0x9e3779b9u);
-        e.rgba=(uint32_t)bolt->record.color[0]|((uint32_t)bolt->record.color[1]<<8)|
-            ((uint32_t)bolt->record.color[2]<<16)|((uint32_t)bolt->record.color[3]<<24);
-        for(j=1;j<=4;j++){
-            float next[3];rf_particle_screen_polygon polygon={0};rf_particle_draw_vertex vertices[12];uint32_t k;
-            seed^=seed<<13;seed^=seed>>17;seed^=seed<<5;
-            side=j==4?0:((float)((seed>>8)&65535u)/32767.5f-1.f)*jitter;
-            for(k=0;k<3;k++)next[k]=bolt->record.position[k]+axis[k]*(length*j/4.f)+perp[k]*side;
-            status=rf_volume_beam_project(&stream->particle_camera,next,previous,width,&polygon);
-            if(status)return status;
-            if(polygon.count){
-                for(k=0;k<polygon.count;k++){
-                    status=rf_particle_vertex_encode(&e,polygon.vertices+k,vertices+k);if(status)return status;
-                }
-                if(sink){status=sink(context,vertices,polygon.count,image,RF_PARTICLE_GLOW_MODE);if(status)return status;}
+        status=rf_particle_render_decode(mode,&re,&states);if(status)return status;
+        e.vertex_color=states.vertex_color;e.vertex_alpha=states.vertex_alpha;
+        for(j=0;j<RF_BOLT_STRANDS;j++) {
+            n=rf_bolt_ribbon(&bolt->state,j,stream->particle_camera.view.origin,&random,pairs,color);memcpy(&e.rgba,color,4);
+            for(k=1;k<n;k++) {
+                rf_particle_screen_polygon polygon={0};rf_particle_draw_vertex vertices[12];uint32_t v;
+                /* Only the first piece runs down the picture: the rest keep its last row (559fa0 copies the texture place too). */
+                rf_particle_billboard_vertex world[4]={{{pairs[k-1][1][0],pairs[k-1][1][1],pairs[k-1][1][2]},{1,k>1?1.f:0.f}},{{pairs[k][1][0],pairs[k][1][1],pairs[k][1][2]},{1,1}},
+                    {{pairs[k][0][0],pairs[k][0][1],pairs[k][0][2]},{0,1}},{{pairs[k-1][0][0],pairs[k-1][0][1],pairs[k-1][0][2]},{0,k>1?1.f:0.f}}};
+                status=rf_particle_world_quad(&stream->particle_camera,world,&polygon);if(status)return status;
+                if(!polygon.count || polygon.count>12)continue;
+                for(v=0;v<polygon.count;v++){status=rf_particle_vertex_encode(&e,polygon.vertices+v,vertices+v);if(status)return status;}
+                if(sink){status=sink(context,vertices,polygon.count,image,mode);if(status)return status;}
                 ++rf_scene_bolt_draw[2];rf_scene_bolt_draw[3]+=polygon.count;
                 rf_scene_bolt_draw[4]=scene_diagnostic_hash(rf_scene_bolt_draw[4],vertices,polygon.count*sizeof(*vertices));
             }
-            memcpy(previous,next,sizeof(previous));
         }
     }
     return RF_OK;
@@ -24720,7 +24707,7 @@ static int scene_frame(void *context,uint32_t frame,rf_preview_mesh *actor)
                 /* Owned 60-Hz replay clock. Original 4333ea calls event tick
                  * after physics; full wall-clock/whole-frame parity is open. */
                 status=scene_group_control_fixture_tick(frame,now,&stream->particles);if(status)return scene_frame_late_failure(status,__LINE__,frame);
-                scene_switches_tick(now);scene_persona_tick(now);
+                scene_switches_tick(now);scene_persona_tick(now);campaign_bolts_tick(now,scene_step_seconds);
                 status=campaign_trigger_contacts(stream->collision,&rf_scene_actor_pose,now,frame,&stream->particles,player_poll?scene_use_trigger_input():0);if(status)return scene_frame_late_failure(status,__LINE__,frame);
                 status=scene_vehicle_trigger_contacts(stream,now,frame);if(status)return scene_frame_late_failure(status,__LINE__,frame);
                 status=campaign_watch_fixture(frame);if(status)return scene_frame_late_failure(status,__LINE__,frame);
