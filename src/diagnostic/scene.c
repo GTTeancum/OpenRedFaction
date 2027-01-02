@@ -24750,7 +24750,7 @@ static int scene_frame(void *context,uint32_t frame,rf_preview_mesh *actor)
             if(stream->particles.state) {
                 rf_level_particle_tick_result step,last;uint32_t particle_index,byte_index,hash=2166136261u;
                 uint32_t *record=rf_scene_particles_frames[(frame+1)%64],*summary=rf_scene_particles_summary;
-                stream->particles.burn=scene_particle_burn;stream->particles.burn_context=stream;
+                scene_particle_surroundings(stream);
                 status=rf_level_particles_simulate_world(&stream->particles,&stream->visibility.state,1,scene_step_seconds,scene_rocket_trail_lookup,stream,&step,stream->collision);
                 if(status)return scene_frame_late_failure(status,__LINE__,frame);
                 status=rf_level_particles_emit_pass(&stream->particles,&stream->visibility.state,1,scene_step_seconds,

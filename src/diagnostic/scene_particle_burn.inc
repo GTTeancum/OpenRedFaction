@@ -83,4 +83,20 @@ static int scene_particle_burn(void *context,rf_particle *p,float amount)
     }
     return RF_OK;
 }
+/* The water a particle's path dips into, and its splash there (4959ad). */
+static uint32_t scene_particle_water(void *context,const float from[3],const float to[3],float at[3])
+{
+    double surface,part;uint32_t i;
+    if(!(to[1]<from[1]) || !scene_water_surface(context,from,&surface) || !(from[1]>surface) || to[1]>surface)return 0;
+    part=(from[1]-surface)/((double)from[1]-to[1]);for(i=0;i<3;i++)at[i]=(float)(from[i]+(to[i]-from[i])*part);
+    return 1;
+}
+static int scene_particle_splash(void *context,const rf_particle *p,const float at[3])
+{return scene_water_splash(context,p->radius<.8f?SCENE_SPLASH_SMALL:SCENE_SPLASH_MEDIUM,at,p->radius,!!(p->flags&0x1000u),combat_frame==UINT32_MAX?0:combat_frame);}
+static void scene_particle_surroundings(scene_stream *s)
+{
+    rf_level_particles *p=&s->particles;
+    p->burn=scene_particle_burn;p->burn_context=s;p->water=scene_particle_water;p->splash=scene_particle_splash;
+    p->regions=campaign_forces.items;p->region_count=campaign_forces.count;
+}
 #endif

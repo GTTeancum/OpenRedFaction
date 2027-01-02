@@ -16,6 +16,12 @@ typedef struct rf_level_particles {
     /* A particle whose turn it is to burn (rf_particle_burn_turn); it marks
      * the particle spent when it does. NULL: none does damage. */
     int (*burn)(void *context,rf_particle *particle,float amount);void *burn_context;
+    /* The level's push regions, for particles with "wind". The first crossing
+     * of the water's surface on a path, and a particle falling into it, for
+     * those that "collide_liquid"; both get burn_context. */
+    const struct rf_physics_force_region *regions;uint32_t region_count;
+    uint32_t (*water)(void *context,const float from[3],const float to[3],float at[3]);
+    int (*splash)(void *context,const rf_particle *particle,const float at[3]);
 } rf_level_particles;
 /* Port-owned level loading: resolved room index+1, local texture handles and
  * original level owner=0. No parent object is supplied. Unassigned template

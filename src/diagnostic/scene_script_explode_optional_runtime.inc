@@ -25,7 +25,7 @@ static int scene_script_explode_optional_packet(scene_script_explode_effect_owne
     v.radius=scene_script_explode_range(random,p->min_radius,p->max_radius)*size;
     if(!isfinite(v.life)||v.life<=0||!isfinite(v.radius)||v.radius<=0||
        !isfinite(v.growth)||!isfinite(v.acceleration)||!isfinite(v.gravity_scale)||
-       !isfinite(v.age_to_finish_vbm)||(v.flags&0xf0000000u)||(v.secondary&1u))return RF_FORMAT;
+       !isfinite(v.age_to_finish_vbm))return RF_FORMAT;
     for(i=0;i<3;i++)if(!isfinite(v.velocity[i]))return RF_RANGE;
     *out=v;return RF_OK;
 }

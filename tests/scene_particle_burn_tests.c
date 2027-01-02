@@ -76,5 +76,13 @@ int main(void)
     /* A nano shield wears down wherever it stands, and its owner isn't hurt. */
     cls.physics.flags=0x2000000u;for(i=0;i<PEOPLE;i++)people[i].damage.effects.armor=500;
     CHECK(burn(&frame,12345,1,2)==0 && people[2].damage.effects.armor<500 && people[2].damage.effects.armor==people[0].damage.effects.armor && rf_scene_particle_burn[3]>10);
+    /* A drop falls into the water with a splash, once; wind carries it (495700). */
+    {rf_particle_spawn drop={0};static rf_liquid_room pool[1]={{0,1,1}};static rf_physics_force_region wind;rf_level_particle_tick_result out;uint32_t id;const uint32_t before=rf_scene_vclips[0];rf_particle *p;
+     scene_particle_surroundings(&stream);cls.physics.flags=0;stream.liquid_rooms=pool;stream.swim_room_count=1;for(i=0;i<PEOPLE;i++)people[i].object_flags=2;
+     drop.position[0]=drop.position[2]=6;drop.position[1]=1.2f;drop.velocity[1]=-6;drop.life=5;drop.radius=.05f;drop.flags=0xf0000410u;(void)before;
+     wind.shape=1;wind.radius_squared=1e6f;wind.matrix[6]=1;wind.strength=3;wind.active=1;stream.particles.regions=&wind;stream.particles.region_count=1;
+     CHECK(!rf_particle_pool_create(&particles.particles,0,&drop,UINT32_MAX,1,0,&particles.random,&id));p=particles.records+id;
+     for(i=0;i<3;i++)CHECK(!rf_level_particles_simulate_world(&stream.particles,&stream.visibility.state,1,scene_step_seconds,scene_rocket_trail_lookup,&stream,&out,stream.collision));
+     CHECK(!(p->flags&0x400u) && p->position[1]>=.99f && p->position[1]<1.05f && p->velocity[0]>.14f && p->velocity[0]<.16f);}
     puts("SCENE_PARTICLE_BURN PASS");return 0;
 }

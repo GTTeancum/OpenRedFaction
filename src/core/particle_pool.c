@@ -1,5 +1,6 @@
 #include "rf/particle_pool.h"
 #include "rf/level.h"
+#include "rf/physics.h"
 #include <string.h>
 #include <math.h>
 static int pool_valid(const rf_particle_pool *pool)
@@ -258,11 +259,47 @@ int rf_particle_pool_recycle(rf_particle_pool *pool,uint32_t index)
     pool->live[p->pool]--;return RF_OK;
 }
 
+/* 495d50: a piece of a particle that breaks up, in the same list. */
+static void particle_split(rf_particle_pool *pool,uint32_t from,const float velocity[3],rf_random_state *random)
+{
+    const rf_particle *p=pool->particles+from;const uint32_t at=pool->lists[p->pool].next;rf_particle value=*p;
+    value.radius=(float)((double)p->radius*.75f);value.life=(float)(emission_range(random,.9f,1.2f)*p->life);
+    memcpy(value.velocity,velocity,12);value.secondary=0;
+    unlink_particle(pool,at);value.next=pool->particles[at].next;value.previous=pool->particles[at].previous;
+    pool->particles[at]=value;append_particle(pool,value.emitter?4+value.emitter:2+value.pool,at);pool->live[value.pool]++;
+}
+/* 495700: the first push region it is in. One that only carries what stands
+ * (flag 2) takes hold where the particle touched something. */
+static int particle_wind(rf_particle *p,const rf_physics_force_region *regions,uint32_t count,float dt,rf_random_state *random)
+{
+    const rf_physics_force_region *r;uint32_t at,i;float way[3];int status=rf_physics_force_region_select(regions,count,p->position,&at);
+    if(status || at==UINT32_MAX)return status;
+    r=regions+at;if((r->flags&2u) && !(p->flags&0x8000u))return RF_OK;
+    memcpy(way,r->matrix+6,12);
+    if(r->flags&0x10u) {
+        double length=0;for(i=0;i<3;i++){way[i]=p->position[i]-r->center[i];length+=(double)way[i]*way[i];}
+        length=sqrt(length);for(i=0;i<3;i++)way[i]=length>0?(float)(way[i]*(1.0/length)):!i;
+    }
+    if(r->flags&0xf0000u) {
+        double part=(double)((r->flags>>16)&15u)*.015625;
+        status=rf_particle_cone_oriented(r->matrix+6,(float)(1.0-part*part),random,way);if(status)return status;
+    }
+    if(r->flags&2u) {
+        volatile float along=(float)(((double)p->velocity[0]*way[0]+(double)p->velocity[1]*way[1])+(double)p->velocity[2]*way[2]),speed=(float)((double)along+r->strength);
+        if(speed>=r->strength)speed=r->strength;
+        for(i=0;i<3;i++){const float left=p->velocity[i]-(float)((double)way[i]*along);p->velocity[i]=(float)((double)way[i]*speed)+left;}
+    } else {
+        volatile float gain=(float)((double)r->strength*dt);
+        for(i=0;i<3;i++)p->velocity[i]+=(float)((double)way[i]*gain);
+    }
+    return RF_OK;
+}
 static int particle_step(rf_particle_pool *pool,uint32_t index,float dt,
     rf_particle_emitter_bounds *bounds,const rf_particle_owner_gate *gate,
-    rf_particle_collision_query collision,void *context,rf_random_state *random)
+    const rf_particle_surroundings *around,rf_random_state *random)
 {
-    rf_random_state rng={0};rf_particle value;unsigned i;double radius,length,inverse;float speed,bound=0;volatile float ratio;
+    rf_particle_collision_query collision=around?around->collision:NULL;void *context=around?around->context:NULL;
+    rf_random_state rng={0};rf_particle value;unsigned i;double radius,length,inverse;float speed,bound=0,end[3];volatile float ratio;
     int track;
     if(!pool_valid(pool) || index>=RF_PARTICLE_CAPACITY)return RF_RANGE;
     value=pool->particles[index];
@@ -274,7 +311,7 @@ static int particle_step(rf_particle_pool *pool,uint32_t index,float dt,
             return RF_OK;
         }
     }
-    if((value.emitter && !bounds) || (value.flags&0xf0000000u) || ((value.flags&0x0f000000u) && !random) ||
+    if((value.emitter && !bounds) || ((value.flags&0xff000000u) && !random) || ((value.flags&0xf0000000u) && !around) ||
        ((value.flags&16u) && !collision))return RF_NOT_FOUND;
     if(random)rng=*random;
     track=value.emitter && bounds && bounds->owner>=0;
@@ -296,29 +333,58 @@ static int particle_step(rf_particle_pool *pool,uint32_t index,float dt,
         pool->particles[index]=value;return rf_particle_pool_recycle(pool,index);
     }
     value.flags&=~0x8000u;
-    for(i=0;i<3;i++)value.position[i]+=(float)((double)value.velocity[i]*dt);
+    for(i=0;i<3;i++)end[i]=value.position[i]+(float)((double)value.velocity[i]*dt);
     if((value.flags&16u) && dt>0) {
-        rf_particle_collision_hit hit={0};float normal_length=0,dot=0;
-        int status=collision(context,value.previous_position,value.position,&hit);if(status)return status;
+        rf_particle_collision_hit hit={0};float normal_length=0;
+        int status;hit.liquid=!!(value.flags&0x400u);status=collision(context,value.previous_position,end,&hit);if(status)return status;
         if(hit.hit) {
-            float restitution=(float)((value.flags>>16)&15u)/15.0f;
-            float tangent=(float)(15u-((value.flags>>20)&15u))/15.0f;
+            const float *n=hit.normal;volatile float impact,down;float across[3],to[3],push[3];double bounce=(double)((value.flags>>16)&15u)*.0625,hold=(double)((value.flags>>20)&15u)*.0625;
             for(i=0;i<3;i++) {
                 if(!isfinite(hit.point[i]) || !isfinite(hit.normal[i]))return RF_FORMAT;
                 normal_length+=hit.normal[i]*hit.normal[i];
             }
             if(!isfinite(normal_length) || normal_length<.000001f)return RF_FORMAT;
-            normal_length=sqrtf(normal_length);
-            for(i=0;i<3;i++){hit.normal[i]/=normal_length;dot+=value.velocity[i]*hit.normal[i];}
-            for(i=0;i<3;i++) {
-                value.position[i]=hit.point[i]+hit.normal[i]*.001f;
-                if(dot<0)value.velocity[i]=(value.velocity[i]-dot*hit.normal[i])*tangent-dot*hit.normal[i]*restitution;
+            if(hit.liquid) { /* 4959ad: once */
+                value.flags&=~0x400u;
+                if(around && around->splash) { /* its droplets may come from this pool */
+                    status=around->splash(around->splash_context,&value,hit.point);if(status)return status;
+                    value.next=pool->particles[index].next;value.previous=pool->particles[index].previous;
+                }
+                memcpy(value.position,hit.point,12);
             }
-            value.flags|=0x8000u;
-            /*495880 marks age for recycling by the following simulation step. */
-            if((value.flags&0x880u)==0x800u)value.age=value.life;
-        }
-    }
+            if((value.flags&0x880u)==0x800u)value.age=value.life; /* recycled by the following step */
+            else {
+                value.flags|=0x8000u;
+                impact=(float)-(((double)value.velocity[0]*n[0]+(double)value.velocity[1]*n[1])+(double)value.velocity[2]*n[2]);
+                for(i=0;i<3;i++){push[i]=(float)((double)n[i]*impact);across[i]=value.velocity[i]+push[i];to[i]=value.position[i]+(float)((double)across[i]*dt);}
+                {rf_particle_collision_hit again={0};again.liquid=!!(value.flags&0x400u);
+                 if(memcmp(to,value.position,12)){status=collision(context,value.position,to,&again);if(status)return status;}
+                 if(!again.hit)memcpy(value.position,to,12);else hit=again;}
+                /* What gravity adds meanwhile is given back, so that it comes to rest. */
+                down=(float)((double)hit.normal[1]*-9.8f);
+                {float part=(float)-((bounce*impact)/((double)down*dt));
+                 if(part>0 && part<1)bounce/=part;}
+                {float keep=(float)(bounce+1.0),held=(float)(hold*hold);
+                 for(i=0;i<3;i++){push[i]=(float)((double)push[i]*keep);if(value.flags&0xf00000u)push[i]=(float)((double)push[i]-(float)((double)across[i]*held));value.velocity[i]+=push[i];}}
+                if(value.flags&0x80u) {
+                    if(!(value.radius>.1f))value.flags&=~0x80u;
+                    else if(impact>1.f && random) {
+                        float count,way[3];uint32_t made;
+                        value.radius=(float)((double)value.radius*.75);count=(float)emission_range(&rng,1.5f,3.5f);
+                        pool->particles[index]=value;
+                        for(made=0;(float)made<count && pool->lists[value.pool].next<RF_PARTICLE_CAPACITY;made++) {
+                            status=rf_particle_cone_oriented(hit.normal,.5f,&rng,way);if(status)return status;
+                            down=(float)((double)((value.flags>>16)&15u)*.0625*impact);
+                            for(i=0;i<3;i++)way[i]=(float)((double)way[i]*down);
+                            particle_split(pool,index,way,&rng);
+                        }
+                        value.next=pool->particles[index].next;value.previous=pool->particles[index].previous;
+                    }
+                }
+                if(value.flags&0x800u)value.age=value.life;
+            }
+        } else for(i=0;i<3;i++)value.position[i]=end[i];
+    } else for(i=0;i<3;i++)value.position[i]=end[i];
     if(track) {
         float delta[3];double distance;
         for(i=0;i<3;i++)delta[i]=bounds->center[i]-value.position[i];
@@ -349,6 +415,9 @@ static int particle_step(rf_particle_pool *pool,uint32_t index,float dt,
         for(i=0;i<3;i++)value.velocity[i]*=speed;
     }
     if(value.flags&8u)value.velocity[1]=(float)((double)value.velocity[1]-(double)dt*value.gravity);
+    if((value.flags&0xf0000000u) && around->region_count) {
+        int status=particle_wind(&value,around->regions,around->region_count,dt,&rng);if(status)return status;
+    }
     if(value.flags&4u) {
         uint32_t color=0;double fraction;
         ratio=value.age/value.life;fraction=(double)ratio*ratio;
@@ -365,25 +434,34 @@ static int particle_step(rf_particle_pool *pool,uint32_t index,float dt,
 int rf_particle_pool_step_resolved(rf_particle_pool *pool,uint32_t index,float dt,
     rf_particle_emitter_bounds *bounds,const rf_particle_owner_gate *gate)
 {
-    return particle_step(pool,index,dt,bounds,gate,NULL,NULL,NULL);
+    return particle_step(pool,index,dt,bounds,gate,NULL,NULL);
 }
 
 int rf_particle_pool_step_unowned(rf_particle_pool *pool,uint32_t index,float dt,
     rf_particle_emitter_bounds *bounds)
 {
-    return particle_step(pool,index,dt,bounds,NULL,NULL,NULL,NULL);
+    return particle_step(pool,index,dt,bounds,NULL,NULL,NULL);
 }
 int rf_particle_pool_step_collision(rf_particle_pool *pool,uint32_t index,float dt,
     rf_particle_emitter_bounds *bounds,const rf_particle_owner_gate *gate,
     rf_particle_collision_query collision,void *context)
-{return particle_step(pool,index,dt,bounds,gate,collision,context,NULL);}
+{rf_particle_surroundings around={0};around.collision=collision;around.context=context;return particle_step(pool,index,dt,bounds,gate,&around,NULL);}
 
 int rf_particle_pool_step_random(rf_particle_pool *pool,uint32_t index,float dt,
     rf_particle_emitter_bounds *bounds,const rf_particle_owner_gate *gate,
     rf_particle_collision_query collision,void *context,rf_random_state *random)
 {
+    rf_particle_surroundings around={0};
     if(!random)return RF_RANGE;
-    return particle_step(pool,index,dt,bounds,gate,collision,context,random);
+    around.collision=collision;around.context=context;
+    return particle_step(pool,index,dt,bounds,gate,&around,random);
+}
+int rf_particle_pool_step_among(rf_particle_pool *pool,uint32_t index,float dt,
+    rf_particle_emitter_bounds *bounds,const rf_particle_owner_gate *gate,
+    const rf_particle_surroundings *around,rf_random_state *random)
+{
+    if(!random || !around)return RF_RANGE;
+    return particle_step(pool,index,dt,bounds,gate,around,random);
 }
 
 int rf_particle_pool_step_free(rf_particle_pool *pool,uint32_t index,float dt)

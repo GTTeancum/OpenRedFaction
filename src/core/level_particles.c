@@ -83,18 +83,23 @@ int rf_level_particles_emit_pass(rf_level_particles *p,const rf_visibility *v,
     }
     return RF_OK;
 }
+typedef struct level_particle_world {const rf_geometry_collision_world *solid;const rf_level_particles *particles;} level_particle_world;
 static int level_particle_collision(void *context,const float start[3],const float end[3],rf_particle_collision_hit *out)
 {
-    const rf_geometry_collision_world *world=context;rf_geometry_world_hit hit;uint32_t matched,i;float delta[3];int status;
-    for(i=0;i<3;i++)delta[i]=end[i]-start[i];
+    const level_particle_world *around=context;const rf_geometry_collision_world *world=around->solid;rf_geometry_world_hit hit;uint32_t matched,i;float delta[3];int status;
+    const uint32_t liquid=out->liquid && around->particles->water;
+    out->liquid=0;for(i=0;i<3;i++)delta[i]=end[i]-start[i];
     if(delta[0]==0 && delta[1]==0 && delta[2]==0){out->hit=0;return RF_OK;}
     status=rf_geometry_collision_world_ray(world,4,start,delta,1,&hit,&matched);if(status)return status;
-    out->hit=matched;if(matched){memcpy(out->point,hit.hit.point,12);memcpy(out->normal,hit.hit.normal,12);}return RF_OK;
+    out->hit=matched;if(matched){memcpy(out->point,hit.hit.point,12);memcpy(out->normal,hit.hit.normal,12);}
+    if(liquid && around->particles->water(around->particles->burn_context,start,matched?hit.hit.point:end,out->point)){out->hit=out->liquid=1;out->normal[0]=out->normal[2]=0;out->normal[1]=delta[1]<0?1.f:-1.f;}
+    return RF_OK;
 }
 static int level_step_list(rf_level_particles *p,const rf_visibility *v,uint32_t list,float dt,
     rf_level_particle_lookup lookup,void *context,rf_level_particle_tick_result *out,const rf_geometry_collision_world *world)
 {
     rf_particle_pool *pool=&p->state->particles;uint32_t index,visited=0,turn=0;float amount;
+    level_particle_world solid={world,p};rf_particle_surroundings around={world?level_particle_collision:NULL,&solid,p->regions,p->region_count,p->splash,p->burn_context};
     for(index=pool->lists[list].next;index!=RF_PARTICLE_CAPACITY+list;) {
         rf_particle *particle;rf_particle_owner_gate gate={0};rf_particle_emitter_bounds *bounds=NULL;
         rf_level_particle_object object;uint32_t next,i;int status;
@@ -111,7 +116,7 @@ static int level_step_list(rf_level_particles *p,const rf_visibility *v,uint32_t
                 gate.entry_found=1;gate.room_present=room!=0;gate.room_visible=room?v->rooms[room-1].visible:0;break;
             }
         }
-        status=rf_particle_pool_step_random(pool,index,dt,bounds,&gate,world?level_particle_collision:NULL,(void *)world,&p->state->random);if(status)return status;
+        status=rf_particle_pool_step_among(pool,index,dt,bounds,&gate,&around,&p->state->random);if(status)return status;
         if((particle->secondary&RF_PARTICLE_DAMAGES) && (particle->flags&1u) && p->burn &&
            !(gate.entry_found && (!gate.room_present || !(gate.room_visible&255u))) && rf_particle_burn_turn(particle,&turn,&amount)) {
             status=p->burn(p->burn_context,particle,amount);if(status)return status;}

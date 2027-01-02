@@ -38,11 +38,12 @@ static int particle_case(uint32_t flags)
     CHECK(!rf_particle_pool_step_collision(&pool,index,.25f,&bounds,&gate,wall,NULL));
     CHECK(particles[index].position[0]==.5f && !(particles[index].flags&0x8000));
     CHECK(!rf_particle_pool_step_collision(&pool,index,.5f,&bounds,&gate,wall,NULL));
-    CHECK(particles[index].position[0]>.998f && particles[index].position[0]<1);
-    CHECK(particles[index].flags&0x8000);
-    CHECK(fabsf(particles[index].velocity[0]+2)<.00001f);
-    CHECK(fabsf(particles[index].velocity[1]-((flags&0xf00000)?0:1))<.00001f);
-    CHECK(bounds.maximum_distance_squared>1);
+    /* 495880: it slides on from where it was, and loses a sixteenth of 15/16. */
+    CHECK(particles[index].position[0]==.5f && particles[index].position[1]==(flags&0x800?.25f:.75f));
+    CHECK(!(particles[index].flags&0x8000)==!!(flags&0x800));
+    CHECK(particles[index].velocity[0]==(flags&0x800?2:-1.875f));
+    CHECK(particles[index].velocity[1]==((flags&0xf00000)?1-.9375f*.9375f:1));
+    CHECK(bounds.maximum_distance_squared>.3f);
     if(flags&0x800){CHECK(particles[index].age==particles[index].life);
         CHECK(!rf_particle_pool_step_collision(&pool,index,.1f,&bounds,&gate,wall,NULL));
         CHECK(!pool.live[1] && !(particles[index].flags&1));}

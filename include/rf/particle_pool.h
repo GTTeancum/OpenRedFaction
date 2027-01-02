@@ -157,20 +157,33 @@ int rf_particle_pool_step_resolved(rf_particle_pool *pool,uint32_t index,float d
     rf_particle_emitter_bounds *bounds,const rf_particle_owner_gate *gate);
 int rf_particle_pool_step_unowned(rf_particle_pool *pool,uint32_t index,float dt,
     rf_particle_emitter_bounds *bounds);
-typedef struct rf_particle_collision_hit {float point[3],normal[3];uint32_t hit;} rf_particle_collision_hit;
+/* liquid comes in set when the surface of water counts, and goes out set when that is what was hit. */
+typedef struct rf_particle_collision_hit {float point[3],normal[3];uint32_t hit,liquid;} rf_particle_collision_hit;
 typedef int (*rf_particle_collision_query)(void *,const float start[3],const float end[3],rf_particle_collision_hit *);
-/* Practical solid-world collision: point sweep, restitution/stickiness from
- * packed nibbles, one impact per step. Original multi-contact slide, liquids,
- * impact callbacks and moving objects remain open. Callback errors preserve
+/* 495880 on top of a point sweep of the solid world: restitution and
+ * stickiness from packed nibbles, a slide along what was hit unless that runs
+ * into something too. Moving objects remain open. Callback errors preserve
  * the particle and bounds. NULL query retains the strict unsupported result. */
 int rf_particle_pool_step_collision(rf_particle_pool *,uint32_t,float,
     rf_particle_emitter_bounds *,const rf_particle_owner_gate *,rf_particle_collision_query,void *);
 /* Full shared motion with caller-owned deterministic RNG, including original
  *495120 swirl. Errors preserve RNG/record/bounds; expiry consumes no draws.
- * Wind and damage remain unsupported. Legacy entry points reject swirl. */
+ * Wind remains unsupported. Legacy entry points reject swirl. */
 int rf_particle_pool_step_random(rf_particle_pool *,uint32_t,float,
     rf_particle_emitter_bounds *,const rf_particle_owner_gate *,
     rf_particle_collision_query,void *,rf_random_state *);
+/* The same among push regions, which carry a particle with "wind" (495700), and
+ * with what is heard and seen of one that falls into water (4959ad). One that
+ * "explodes" breaks up where it hits (495bd9, 495d50). */
+struct rf_physics_force_region;
+typedef struct rf_particle_surroundings {
+    rf_particle_collision_query collision;void *context;
+    const struct rf_physics_force_region *regions;uint32_t region_count;
+    int (*splash)(void *,const rf_particle *,const float point[3]);void *splash_context;
+} rf_particle_surroundings;
+int rf_particle_pool_step_among(rf_particle_pool *,uint32_t,float,
+    rf_particle_emitter_bounds *,const rf_particle_owner_gate *,
+    const rf_particle_surroundings *,rf_random_state *);
 
 typedef struct rf_emitter_slot {
     rf_particle_emitter_runtime runtime;
