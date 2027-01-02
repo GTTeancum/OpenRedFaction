@@ -7,16 +7,26 @@
 #include <math.h>
 /* Include after scene_driller_resources.inc. Retains no model/archive pointer.
  * Sphere centers remain authored body-local (no invented center-of-mass shift).
- * First-pass inertia policy: sphere-generated inertia scaled to positive class
- * mass. Recovered accumulation omits sphere self-inertia; use the existing
- * inverse operation and reject degenerate geometry, rather than zero tensor.
- * A generated-mass class uses sphere density mass directly. */
+ * A class without a mass weighs what its spheres do. 422bbb..422c93: the
+ * machines that drive turn like a solid box around their model, and give back
+ * a fifth of a knock whatever their own material says. */
 typedef struct scene_driller_physics {
     rf_vehicle_rigid_state state;rf_vehicle_rigid_parameters parameters;
     rf_physics_sphere spheres[8];rf_collision_body_sphere collision[8];
     rf_vehicle_spring springs[RF_VEHICLE_SUSPENSION_CAPACITY];
     uint32_t sphere_count,spring_count,body_flags;float radius;
 } scene_driller_physics;
+static int scene_vehicle_model_inertia(const rf_static_render_resource *render,float mass,float inverse[9])
+{
+    float low[3],high[3];uint32_t i,j;
+    if(!render->parts||!render->part_count)return RF_FORMAT;
+    memcpy(low,render->parts[0].minimum,12);memcpy(high,render->parts[0].maximum,12);
+    for(i=1;i<render->part_count;i++)for(j=0;j<3;j++){
+        if(render->parts[i].minimum[j]<low[j])low[j]=render->parts[i].minimum[j];
+        if(render->parts[i].maximum[j]>high[j])high[j]=render->parts[i].maximum[j];
+    }
+    return rf_vehicle_box_inertia(low,high,mass,inverse);
+}
 static int scene_driller_physics_initialize_accounted(const scene_driller_resources *resource,
     const float position[3],const float basis[9],float gravity,scene_driller_physics *out,const rf_prepare_memory *memory)
 {
@@ -24,7 +34,7 @@ static int scene_driller_physics_initialize_accounted(const scene_driller_resour
     rf_physics_mass_tensor initial={0},generated;rf_entity_physics_config config;
     rf_physics_body body={0};rf_vehicle_rigid_command command={0};
     rf_vehicle_rigid_support support={0};rf_vehicle_rigid_proposal probe;
-    uint32_t i,j;float scale;int status;
+    uint32_t i;int status;
     if(!resource||!position||!basis||!out||!resource->render.spheres||!resource->render.sphere_count||
        resource->render.sphere_count>8||!isfinite(gravity)||gravity<0)return RF_RANGE;
     if(resource->physics.authored.use_kind!=1||resource->physics.authored.movement_index!=5)return RF_FORMAT;
@@ -61,15 +71,9 @@ static int scene_driller_physics_initialize_accounted(const scene_driller_resour
     config=resource->physics;
     if(!isfinite(config.authored.mass))return RF_FORMAT;
     if(config.authored.mass<=0)config.authored.mass=generated.mass;
-    scale=config.authored.mass/generated.mass;
-    for(j=0;j<9;j++)generated.tensor[j]*=scale;
-    /* Positive determinant is required: inverse() intentionally preserves a
-     * singular source, which would otherwise masquerade as valid inertia. */
-    {const float *m=generated.tensor;double determinant=(double)m[0]*(m[4]*m[8]-m[5]*m[7])-(double)m[1]*(m[3]*m[8]-m[5]*m[6])+(double)m[2]*(m[3]*m[7]-m[4]*m[6]);
-     if(!isfinite(determinant)||determinant<=0)return RF_FORMAT;}
-    status=rf_physics_tensor_inverse(generated.tensor,value.state.inverse_inertia);if(status)return status;
+    status=scene_vehicle_model_inertia(&resource->render,config.authored.mass,value.state.inverse_inertia);if(status)return status;
     status=rf_entity_body_open_accounted(&config,value.spheres,value.sphere_count,position,basis,0,4096,&body,memory);if(status)return status;
-    value.body_flags=body.state.flags;value.parameters.elasticity=body.state.coefficients[0];rf_physics_body_close(&body);
+    value.body_flags=body.state.flags;value.parameters.elasticity=RF_VEHICLE_ELASTICITY;rf_physics_body_close(&body);
     memcpy(value.state.position,position,12);memcpy(value.state.orientation,basis,36);
     value.parameters.mass=config.authored.mass;value.parameters.gravity=gravity;
     value.parameters.maximum_speed=resource->movement.speed;value.parameters.acceleration=resource->movement.acceleration;

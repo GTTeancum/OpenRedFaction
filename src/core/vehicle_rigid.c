@@ -1,4 +1,5 @@
 #include "rf/vehicle_rigid.h"
+#include "rf/physics.h"
 #include <math.h>
 #include <string.h>
 static float dot(const float *a,const float *b){return a[0]*b[0]+a[1]*b[1]+a[2]*b[2];}
@@ -150,4 +151,17 @@ int rf_vehicle_rigid_step(rf_vehicle_rigid_state *s,const rf_vehicle_rigid_param
     memcpy(s->position,resolved.position,12);memcpy(s->orientation,resolved.orientation,36);
     memcpy(s->velocity,resolved.velocity,12);memcpy(s->momentum,resolved.momentum,12);
     if(!s->skip_forces){memset(s->force,0,12);memset(s->torque,0,12);}return RF_OK;
+}
+int rf_vehicle_box_inertia(const float minimum[3],const float maximum[3],float mass,float inverse[9])
+{
+    float size[3],tensor[9]={0},value[9],part;uint32_t i;int status;
+    if(!minimum||!maximum||!inverse||!finite_array(minimum,3)||!finite_array(maximum,3)||!isfinite(mass)||mass<=0)return RF_RANGE;
+    for(i=0;i<3;i++){size[i]=maximum[i]-minimum[i];if(!(size[i]>0))return RF_RANGE;}
+    part=mass*.0833333358168602f;
+    tensor[0]=(size[1]*size[1]+size[2]*size[2])*part;
+    tensor[4]=(size[0]*size[0]+size[2]*size[2])*part;
+    tensor[8]=(size[0]*size[0]+size[1]*size[1])*part;
+    status=rf_physics_tensor_inverse(tensor,value);if(status)return status;
+    if(!finite_array(value,9))return RF_RANGE;
+    memcpy(inverse,value,36);return RF_OK;
 }

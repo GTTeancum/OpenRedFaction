@@ -11,12 +11,10 @@
  * Spring coefficients remain authored, including unequal Jeep front/rear pairs.
  * Retains no model/archive pointer.
  * Sphere centers remain authored body-local (no invented center-of-mass shift).
- * First-pass inertia policy: sphere-generated inertia scaled to positive class
- * mass. Recovered accumulation omits sphere self-inertia; use the existing
- * inverse operation and reject degenerate geometry, rather than zero tensor.
- * A generated-mass class uses sphere density mass directly. The submarine/fighter
- * include solid-sphere self-inertia to avoid singular point-mass tensors;
- * this explicit first-pass policy does not alter the ground vehicle tensor. */
+ * The ground vehicles turn like a box around their model, as the Driller does
+ * (422bbb). The original gives the submarine and the fighters no inertia at
+ * all, since their flight never uses it; the solid spheres here only keep the
+ * shared checks satisfied. */
 #include "scene_driller_physics.inc"
 static int scene_vehicle_body_physics_initialize_accounted(const char *class_name,const rf_entity_physics_config *physics,
     const rf_entity_movement_values *movement,const rf_entity_rotation_values *rotation,
@@ -68,10 +66,7 @@ static int scene_vehicle_body_physics_initialize_accounted(const char *class_nam
     if(value.spring_count!=expected_springs)return RF_FORMAT;
     status=rf_physics_spheres_accumulate(value.spheres,value.sphere_count,physics->material.density,&initial,&generated);if(status)return status;
     if(!isfinite(generated.mass)||generated.mass<=0)return RF_FORMAT;
-    /* Actual sub model has one collision sphere despite seven named table
-     * overrides. A point-mass-only tensor is singular. First-pass submarine
-     * policy includes solid-sphere self inertia; ground behavior stays exact. */
-    if(!strcmp(class_name,"sub") || aircraft)for(i=0;i<value.sphere_count;i++){
+    for(i=0;i<value.sphere_count;i++){
         double radius=value.spheres[i].radius;
         double mass=radius*radius*radius*physics->material.density*4.18879032135009765625;
         float self=(float)(.4*mass*radius*radius);
@@ -81,14 +76,18 @@ static int scene_vehicle_body_physics_initialize_accounted(const char *class_nam
     if(!isfinite(config.authored.mass))return RF_FORMAT;
     if(config.authored.mass<=0)config.authored.mass=generated.mass;
     scale=config.authored.mass/generated.mass;
+    if(strcmp(class_name,"sub") && !aircraft){
+        status=scene_vehicle_model_inertia(render,config.authored.mass,value.state.inverse_inertia);if(status)return status;
+    } else {
     for(j=0;j<9;j++)generated.tensor[j]*=scale;
     /* Positive determinant is required: inverse() intentionally preserves a
      * singular source, which would otherwise masquerade as valid inertia. */
     {const float *m=generated.tensor;double determinant=(double)m[0]*(m[4]*m[8]-m[5]*m[7])-(double)m[1]*(m[3]*m[8]-m[5]*m[6])+(double)m[2]*(m[3]*m[7]-m[4]*m[6]);
      if(!isfinite(determinant)||determinant<=0)return RF_FORMAT;}
     status=rf_physics_tensor_inverse(generated.tensor,value.state.inverse_inertia);if(status)return status;
+    }
     status=rf_entity_body_open_accounted(&config,value.spheres,value.sphere_count,position,basis,0,4096,&body,memory);if(status)return status;
-    value.body_flags=body.state.flags;value.parameters.elasticity=body.state.coefficients[0];rf_physics_body_close(&body);
+    value.body_flags=body.state.flags;value.parameters.elasticity=strcmp(class_name,"sub")&&!aircraft?RF_VEHICLE_ELASTICITY:body.state.coefficients[0];rf_physics_body_close(&body);
     memcpy(value.state.position,position,12);memcpy(value.state.orientation,basis,36);
     value.parameters.mass=config.authored.mass;value.parameters.gravity=gravity;
     value.parameters.maximum_speed=movement->speed;value.parameters.acceleration=movement->acceleration;

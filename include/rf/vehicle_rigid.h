@@ -59,4 +59,9 @@ int rf_vehicle_rigid_contact(rf_vehicle_rigid_state *,const rf_vehicle_rigid_par
  * Successful commit clears force/torque unless skip_forces is set. */
 int rf_vehicle_rigid_step(rf_vehicle_rigid_state *,const rf_vehicle_rigid_parameters *,
     const rf_vehicle_rigid_command *,float,const rf_vehicle_rigid_backend *);
+/* 422bbb..422c93: the inverse inertia of the machines that drive (class flags
+ * 401200, the Jeep, the APC and the Driller), a solid box of this mass from
+ * the model's lower corner to its upper one, and their elasticity. */
+#define RF_VEHICLE_ELASTICITY .2f
+int rf_vehicle_box_inertia(const float minimum[3],const float maximum[3],float mass,float inverse[9]);
 #endif
