@@ -117,6 +117,20 @@ static int scene_vehicle_collision_sweep(const scene_vehicle_collision *c,const 
     out->depth=deepest;
     *found=1;return scene_vehicle_collision_touch(c,current,&best,out->normal);
 }
+/* 49db7d..49dceb, a submarine or a fighter meeting something: it is pushed off
+ * by a tenth more than the speed its point of contact came with, its own
+ * turning included, and keeps half its spin. 49ddef: a hard knock hurts it. */
+static void scene_vehicle_collision_knock(const scene_vehicle_collision *c,const float position[3],
+    const float point[3],const float normal[3],const float other[3],rf_vehicle_rigid_proposal *value)
+{
+    const float *w=value->angular_velocity;float r[3],speed=0;uint32_t i;
+    for(i=0;i<3;++i)r[i]=point[i]-position[i];
+    for(i=0;i<3;++i)speed+=(other[i]-value->velocity[i]-(w[(i+1)%3]*r[(i+2)%3]-w[(i+2)%3]*r[(i+1)%3]))*normal[i];
+    if(!(speed>0))return;
+    for(i=0;i<3;++i)value->velocity[i]+=normal[i]*speed*1.1f;
+    if(c->count>1)for(i=0;i<3;++i){value->momentum[i]*=.5f;value->angular_velocity[i]*=.5f;}
+    if(c->ram && speed>c->ram->crash)c->ram->crash=speed;
+}
 static int scene_vehicle_collision_resolve(void *context,const rf_vehicle_rigid_state *current,
     const rf_vehicle_rigid_proposal *proposed,rf_vehicle_rigid_proposal *resolved)
 {
@@ -129,7 +143,7 @@ static int scene_vehicle_collision_resolve(void *context,const rf_vehicle_rigid_
     for(i=0;i<3;++i){remaining[i]=proposed->position[i]-at[i];if(!isfinite(remaining[i]))return RF_FORMAT;}
     /* At most three contacts; never publish unswept remaining displacement. */
     for(pass=0;pass<3;++pass){
-        rf_collision_body_query q;rf_geometry_body_hit hit={0};float end[3],length=0,normal[3],n2=0,dot=0,vn=0,f;
+        rf_collision_body_query q;rf_geometry_body_hit hit={0};float end[3],length=0,normal[3],n2=0,dot=0,f;
         for(i=0;i<3;++i){end[i]=at[i]+remaining[i];length+=remaining[i]*remaining[i];}
         if(length<1e-12f)break;
         scene_vehicle_collision_body(c,at,end,current->orientation,&q);
@@ -166,9 +180,9 @@ static int scene_vehicle_collision_resolve(void *context,const rf_vehicle_rigid_
         status=scene_vehicle_collision_touch(c,current,&hit,normal);if(status)return status;
         /* One millimetre separation, explicit first-pass contact policy. */
         f=fmaxf(0,f-.001f/sqrtf(length));
-        for(i=0;i<3;++i){at[i]+=remaining[i]*f;remaining[i]*=1-f;dot+=remaining[i]*normal[i];
-            vn+=(value.velocity[i]-hit.contact.velocity[i])*normal[i];}
-        for(i=0;i<3;++i){if(dot<0)remaining[i]-=dot*normal[i];if(vn<0)value.velocity[i]-=vn*normal[i];}
+        for(i=0;i<3;++i){at[i]+=remaining[i]*f;remaining[i]*=1-f;dot+=remaining[i]*normal[i];}
+        for(i=0;i<3;++i)if(dot<0)remaining[i]-=dot*normal[i];
+        scene_vehicle_collision_knock(c,at,hit.contact.point,normal,hit.contact.velocity,&value);
         if(dot>=0)break; /* Malformed/tangent response must not let the host tunnel. */
     }
     memcpy(value.position,at,12);
@@ -199,7 +213,10 @@ static int scene_vehicle_collision_resolve(void *context,const rf_vehicle_rigid_
                     if(!found)eased=.0025f;
                 }
             }
-            if(found){memcpy(value.orientation,current->orientation,36);memset(value.momentum,0,12);memset(value.angular_velocity,0,12);eased=0;break;}
+            if(found){
+                memcpy(value.orientation,current->orientation,36);eased=0;
+                scene_vehicle_collision_knock(c,at,h.contact.point,h.contact.normal,h.contact.velocity,&value);break;
+            }
         }
         value.position[1]+=eased;
     }

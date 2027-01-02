@@ -9,6 +9,8 @@ static int campaign_body_query_batch_for(const rf_geometry_collision_world *w,
     rf_collision_sweep_batch *b,const rf_geometry_collision_movers *m)
 {(void)w;(void)q;(void)h;(void)f;(void)b;(void)m;return RF_RANGE;}
 #include "../src/diagnostic/scene_vehicle_collision.inc"
+static int scene_vehicle_crush_collect(const scene_vehicle_collision *c,const rf_vehicle_rigid_state *s,const float next[3])
+{(void)c;(void)s;(void)next;return RF_OK;}
 #define CHECK(x) do{if(!(x)){fprintf(stderr,"vehicle collision line %d: %s\n",__LINE__,#x);return 1;}}while(0)
 typedef struct fixture {uint32_t seen,calls,fail;float plane[4];} fixture;
 static int wall(void *context,const rf_collision_body_request *q,rf_collision_body_candidate *h,uint32_t *found)
@@ -50,7 +52,7 @@ int main(void)
     next.velocity[0]=10;next.velocity[2]=2;
     CHECK(!scene_vehicle_collision_resolve(&c,&current,&next,&out));
     CHECK(f.seen==255 && out.position[0]>2.49f && out.position[0]<2.5f);
-    CHECK(fabsf(out.position[2]-2)<.002f && out.velocity[0]==0 && out.velocity[2]==2);
+    CHECK(fabsf(out.position[2]-2)<.002f && fabsf(out.velocity[0]+1)<1e-5f && out.velocity[2]==2);
     /* Moving away is free, and failure preserves caller output. */
     next.position[0]=-2;next.position[2]=0;CHECK(!scene_vehicle_collision_resolve(&c,&current,&next,&out));
     CHECK(out.position[0]==-2);saved=out;f.fail=1;
@@ -62,7 +64,7 @@ int main(void)
     memset(next.orientation,0,36);next.orientation[2]=-1;next.orientation[4]=1;next.orientation[6]=1;
     next.momentum[1]=5;next.angular_velocity[1]=1;
     CHECK(!scene_vehicle_collision_resolve(&c,&current,&next,&out));
-    CHECK(!memcmp(out.orientation,current.orientation,36) && out.momentum[1]==0 && out.angular_velocity[1]==0);
+    CHECK(!memcmp(out.orientation,current.orientation,36) && out.momentum[1]==2.5f && out.angular_velocity[1]==.5f && out.velocity[0]<0);
     /* Exit path uses all provided body spheres and rejects a crossed wall. */
     {float seed[3]={0},end[3]={8,0,0};
      CHECK(!scene_vehicle_collision_exit_path(&c,seed,end,current.orientation,&clear) && !clear);
@@ -74,6 +76,6 @@ int main(void)
     next.position[0]=1;CHECK(!scene_vehicle_collision_resolve(&c,&current,&next,&out) && out.position[0]==1);
     next.position[0]=3;next.velocity[0]=3;
     CHECK(!scene_vehicle_collision_resolve(&c,&current,&next,&out));
-    CHECK(out.position[0]>1.99f && out.position[0]<2 && out.velocity[0]==0);
+    CHECK(out.position[0]>1.99f && out.position[0]<2 && fabsf(out.velocity[0]+.3f)<1e-5f);
     puts("vehicle collision PASS: all host spheres, slide, blocked rotation, floor tangent, wall after floor, atomic error and exit path");return 0;
 }
