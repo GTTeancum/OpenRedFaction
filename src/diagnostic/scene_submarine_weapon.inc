@@ -22,7 +22,8 @@ fail:free(file);scene_driller_resources_close(&o);return status;
 typedef struct scene_submarine_weapon_definition {
     float damage,speed,lifetime,radius,blast,crater,fire_seconds;float turn_seconds,view_degrees,scan_range,wakeup;uint32_t capacity;
 } scene_submarine_weapon_definition;
-typedef struct scene_submarine_weapon_round {rf_weapon_flight flight;uint32_t source,driver;float previous[3];rf_weapon_flight_liquid_state liquid;} scene_submarine_weapon_round;
+typedef struct scene_submarine_weapon_round {rf_weapon_flight flight;uint32_t source,driver;float previous[3];rf_weapon_flight_liquid_state liquid;
+    uint32_t target;float scan_wait;} scene_submarine_weapon_round; /* homing: its target (0 none), seconds to the next look */
 typedef struct scene_submarine_weapon_state {
     scene_submarine_weapon_definition definition;float cooldown;int32_t reserve,muzzle;
     scene_submarine_weapon_round rounds[SCENE_SUBMARINE_WEAPON_CAPACITY];

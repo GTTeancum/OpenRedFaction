@@ -19,7 +19,7 @@ static uint32_t scene_vehicle_homing_eligible(const scene_passive_vehicle *vehic
 {
     uint32_t i,matches=0;
     if(!vehicle||!vehicle->handle||vehicle->damage.destroyed||vehicle->damage.state.effects.health<=0||
-       vehicle->damage.state.effects.affiliation!=0||(vehicle->damage.object_flags&(2u|0x4000u))||
+       (vehicle->damage.object_flags&(2u|0x4000u))||
        rf_object_registry_lookup(&campaign_registry,vehicle->handle)!=vehicle)return 0;
     /* Runtime visibility includes authored initialization, script transitions
      * and ordinary RFVA2 restoration. Seed identity remains exact and unique. */
@@ -44,9 +44,15 @@ static int scene_submarine_weapon_muzzle_wet(void *context,const float point[3],
     if(isfinite(surface)&&point[1]<=surface)*wet=1;
     return RF_OK;
 }
-/* First-pass player vehicle policy: affiliation0 is hostile, matching ordinary
- * player-directed enemy awareness. Hidden/dead owners and dry aim points are
+/* 4c6dc8..4c6e4b: anyone half a unit wide or more may be taken, friend or foe,
+ * but for the classes of ambient creatures. Hidden/dead owners and dry aim points are
  * excluded before LOS; generation-bearing handles remain the target identity. */
+static uint32_t scene_homing_admits_npc(uint32_t slot)
+{
+    const uint32_t cls=campaign_seeds.items && slot<campaign_seeds.records.count?campaign_seeds.items[slot].class_index:UINT32_MAX;
+    return campaign_npc_bodies[slot].body.state.bounds.radius>=.5f &&
+        !(cls<campaign_seeds.class_count && campaign_seeds.classes[cls].physics.flags&0x800000u);
+}
 static int scene_submarine_homing_read(void *context,uint32_t index,scene_submarine_homing_candidate *out)
 {
     scene_stream *s=context;const campaign_npc_body *npc;uint32_t wet;int status;
@@ -62,11 +68,11 @@ static int scene_submarine_homing_read(void *context,uint32_t index,scene_submar
     }
     npc=campaign_npc_bodies+index;
     if(!npc->registration.view || !npc->body.allocated_bytes || npc->damage.effects.health<=0 ||
-       npc->damage.effects.affiliation!=0 || (npc->object_flags&(2u|0x4000u)) || (npc->view.flags_810&1u))return RF_OK;
+       (npc->object_flags&(2u|0x4000u)) || (npc->view.flags_810&1u) || !scene_homing_admits_npc(index))return RF_OK;
     if(rf_entity_lookup(&campaign_entities,(int32_t)npc->registration.handle)!=&npc->view)return RF_OK;
     status=scene_submarine_weapon_muzzle_wet(s,npc->eye_position,&wet);if(status)return status;
     out->handle=npc->registration.handle;out->alive=out->hostile=1;out->submerged=wet;
-    memcpy(out->position,npc->eye_position,12);return RF_OK;
+    memcpy(out->position,npc->eye_position,12);out->has_middle=1;memcpy(out->middle,npc->body.state.position,12);return RF_OK;
 }
 static int scene_submarine_homing_sight(void *context,const float start[3],const float end[3],
     uint32_t target,uint32_t source,uint32_t driver,uint32_t *clear)
@@ -97,7 +103,7 @@ static int scene_submarine_weapon_tick(scene_stream *s,uint32_t frame,uint32_t h
     ++rf_scene_submarine_weapon[0];rf_scene_submarine_weapon[4]=0;
     for(i=0;i<SCENE_SUBMARINE_WEAPON_CAPACITY;i++){
         scene_submarine_weapon_round *round=state->rounds+i;rf_weapon_flight_liquid_event event;
-        scene_apc_primary_query composed;scene_submarine_projectile_query query;float end[3],origin[3];
+        scene_apc_primary_query composed;scene_submarine_projectile_query query;float end[3],origin[3];uint32_t spent;
         if(!round->flight.active)continue;
         {uint32_t target;float before[3];memcpy(before,round->flight.velocity,sizeof(before));
          ++rf_scene_submarine_homing_state[0];
@@ -116,6 +122,7 @@ static int scene_submarine_weapon_tick(scene_stream *s,uint32_t frame,uint32_t h
             if(round->previous[1]<event.liquid_contact.hit.point[1]){status=scene_water_splash_round(s,scene_vehicle_weapon_id(4,0),event.liquid_contact.hit.point,event.liquid_effect.size,frame);if(status)return status;} /* others: scene_water_flight */
         }
         if(event.terminal.kind==2)++rf_scene_submarine_weapon[3];
+        spent=!event.has_liquid && scene_submarine_homing_spent(round,&event.terminal);
         if(event.terminal.kind==1){
             rf_weapon_flight_contact *contact=&event.terminal.contact;scene_apc_primary_round direct={0};
             ++rf_scene_submarine_weapon[2];
@@ -126,13 +133,13 @@ static int scene_submarine_weapon_tick(scene_stream *s,uint32_t frame,uint32_t h
             memcpy(rf_scene_submarine_impact_state+7,contact->hit.point,12);
             direct.source=round->source;direct.driver=round->driver;
             direct.damage=state->definition.damage;direct.kind=3;
-            status=scene_apc_primary_damage(s,frame,&direct,contact,round->previous,end);if(status)return status;
+            status=spent?RF_OK:scene_apc_primary_damage(s,frame,&direct,contact,round->previous,end);if(status)return status;
             for(k=0;k<3;k++)origin[k]=contact->hit.point[k]+contact->hit.normal[k]*.01f;
             status=scene_impact_start_sized(s,contact,frame,2);if(status)return status;
             scene_impact_sound(origin,frame);
             status=scene_explosion_blast_source(s,frame,origin,state->definition.damage,state->definition.blast,round->source,3);if(status)return status;
             status=scene_weapon_terrain(s,frame,contact,state->definition.crater,1);if(status)return status;
-            scene_decal_blast(s,scene_vehicle_weapon_id(4,0),contact);
+            if(!spent)scene_decal_blast(s,scene_vehicle_weapon_id(4,0),contact);
             ++rf_scene_submarine_weapon[6];
         }
         if(round->flight.active)++rf_scene_submarine_weapon[4];

@@ -3,7 +3,7 @@
 /* Include after APC and submarine runtime providers. Fixed authored guns:
  * primary muzzle supplies aim; secondary tags supply launch positions only.
  * Their authored +Z points downward. Undeviating skips random spread. Homing acquires
- * live hostile actors and parked vehicles without the submarine's wet-point restriction. */
+ * live actors and parked vehicles without the submarine's wet-point restriction. */
 uint32_t rf_scene_fighter_weapon[8];
 uint32_t rf_scene_fighter_homing_state[4]; /* scans,locks,last target,steered */
 uint32_t rf_scene_fighter_candidate_probe[10]; /* reads,eligible,reject,UID,handle,affiliation,health,XYZ */
@@ -28,9 +28,10 @@ static int scene_fighter_live_candidate(void *context,uint32_t index,scene_subma
     }
     npc=campaign_npc_bodies+index;
     if(!npc->registration.view||!npc->body.allocated_bytes||npc->damage.effects.health<=0||
-       npc->damage.effects.affiliation!=0||(npc->object_flags&(2u|0x4000u))||(npc->view.flags_810&1u))return RF_OK;
+       (npc->object_flags&(2u|0x4000u))||(npc->view.flags_810&1u)||!scene_homing_admits_npc(index))return RF_OK;
     if(rf_entity_lookup(&campaign_entities,(int32_t)npc->registration.handle)!=&npc->view)return RF_OK;
-    out->handle=npc->registration.handle;out->alive=out->hostile=1;memcpy(out->position,npc->eye_position,12);return RF_OK;
+    out->handle=npc->registration.handle;out->alive=out->hostile=1;memcpy(out->position,npc->eye_position,12);
+    out->has_middle=1;memcpy(out->middle,npc->body.state.position,12);return RF_OK;
 }
 static int scene_fighter_live_launch(void *context,uint32_t source,const scene_vehicle_primary_definition *definition,
     const float muzzle[12],const float direction[3],uint32_t *accepted)
@@ -72,7 +73,7 @@ static int scene_fighter_weapon_tick(scene_stream *s,uint32_t frame)
     }
     for(i=0;i<4;i++){
         scene_submarine_weapon_round *round=state->rockets+i;scene_apc_primary_query query={s,round->source,round->driver};
-        rf_weapon_flight_liquid_event event;uint32_t target;float end[3],origin[3],elapsed,before[3];
+        rf_weapon_flight_liquid_event event;uint32_t target,spent;float end[3],origin[3],elapsed,before[3];
         if(!round->flight.active)continue;
         elapsed=fminf(dt,(float)round->flight.remaining);
         memcpy(before,round->flight.velocity,sizeof(before));++rf_scene_fighter_homing_state[0];
@@ -85,16 +86,17 @@ static int scene_fighter_weapon_tick(scene_stream *s,uint32_t frame)
             if(memcmp(before,round->flight.velocity,sizeof(before)))++rf_scene_fighter_homing_state[3];}
         /* Steering preceded sweep: current velocity defines the same full ray. */
         for(k=0;k<3;k++)end[k]=round->previous[k]+round->flight.velocity[k]*elapsed;
+        spent=!event.has_liquid && scene_submarine_homing_spent(round,&event.terminal);
         if(event.terminal.kind==1){
             rf_weapon_flight_contact *contact=&event.terminal.contact;scene_apc_primary_round direct={0};
             direct.source=round->source;direct.driver=round->driver;direct.damage=state->rocket.damage;direct.kind=3;
-            status=scene_apc_primary_damage(s,frame,&direct,contact,round->previous,end);if(status)return status;
+            status=spent?RF_OK:scene_apc_primary_damage(s,frame,&direct,contact,round->previous,end);if(status)return status;
             for(k=0;k<3;k++)origin[k]=contact->hit.point[k]+contact->hit.normal[k]*.01f;
             status=scene_impact_start_sized(s,contact,frame,1.5f);if(status)return status;
             scene_impact_sound(origin,frame);
             status=scene_explosion_blast_source(s,frame,origin,state->rocket.damage,state->rocket.blast,round->source,3);if(status)return status;
             status=scene_weapon_terrain(s,frame,contact,state->rocket.crater,1);if(status)return status;
-            scene_decal_blast(s,scene_vehicle_weapon_id(5,1),contact);
+            if(!spent)scene_decal_blast(s,scene_vehicle_weapon_id(5,1),contact);
             ++rf_scene_fighter_weapon[4];
         }
         if(round->flight.active)++rf_scene_fighter_weapon[5];

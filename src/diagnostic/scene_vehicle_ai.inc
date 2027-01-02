@@ -2,8 +2,8 @@
 #define SCENE_VEHICLE_AI_INCLUDED
 /* Source chain: authored464996/4270a0 ->403a80/401de0 ->408ac0/action3
  * ->401580 primary +406330 secondary. Goto_Player action10 hands back only
- * after opposition/FOV/LOS. Shared geometry/ownership is real; steering and
- * homing remain bounded port policies. No fake skeletal vehicle actor. */
+ * after opposition/FOV/LOS. Shared geometry/ownership is real; steering
+ * remains a bounded port policy. No fake skeletal vehicle actor. */
 typedef struct scene_vehicle_ai_state {
     struct scene_vehicle_ai_state *next;
     uint32_t uid,handle,profile,target,target_kind,target_uid,engaged,scan_ticks;
@@ -216,7 +216,7 @@ static int scene_vehicle_ai_flights(scene_stream *s,scene_vehicle_ai_state *a,ui
 {
     const scene_submarine_weapon_definition *definition=&scene_vehicle_ai_missile[scene_vehicle_ai_kind(a->profile)];int status;
     for(uint32_t slot=0;slot<52;slot++){
-        uint32_t missile=slot>=48;scene_submarine_weapon_round *r=missile?a->missiles+slot-48:a->bullets+slot;
+        uint32_t missile=slot>=48,spent=0;scene_submarine_weapon_round *r=missile?a->missiles+slot-48:a->bullets+slot;
         scene_apc_primary_query query={s,r->source,r->driver};rf_weapon_flight_event event={0};float end[3];
         if(!r->flight.active)continue;
         if(missile){
@@ -226,7 +226,7 @@ static int scene_vehicle_ai_flights(scene_stream *s,scene_vehicle_ai_state *a,ui
             for(uint32_t k=0;k<3;k++)end[k]=r->flight.position[k]+r->flight.velocity[k]*fminf(scene_step_seconds,(float)r->flight.remaining);
             if(a->profile==4)status=scene_submarine_projectile_step(r,scene_step_seconds,&wet,&r->liquid,0,-1,-1,&liquid);
             else{const rf_weapon_flight_liquid_policy policy={0,0,-1,-1};status=rf_weapon_flight_step_liquid(&r->flight,scene_step_seconds,&r->liquid,&policy,scene_apc_primary_sweep_all,&query,&liquid);}
-            if(status)return status;event=liquid.terminal;
+            if(status)return status;event=liquid.terminal;spent=!liquid.has_liquid && scene_submarine_homing_spent(r,&event);
             status=scene_projectile_trail_update(s,SCENE_TRAIL_VEHICLE_AI,a->trail_id*4+slot-48,&r->flight,frame);if(status)return status;
         }else{
             memcpy(r->previous,r->flight.position,12);
@@ -237,14 +237,14 @@ static int scene_vehicle_ai_flights(scene_stream *s,scene_vehicle_ai_state *a,ui
         if(event.kind==1 && (missile || !scene_near_miss_flight(s,r->source,scene_vehicle_weapon_id(a->profile,0),&r->flight,&event.contact,frame))){
             scene_apc_primary_round direct={0};direct.source=r->source;direct.driver=r->driver;
             direct.damage=missile?definition->damage:scene_vehicle_ai_gun(a->profile)->damage;direct.kind=missile?3:2;
-            status=scene_apc_primary_damage(s,frame,&direct,&event.contact,r->previous,end);if(status)return status;++rf_scene_vehicle_ai[4];
+            status=spent?RF_OK:scene_apc_primary_damage(s,frame,&direct,&event.contact,r->previous,end);if(status)return status;++rf_scene_vehicle_ai[4];
             if(!missile)scene_decal_contact(s,scene_vehicle_weapon_id(a->profile,0),&event.contact);
             if(missile){float origin[3];for(uint32_t k=0;k<3;k++)origin[k]=event.contact.hit.point[k]+event.contact.hit.normal[k]*.01f;
                 status=scene_impact_start_sized(s,&event.contact,frame,a->profile==4?2:1.5f);if(status)return status;
                 scene_impact_sound(origin,frame);
                 status=scene_explosion_blast_source(s,frame,origin,definition->damage,definition->blast,r->source,3);if(status)return status;
                 status=scene_weapon_terrain(s,frame,&event.contact,definition->crater,1);if(status)return status;
-                scene_decal_blast(s,scene_vehicle_weapon_id(a->profile,a->profile!=4),&event.contact);
+                if(!spent)scene_decal_blast(s,scene_vehicle_weapon_id(a->profile,a->profile!=4),&event.contact);
             }
         }
     }
