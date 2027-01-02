@@ -12,7 +12,7 @@ typedef struct scene_turret_combat_backend {
     int (*target)(void *,uint32_t source,uint32_t index,scene_turret_combat_target *);
     /* World, movers and solid clutter. The source itself must be excluded. */
     int (*blocked)(void *,uint32_t source,const float start[3],const float delta[3],uint32_t *);
-    /* Vauss is from_eye. Muzzle is for presentation; ray starts at eye and
+    /* 41b040: a shot starts at the muzzle (given for eye as well) and its ray
      * has authored attack-range length. Reuse ordinary spread, nearest body,
      * shield, cover, damage and feedback paths. RF_OK consumes one shot even
      * on a miss; RF_NOT_FOUND means no shot emitted and retries next tick.
@@ -197,7 +197,6 @@ static int scene_turret_combat_tick(uint32_t frame,const scene_turret_combat_bac
         if(o->target!=chosen.handle){scene_turret_audio_stop(s->handle);o->target=chosen.handle;o->fire_due=0;s->burst=0;++rf_scene_turret_combat[1];}
         rf_scene_turret_combat[7]=o->uid;rf_scene_turret_combat[8]=chosen.handle;
         status=scene_turret_combat_turn(o,s,eye,chosen.point,&reachable);if(status)goto fail;
-        if(!reachable){scene_turret_audio_stop(s->handle);++rf_scene_turret_combat[5];continue;}
         /* Existing target/ready/turn gates admit a continuous firing episode.
          * A cadence wait is not release; no new voice is allocated here. */
         scene_turret_audio_keep(o,operator_bound?operator_actor:UINT32_MAX,o->view.weapons[0]);
@@ -206,21 +205,19 @@ static int scene_turret_combat_tick(uint32_t frame,const scene_turret_combat_bac
         {float distance=0,dot=0,pose[12],muzzle[3],ray[3];uint32_t remaining=s->burst,due;
          for(k=0;k<3;k++){delta[k]=chosen.point[k]-eye[k];distance+=delta[k]*delta[k];dot+=o->basis[6+k]*delta[k];}
          if(distance<.0001f || distance>primary->ai_attack_range*primary->ai_attack_range){scene_turret_audio_stop(s->handle);continue;}
-         /* Five-degree convergence is a first-pass policy; never shoot through
-          * the authored pitch limits toward an unreachable target. */
-         if(dot<.996194698f*sqrtf(distance)){scene_turret_audio_stop(s->handle);++rf_scene_turret_combat[5];continue;}
-         status=scene_turret_model_tag(o->live_model,"muzzle_1",o->position,o->basis,pose);if(status)goto fail;
+         /* 401930: it shoots once the target is within .9 of straight ahead, also
+          * beyond its own turning limits, and 41b4c0 aims the shot itself. */
+         if(!(dot>=.9f*sqrtf(distance))){scene_turret_audio_stop(s->handle);++rf_scene_turret_combat[5];continue;}
+         status=scene_turret_model_tag(o->live_model,"primary_1",o->position,o->basis,pose); /* 41b350 */
+         if(status)status=scene_turret_model_tag(o->live_model,"muzzle_1",o->position,o->basis,pose);if(status)goto fail;
          memcpy(muzzle,pose+9,12);
-         /* Sight and muzzle line must both be clear, including a barrel whose
-          * presentation position has turned behind nearby world geometry. */
          status=be->blocked(be->context,s->handle,eye,delta,&blocked);if(status)goto fail;
          if(blocked){scene_turret_audio_stop(s->handle);++rf_scene_turret_combat[4];continue;}
-         for(k=0;k<3;k++)ray[k]=chosen.point[k]-muzzle[k];
-         status=be->blocked(be->context,s->handle,muzzle,ray,&blocked);if(status)goto fail;
-         if(blocked){scene_turret_audio_stop(s->handle);++rf_scene_turret_combat[4];continue;}
-         for(k=0;k<3;k++)ray[k]=delta[k]*(primary->ai_attack_range/sqrtf(distance));
+         {float length=0;for(k=0;k<3;k++){ray[k]=chosen.point[k]-muzzle[k];length+=ray[k]*ray[k];}
+          if(!(length>.0001f)){memcpy(ray,delta,12);length=distance;}
+          for(k=0;k<3;k++)ray[k]*=primary->ai_attack_range/sqrtf(length);}
          status=campaign_npc_cadence(UINT32_MAX,o->view.weapons[0],primary,frame,&remaining,&due);if(status)goto fail;
-         status=be->shot(be->context,s->handle,chosen.handle,o->view.weapons[0],eye,muzzle,ray,primary);
+         status=be->shot(be->context,s->handle,chosen.handle,o->view.weapons[0],muzzle,muzzle,ray,primary);
          if(status==RF_NOT_FOUND){scene_turret_audio_stop(s->handle);continue;}if(status)goto fail;
          s->burst=remaining;o->fire_due=due;++rf_scene_turret_combat[3];}
     }
