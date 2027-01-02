@@ -22,7 +22,7 @@ uint32_t rf_scene_tribeam[12];
 /* Flight counters use the exact Laser flight meanings, in a distinct bank. */
 uint32_t rf_scene_ai_tribeam[12];
 static int scene_ai_laser_prepare(campaign_npc_body *,const float *,
-    const scene_ai_laser_profile *,rf_random_state *,scene_ai_laser_projectile *);
+    const scene_ai_laser_profile *,rf_random_state *,uint32_t,scene_ai_laser_projectile *);
 static void scene_ai_tribeam_reset(void)
 {
     memset(scene_ai_tribeam_windups,0,sizeof(scene_ai_tribeam_windups));
@@ -151,7 +151,7 @@ static int scene_ai_tribeam_service(uint32_t frame,const float player_eye[3])
         if(k!=9){status=RF_RANGE;break;}
         for(k=0;k<3;k++)target[k]=owner->eye_position[k]+owner->look.orientation[6+k]*30.f;
         random=campaign_enemy_spread_random;
-        status=scene_ai_laser_prepare(owner,target,&scene_ai_tribeam_definition.flight,&random,&shot);
+        status=scene_ai_laser_prepare(owner,target,&scene_ai_tribeam_definition.flight,&random,1,&shot);
         if(status){++rf_scene_tribeam[6];break;}
         /* Actual Spike factory is given its full current eye basis. Retain
          * that roll/orientation for rendering as well as its launch forward. */

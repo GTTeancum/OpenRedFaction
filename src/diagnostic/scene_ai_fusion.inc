@@ -23,6 +23,7 @@ static int scene_ai_fusion_fire_owned(uint32_t slot,uint32_t frame,const float t
         direction[i]=target[i]-origin[i];length+=(double)direction[i]*direction[i];
     }
     if(!isfinite(length))return RF_RANGE;if(length<1e-12)return RF_OK;
+    scene_npc_shot_line(owner,weapon,UINT32_MAX,target,once||owner->combat_scripted==3,origin,direction);
     /* Compute the accepted cadence privately. Pool refusal must not debit a
      * round, consume a once request, play a shot, or commit the accepted fire
      * interval. The parent scheduler retains its ordinary six-frame retry. */

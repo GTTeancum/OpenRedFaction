@@ -51,7 +51,7 @@ static void scene_ai_drone_missile_reset(void)
 static int scene_ai_missile_launch_inner(campaign_npc_body *owner,const float target[3],
     int32_t weapon,const rf_weapon_explosive_definition *definition,float damage)
 {
-    scene_ai_rocket_projectile shot={0};float direction[3],up[3]={0,1,0};double length=0;uint32_t i,k;int status;
+    scene_ai_rocket_projectile shot={0};float direction[3],origin[3],up[3]={0,1,0};double length=0;uint32_t i,k;int status;
     const rf_weapon_acquire_definition *ammo;
     if(!owner || !target || !definition || weapon<0 || weapon>=64 ||
        (uint32_t)weapon>=campaign_weapon_supply.names.count || !isfinite(damage) || damage<0)return RF_RANGE;
@@ -63,7 +63,9 @@ static int scene_ai_missile_launch_inner(campaign_npc_body *owner,const float ta
     for(k=0;k<3;k++){direction[k]=target[k]-owner->eye_position[k];length+=(double)direction[k]*direction[k];}
     if(!isfinite(length))return RF_RANGE;if(length<1e-12)return RF_NOT_FOUND;length=sqrt(length);
     for(k=0;k<3;k++)direction[k]=(float)(direction[k]/length);
-    status=rf_weapon_flight_launch(&shot.flight,owner->eye_position,direction,definition->speed,definition->lifetime,definition->collision_radius);if(status)return status;
+    /* 41b040: it leaves the launcher's muzzle, aimed from there. */
+    scene_npc_shot_line(owner,weapon,UINT32_MAX,target,0,origin,direction);
+    status=rf_weapon_flight_launch(&shot.flight,origin,direction,definition->speed,definition->lifetime,definition->collision_radius);if(status)return status;
     if(fabsf(direction[1])>.99f){up[0]=1;up[1]=0;}
     shot.basis[0]=up[1]*direction[2]-up[2]*direction[1];shot.basis[1]=up[2]*direction[0]-up[0]*direction[2];shot.basis[2]=up[0]*direction[1]-up[1]*direction[0];
     length=sqrt((double)shot.basis[0]*shot.basis[0]+(double)shot.basis[1]*shot.basis[1]+(double)shot.basis[2]*shot.basis[2]);

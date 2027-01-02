@@ -8662,6 +8662,7 @@ int rf_scene_npc_pain(uint32_t handle,int32_t now,rf_random_state *random,const 
     c.now=now;c.random=random;c.ops=ops;
     status=rf_entity_pain_react(&c.state,&backend);return c.status?c.status:status;
 }
+static const float *scene_npc_shot_eye; /* set only around one muzzle query */
 int rf_scene_npc_target_aim(uint32_t handle,int32_t target,const float muzzle[3],float basis[9])
 {
     campaign_npc_body *owner;rf_entity_pose *pose;rf_entity_playback_model *model;
@@ -8682,7 +8683,9 @@ int rf_scene_npc_target_aim(uint32_t handle,int32_t target,const float muzzle[3]
     }
     if(!source.local_related && !source.animation_locked) {
         view=rf_object_lookup(&campaign_entities,target);
-        if(view) {
+        if(scene_npc_shot_eye) { /* the attack loop knows its target's eye, whoever that is */
+            source.target_present=source.target_actor=1;memcpy(source.target_eye,scene_npc_shot_eye,12);
+        } else if(view) {
             for(i=0;i<campaign_npc_body_count;++i)if(campaign_npc_bodies[i].registration.view==view)break;
             if(i==campaign_npc_body_count || i>=campaign_model_owner_count)return RF_NOT_FOUND;
             source.target_present=1;memcpy(source.target_position,campaign_model_owners[i].position,12);
@@ -8714,6 +8717,28 @@ int rf_scene_npc_muzzle(uint32_t handle,int32_t weapon,int32_t hand,int32_t targ
     memcpy(source.position,campaign_model_owners[slot].position,12);memcpy(source.basis,campaign_model_owners[slot].basis,36);
     memcpy(source.eye,owner->eye_position,12);memcpy(source.eye_basis,owner->look.orientation,36);
     return rf_weapon_muzzle_pose(&source,campaign_weapon_models.weapons,&ops,campaign_muzzle_aim,&context,position,basis);
+}
+/* 41b350: a body with its weapon built in shoots from its own primary_N or
+ * secondary_N tag, * turned as its eyes are, or toward its target (class 728 bit 0x20). */
+static int campaign_npc_built_in_muzzle(const campaign_npc_body *owner,const char *name,int32_t target,float position[3],float basis[9])
+{
+    uint32_t slot=(uint32_t)(owner-campaign_npc_bodies),k,cls;int32_t tag=-1;rf_entity_pose *pose=NULL;
+    rf_corpse_surface_source source={0};float transform[12],ray[3];
+    memcpy(basis,owner->look.orientation,36);
+    if(slot<campaign_model_owner_count && !rf_scene_corpse_file_tag(slot+1,name,0,&tag) && tag>=0 &&
+       !campaign_model_pose(slot,&pose) && pose && !campaign_model_pose_ready(slot,pose)) {
+        source.model=slot+1;memcpy(source.position,campaign_model_owners[slot].position,12);memcpy(source.basis,campaign_model_owners[slot].basis,36);
+        if(!campaign_file_tag_pose(&source,tag,transform)) {
+            memcpy(position,transform+9,12);cls=campaign_seeds.items[slot].class_index;
+            if(scene_npc_shot_eye && cls<campaign_seeds.class_count && campaign_seeds.classes[cls].physics.flags2&0x20u) {
+                for(k=0;k<3;k++)ray[k]=scene_npc_shot_eye[k]-position[k];
+                if(ray[0]!=0 || ray[1]!=0 || ray[2]!=0){int status=rf_entity_navigation_basis(ray,(float (*)[3])basis);if(status)return status;}
+            }
+            return rf_scene_npc_target_aim(owner->registration.handle,target,position,basis);
+        }
+    }
+    for(k=0;k<3;k++)position[k]=(float)(owner->eye_position[k]+(float)(owner->look.orientation[6+k]*0.300000011920928955078125));
+    return rf_scene_npc_target_aim(owner->registration.handle,target,position,basis);
 }
 uint32_t rf_scene_weapon_muzzle[4]; /* actors, poses, secondary tags, pose hash */
 static int campaign_weapon_muzzle_probe(void)
@@ -13496,6 +13521,46 @@ static void campaign_combat_event(uint32_t frame,uint32_t type,uint32_t actor,fl
 }
 uint32_t rf_scene_enemy_aim[4]; /* stationary turns, shots held for aim, last actor handle, reserved */
 static int scene_mp_bot_choose_weapon(uint32_t slot); /* scene_mp_pickups.inc */
+/* 401110: a standing shooter looks at its target's middle, a crouched one just
+ * below its eyes. */
+static void scene_npc_aim_point(const campaign_npc_body *owner,const float middle[3],const float eye[3],float out[3])
+{
+    if(owner->view.flags_810&0x400u){memcpy(out,eye,12);out[1]=(float)(out[1]-.10000000149011612);}
+    else memcpy(out,middle,12);
+}
+/* 401930: no shot until that point is within .9 of straight ahead. */
+static int scene_npc_faces(const campaign_npc_body *owner,const float middle[3],const float eye[3])
+{
+    float aim[3];double length=0,dot=0;uint32_t k;scene_npc_aim_point(owner,middle,eye,aim);
+    for(k=0;k<3;k++){double d=(double)aim[k]-owner->eye_position[k];length+=d*d;dot+=d*owner->look.orientation[6+k];}
+    return length>1e-12 && dot>=.9*sqrt(length);
+}
+/* 41b5a0/41b4c0: a shot starts at the held weapon's muzzle and is aimed from
+ * there at the target's eyes, or flies as the shooter looks when those are too
+ * far to one side (.8). Keeps the line's length. */
+static void scene_npc_shot_line(const campaign_npc_body *owner,int32_t weapon,uint32_t target,const float eye[3],
+    uint32_t point_target,float origin[3],float ray[3])
+{
+    static uint8_t barrels[256]; /* +510: two barrels take turns */
+    float basis[9],length=0;uint32_t k,slot=(uint32_t)(owner-campaign_npc_bodies),barrel=0;int32_t tag=-1;int status;
+    const uint32_t built_in=!rf_weapon_world_model_token(campaign_weapon_models.weapons,weapon);
+    const uint32_t second=owner->view.weapons[0]!=weapon && owner->view.weapons[1]==weapon;
+    if(slot<256 && (built_in?!rf_scene_corpse_file_tag(slot+1,second?"secondary_2":"primary_2",0,&tag) && tag>=0:owner->weapon_hand_count==2))barrel=barrels[slot]^=1;
+    scene_npc_shot_eye=eye;
+    status=built_in?campaign_npc_built_in_muzzle(owner,second?barrel?"secondary_2":"secondary_1":barrel?"primary_2":"primary_1",(int32_t)target,origin,basis):
+        rf_scene_npc_muzzle(owner->registration.handle,weapon,(int32_t)barrel,(int32_t)target,origin,basis);
+    scene_npc_shot_eye=NULL;
+    if(status){memcpy(origin,owner->eye_position,12);return;}
+    for(k=0;k<3;k++)length+=ray[k]*ray[k];
+    length=sqrtf(length);
+    if(point_target) { /* an order names the point itself */
+        float part=0;for(k=0;k<3;k++){basis[6+k]=eye[k]-origin[k];part+=basis[6+k]*basis[6+k];}
+        part=sqrtf(part);if(!(part>.01f))return;
+        for(k=0;k<3;k++)basis[6+k]/=part;
+    }
+    for(k=0;k<3;k++)if(!isfinite(basis[6+k]))return;
+    for(k=0;k<3;k++)ray[k]=basis[6+k]*length;
+}
 static int campaign_enemy_aim_aligned(const campaign_npc_body *owner,const float delta[3])
 {
     float x=owner->look.orientation[6],z=owner->look.orientation[8];
@@ -13951,6 +14016,7 @@ round_done:
     if(victim){out->victim_slot=victim_slot;out->victim_handle=victim->registration.handle;}
     (void)melee;return RF_OK;
 }
+#include "scene_ai_usual_weapon.inc"
 static int campaign_enemy_tick_body(scene_stream *stream,uint32_t frame,const float player_eye[3],
     scene_pursuit_work_dispatch_result *work)
 {
@@ -14026,7 +14092,7 @@ static int campaign_enemy_tick_body(scene_stream *stream,uint32_t frame,const fl
         uint32_t point_spread_ready=0,once,vehicle_damage_applied=0,actor_penetrated=0;
         scene_ai_actor_penetration_shot actor_shot={0};
         scene_ai_actor_penetration_result actor_result={0};
-        float actor_eye[3]={0};
+        float actor_eye[3]={0},shot_origin[3]={0};uint32_t shot_origin_ready=0;
         campaign_single_fire_request *single=owner->script_once.requests;
         int32_t reload_completed_weapon;uint32_t reload_qualified;
         const uint32_t retreat_owned_iteration=scene_guard_retreat_active(owner);
@@ -14325,7 +14391,7 @@ static int campaign_enemy_tick_body(scene_stream *stream,uint32_t frame,const fl
                 status=campaign_enemy_reload_presentation(i);if(status && status!=RF_NOT_FOUND)return scene_enemy_failure(status,__LINE__,frame,i);}
             if(rf_scene_combat_trace && (event==1 || event==2))printf("ENEMY_RELOAD_TRACE %u %u %u %d\n",frame,campaign_seeds.records.items[i].record.uid,event,owner->inventory.loaded[weapon]);
             if(event==3){
-                uint32_t changed;status=campaign_enemy_ammo_fallback(i,&changed);
+                uint32_t changed;status=scene_npc_out_of_ammo(i,frame,&changed);
                 if(status && status!=RF_NOT_FOUND)return scene_enemy_failure(status,__LINE__,frame,i);
                 if(changed && rf_scene_combat_trace)printf("ENEMY_WEAPON_FALLBACK %u %u %d %d\n",frame,campaign_seeds.records.items[i].record.uid,weapon,owner->view.weapons[0]);
                 continue; /* Selected definition belongs to the old weapon until next tick. */
@@ -14367,7 +14433,14 @@ static int campaign_enemy_tick_body(scene_stream *stream,uint32_t frame,const fl
             int32_t before=owner->view.weapons[0];status=scene_mp_bot_choose_weapon(i);if(status)return scene_enemy_failure(status,__LINE__,frame,i);
             if(owner->view.weapons[0]!=before)continue; /* the switch runs first */
         }
-        if(!once && !campaign_enemy_aim_aligned(owner,delta)){++rf_scene_enemy_aim[1];continue;}
+        if(!once && !point_target && !rf_scene_mp[0] && frame>=owner->combat_due) {
+            uint32_t hold;status=scene_npc_blast_hold(stream,i,frame,victim?victim->body.state.position:vehicle_victim?target_eye:scene_actor_body.state.position,target_eye,&hold);
+            if(status)return scene_enemy_failure(status,__LINE__,frame,i);
+            if(hold)continue;
+        }
+        if(!once && !(rf_scene_mp[0] || point_target?campaign_enemy_aim_aligned(owner,delta):
+            scene_npc_faces(owner,victim?victim->body.state.position:vehicle_victim?target_eye:scene_actor_body.state.position,target_eye))){
+            ++rf_scene_enemy_aim[1];continue;}
         /* 401580: AI+0x29e holds a new shot, not a burst already running. */
         if(!once&&!point_target&&!owner->combat_burst_remaining&&scene_sight_friend_blocks(owner,intended_handle,target_eye)){
             owner->combat_due=frame+18;continue;}
@@ -14412,7 +14485,7 @@ static int campaign_enemy_tick_body(scene_stream *stream,uint32_t frame,const fl
             if(status==RF_NOT_FOUND){
                 int32_t ammo=campaign_weapon_supply.definitions[weapon].ammo_type;
                 if(ammo>=0 && ammo<32 && owner->inventory.reserve[ammo]<=0){uint32_t changed;
-                    status=campaign_enemy_ammo_fallback(i,&changed);if(status && status!=RF_NOT_FOUND)return scene_enemy_failure(status,__LINE__,frame,i);}
+                    status=scene_npc_out_of_ammo(i,frame,&changed);if(status && status!=RF_NOT_FOUND)return scene_enemy_failure(status,__LINE__,frame,i);}
                 continue;
             }
             if(status)return scene_enemy_failure(status,__LINE__,frame,i);
@@ -14494,6 +14567,7 @@ static int campaign_enemy_tick_body(scene_stream *stream,uint32_t frame,const fl
              * vehicle, world and damage handling below. */
             float ray[3],reach=fmaxf(attack_range,sqrtf(distance)+1.0f);
             for(j=0;j<3;j++)ray[j]=delta[j]*(reach/sqrtf(distance));
+            scene_npc_shot_line(owner,weapon,intended_handle,target_eye,1,shot_origin,ray);shot_origin_ready=1;
             status=rf_weapon_spread_ray(ray,combat_enemy_spread_degrees(owner,definition),
                 &campaign_enemy_spread_random,point_spread_ray);if(status)return scene_enemy_failure(status,__LINE__,frame,i);
             point_spread_ready=1;
@@ -14502,9 +14576,9 @@ static int campaign_enemy_tick_body(scene_stream *stream,uint32_t frame,const fl
            definition->damage_kind>=0 && definition->damage_kind<=8 && distance>.0001f){
             /* 4c77a0: every pellet of the shell is its own flying round from the
              * muzzle (41b5a0), sampled with the shell's AI spread as before. */
-            float range=point_target?fmaxf(shot_range,sqrtf(distance)+1.0f):shot_range,ray[3],origin[3],muzzle_basis[9];uint32_t pellet;
-            if(rf_scene_npc_muzzle(owner->registration.handle,weapon,0,(int32_t)intended_handle,origin,muzzle_basis))memcpy(origin,owner->eye_position,12);
+            float range=point_target?fmaxf(shot_range,sqrtf(distance)+1.0f):shot_range,ray[3],origin[3];uint32_t pellet;
             for(j=0;j<3;j++)ray[j]=delta[j]*(range/sqrtf(distance));
+            scene_npc_shot_line(owner,weapon,intended_handle,target_eye,point_target,origin,ray);
             for(pellet=0;pellet<definition->projectiles;pellet++){
                 scene_npc_round round={0};scene_npc_round_result result;uint32_t round_done;float spread[3];
                 ++rf_scene_enemy_spread[0];scene_mp_round_count(owner->registration.handle,0);
@@ -14578,6 +14652,7 @@ static int campaign_enemy_tick_body(scene_stream *stream,uint32_t frame,const fl
             if(point_spread_ready)memcpy(spread_ray,point_spread_ray,12);
             else {
                 for(j=0;j<3;j++)ray[j]=delta[j]*(attack_range/(float)sqrt(distance));
+                scene_npc_shot_line(owner,weapon,intended_handle,target_eye,0,shot_origin,ray);shot_origin_ready=1;
                 status=rf_weapon_spread_ray(ray,combat_enemy_spread_degrees(owner,definition),&campaign_enemy_spread_random,spread_ray);
                 rf_scene_enemy_spread[7]=(uint32_t)status;if(status)return scene_enemy_failure(status,__LINE__,frame,i);
             }
@@ -14586,10 +14661,10 @@ static int campaign_enemy_tick_body(scene_stream *stream,uint32_t frame,const fl
             if(actor_shot.enabled) {
                 /* 4c77a0: the piercing round flies from the muzzle (41b5a0), its
                  * 4c9b20 power carried on the round between updates. */
-                scene_npc_round round={0};scene_npc_round_result result;uint32_t round_done;float muzzle_basis[9];
+                scene_npc_round round={0};scene_npc_round_result result;uint32_t round_done;
                 round.slot=i;round.source=owner->registration.handle;round.weapon=weapon;round.definition=definition;
                 round.damage=shot_damage;round.intended=intended_handle;round.piercing=1;round.actor=actor_shot;
-                if(rf_scene_npc_muzzle(owner->registration.handle,weapon,0,(int32_t)intended_handle,round.origin,muzzle_basis))memcpy(round.origin,actor_eye,12);
+                memcpy(round.origin,shot_origin_ready?shot_origin:actor_eye,12);
                 actor_penetrated=1;scene_mp_round_count(owner->registration.handle,0);
                 if(scene_npc_round_launch(&round,spread_ray)==RF_OK)goto enemy_shot_done;
                 memcpy(round.path,spread_ray,12);
@@ -14599,13 +14674,12 @@ static int campaign_enemy_tick_body(scene_stream *stream,uint32_t frame,const fl
                 actor_result.vehicle_handle=result.vehicle_handle;actor_result.vehicle_applied=result.vehicle_amount;
                 goto enemy_shot_done;
             }
-            /* 4c77a0: the round leaves the held weapon's muzzle (41b5a0; a pistol
-             * shot keeps its own start) and flies; tracer rounds at 0.275x. */
-            {scene_npc_round round={0};scene_npc_round_result result;uint32_t round_done;float origin[3],muzzle_basis[9];
+            /* 4c77a0: the round leaves the held weapon's muzzle (41b5a0) and flies;
+             * tracer rounds at 0.275x. */
+            {scene_npc_round round={0};scene_npc_round_result result;uint32_t round_done;float origin[3];
              round.slot=i;round.source=owner->registration.handle;round.weapon=weapon;round.definition=definition;
              round.damage=shot_damage;round.penetrates_world=selected.penetrates_world;round.intended=intended_handle;round.pistol=pistol_shot;
-             if(pistol_shot.active)memcpy(origin,pistol_shot.start,12);
-             else if(rf_scene_npc_muzzle(owner->registration.handle,weapon,0,(int32_t)intended_handle,origin,muzzle_basis))memcpy(origin,owner->eye_position,12);
+             memcpy(origin,shot_origin_ready?shot_origin:owner->eye_position,12);
              memcpy(round.origin,origin,12);scene_mp_round_count(owner->registration.handle,0);
              if(scene_npc_round_launch(&round,spread_ray)==RF_OK)goto enemy_shot_done;
              /* No table speed/lifetime or pool full: the round resolves at once. */
@@ -22039,16 +22113,17 @@ static int campaign_script_step(scene_stream *stream,float elapsed,uint32_t fram
         }
         if(!o->script_move.active && o->combat_alert && o->registration.view && o->damage.effects.health>0 &&
            !(o->object_flags&(2|0x4000)) && !(o->view.flags_810&1) && o->view.weapons[0]>=0) {
-            const float *aim=scene_actor_body.state.position;
-            if(o->combat_scripted==3 && o->script_shoot.active)aim=o->script_shoot.point;
+            const float *aim=scene_actor_body.state.position,*aim_eye=scene_npc_round_player_eye_valid?scene_npc_round_player_eye:NULL;float aim_point[3];
+            if(o->combat_scripted==3 && o->script_shoot.active){aim=o->script_shoot.point;aim_eye=NULL;}
             else if(o->combat_scripted && o->combat_target!=campaign_player_object.handle) {
-                aim=NULL;
+                aim=aim_eye=NULL;
                 {float health;
                     if(scene_campaign_vehicle_target(stream,o->combat_target,vehicle_aim,&health))aim=vehicle_aim;}
                 if(!aim)for(j=0;j<campaign_npc_body_count;j++)if(campaign_npc_bodies[j].registration.view &&
                     campaign_npc_bodies[j].registration.handle==o->combat_target && campaign_npc_bodies[j].damage.effects.health>0) {
-                    aim=campaign_npc_bodies[j].body.state.position;break;}
+                    aim=campaign_npc_bodies[j].body.state.position;aim_eye=campaign_npc_bodies[j].eye_position;break;}
             }
+            if(aim && aim_eye){scene_npc_aim_point(o,aim,aim_eye,aim_point);aim=aim_point;}
             if(aim && (o->combat_scripted || campaign_player_damage.state.effects.health>0)) {
                 memcpy(o->body.state.next_position,o->body.state.position,12);
                 status=rf_scene_npc_steer(o->registration.handle,aim,elapsed,rf_scene_npc_playback[0],&turn);if(status)return scene_frame_late_failure(status,__LINE__,UINT32_MAX);
@@ -22417,11 +22492,12 @@ static int campaign_script_step(scene_stream *stream,float elapsed,uint32_t fram
                     status=campaign_script_locomotion(i,0);if(status)return scene_frame_late_failure(status,__LINE__,UINT32_MAX);continue;
                 }
                 if(o->tactical.target==campaign_player_object.handle)
-                    movement_aim=scene_actor_body.state.position;
+                    scene_npc_aim_point(o,scene_actor_body.state.position,scene_npc_round_player_eye_valid?scene_npc_round_player_eye:scene_actor_body.state.position,steering_target);
                 else{
                     if(!scene_blind_target_slot(o->tactical.target,&victim_slot))return RF_FORMAT;
-                    movement_aim=campaign_npc_bodies[victim_slot].body.state.position;
+                    scene_npc_aim_point(o,campaign_npc_bodies[victim_slot].body.state.position,campaign_npc_bodies[victim_slot].eye_position,steering_target);
                 }
+                movement_aim=steering_target;
                 /* Displacement remains along the local route. Only ordinary
                  * angular steering faces the real full-handle combat target. */
             }else if(sub_pursuit || (creature && (campaign_modes[o->movement_slot].index==7 || campaign_modes[o->movement_slot].index==9))) {

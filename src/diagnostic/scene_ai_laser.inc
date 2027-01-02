@@ -27,16 +27,18 @@ static uint32_t scene_ai_laser_pending(void)
  * RNG publication. The exact caller owns source/weapon/resource admission.
  * Laser/Sonar call immediately; TriBeam only at its prepaid launch deadline. */
 static int scene_ai_laser_prepare(campaign_npc_body *owner,const float target[3],
-    const scene_ai_laser_profile *profile,rf_random_state *random,
+    const scene_ai_laser_profile *profile,rf_random_state *random,uint32_t from_eye,
     scene_ai_laser_projectile *out)
 {
     scene_ai_laser_projectile next={0};
-    float ray[3],direction[3],up[3]={0,1,0};double length;uint32_t k;int status;
+    float origin[3],ray[3],direction[3],up[3]={0,1,0};double length;uint32_t k;int status;
     if(!owner || !target || !profile || !random || !out)return RF_RANGE;
     for(k=0;k<3;k++)ray[k]=target[k]-owner->eye_position[k];
+    /* 41b040, or 4093b5 for a delayed shot authored from_eye. */
+    if(from_eye)memcpy(origin,owner->eye_position,12);else scene_npc_shot_line(owner,profile->weapon,UINT32_MAX,target,0,origin,ray);
     status=rf_weapon_spread_ray(ray,combat_enemy_spread_degrees(owner,&profile->primary),random,direction);
     if(status)return status;
-    status=rf_weapon_flight_launch(&next.flight,owner->eye_position,direction,
+    status=rf_weapon_flight_launch(&next.flight,origin,direction,
         profile->speed,profile->lifetime,profile->radius);if(status)return status;
     for(k=0;k<3;k++)direction[k]=next.flight.velocity[k]/profile->speed;
     if(fabsf(direction[1])>.99f){up[0]=1;up[1]=0;}
@@ -70,7 +72,7 @@ static int scene_ai_laser_launch(campaign_npc_body *owner,const float target[3])
        owner->inventory.reserve[ammo->ammo_type]<=0)return RF_NOT_FOUND;
     for(i=0;i<SCENE_AI_LASER_CAPACITY && scene_ai_lasers[i].flight.active;i++){}
     if(i==SCENE_AI_LASER_CAPACITY){++rf_scene_ai_laser[4];return RF_NOT_FOUND;}
-    status=scene_ai_laser_prepare(owner,target,&scene_ai_laser_definition,&random,&next);if(status)return status;
+    status=scene_ai_laser_prepare(owner,target,&scene_ai_laser_definition,&random,0,&next);if(status)return status;
     /* Laser retains its exact immediate debit/publication contract. */
     status=rf_weapon_consume_shot(&owner->inventory,campaign_weapon_supply.definitions,
         campaign_weapon_supply.names.count,weapon);if(status)return status;

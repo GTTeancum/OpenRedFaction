@@ -45,7 +45,7 @@ static int scene_ai_sonar_launch(campaign_npc_body *owner,const float target[3])
     if(owner->inventory.loaded[weapon] || owner->inventory.reserve[ammo->ammo_type]<=0)return RF_NOT_FOUND;
     for(i=0;i<SCENE_AI_SONAR_CAPACITY && scene_ai_sonars[i].flight.active;i++){}
     if(i==SCENE_AI_SONAR_CAPACITY){++rf_scene_ai_sonar[4];return RF_NOT_FOUND;}
-    status=scene_ai_laser_prepare(owner,target,&scene_ai_sonar_definition,&random,&next);if(status)return status;
+    status=scene_ai_laser_prepare(owner,target,&scene_ai_sonar_definition,&random,0,&next);if(status)return status;
     /* Finite reserve readiness is the surrounding port gameplay policy.
      * Original4257c0 proves the clipless debit, not SP NPC exhaustion refusal.
      * No failure/callback can intervene between this debit and publication. */
