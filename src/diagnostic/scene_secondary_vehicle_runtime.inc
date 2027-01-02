@@ -523,9 +523,10 @@ static int scene_secondary_vehicle_fighter_command(scene_secondary_vehicle_runti
 }
 static int scene_secondary_vehicle_support(void *context,const rf_vehicle_rigid_state *state,rf_vehicle_rigid_support *out)
 {return scene_driller_support_sample(&((scene_secondary_vehicle_runtime *)context)->support,state,out);}
-static int scene_secondary_vehicle_resolve(void *context,const rf_vehicle_rigid_state *state,
-    const rf_vehicle_rigid_proposal *proposal,rf_vehicle_rigid_proposal *out)
-{return scene_vehicle_collision_resolve(&((scene_secondary_vehicle_runtime *)context)->collision,state,proposal,out);}
+static int scene_secondary_vehicle_sweep(void *context,const rf_vehicle_rigid_state *state,
+    const rf_vehicle_rigid_proposal *proposal,rf_vehicle_rigid_hit *hit,uint32_t *found)
+{return scene_vehicle_collision_sweep(&((scene_secondary_vehicle_runtime *)context)->collision,state,proposal,hit,found);}
+static void scene_secondary_vehicle_crash(void *context,float speed){((scene_secondary_vehicle_runtime *)context)->ram.crash=speed;}
 
 static int scene_secondary_vehicle_owner_tick(scene_stream *stream,scene_secondary_vehicle_runtime *r,uint32_t frame)
 {
@@ -553,7 +554,7 @@ static int scene_secondary_vehicle_owner_tick(scene_stream *stream,scene_seconda
     }else{
         next.physics.parameters.gravity=scene_gravity.acceleration;
         status=scene_secondary_vehicle_command(stream,&next,&command);if(status)goto failed;
-        backend.context=&next;backend.support=scene_secondary_vehicle_support;backend.resolve=scene_secondary_vehicle_resolve;
+        backend.context=&next;backend.support=scene_secondary_vehicle_support;backend.resolve=NULL;backend.sweep=scene_secondary_vehicle_sweep;backend.crash=scene_secondary_vehicle_crash;
         status=rf_vehicle_rigid_step(&next.physics.state,&next.physics.parameters,&command,scene_step_seconds,&backend);if(status)goto failed;
     }
     /* One rigid authority: admit the rider paths before publishing the hull.

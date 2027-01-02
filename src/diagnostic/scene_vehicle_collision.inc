@@ -15,6 +15,7 @@ typedef struct scene_vehicle_ram {
     uint32_t class_flags;float speed;
     uint32_t route;rf_geometry_body_hit hit;
     uint32_t thud;float thud_at[3];int32_t voice; /* 4278e0; the voice as its id plus one, 0 without one */
+    float crash; /* 49cd80: the speed the hull itself landed with, 0 without one */
 } scene_vehicle_ram;
 typedef struct scene_vehicle_collision {
     const rf_geometry_collision_world *world;
@@ -58,6 +59,63 @@ static void scene_vehicle_collision_body(const scene_vehicle_collision *c,
 {
     memset(q,0,sizeof(*q));memcpy(q->start,start,12);memcpy(q->end,end,12);memcpy(q->matrix,basis,36);
     q->radius=c->radius;q->spheres=c->spheres;q->count=c->count;q->flags=c->flags;q->limit=1;
+}
+/* What a contact does to the level and to the ear, 427550 and 4278e0. */
+static int scene_vehicle_collision_touch(const scene_vehicle_collision *c,const rf_vehicle_rigid_state *current,
+    const rf_geometry_body_hit *hit,const float normal[3])
+{
+    uint32_t i;int status;
+    if(c->ram && !c->ram->route && hit->solid==UINT32_MAX && hit->room!=UINT32_MAX) {
+        rf_entity_contact_surface surface={0};uint32_t route;
+        surface.class_flags=c->ram->class_flags;surface.material=hit->contact.material;surface.speed=c->ram->speed;
+        memcpy(surface.velocity,current->velocity,12);memcpy(surface.forward,current->orientation+6,12);memcpy(surface.normal,normal,12);
+        status=rf_entity_contact_surface_route(&surface,&route);if(status)return status;
+        if(route==RF_CONTACT_SURFACE_APC || route==RF_CONTACT_SURFACE_DRILLER){c->ram->route=route;c->ram->hit=*hit;memcpy(c->ram->hit.contact.normal,normal,12);}
+    }
+    if(c->ram && !c->ram->route && !c->ram->thud) {
+        /* 4278e0: the nose meets the level or a mover at over a fifth of
+         * its speed (squared). The sound waits for the step to end. */
+        float speed=0,nose=0;
+        for(i=0;i<3;++i){speed+=current->velocity[i]*current->velocity[i];nose+=current->orientation[6+i]*normal[i];}
+        if(speed>c->ram->speed*c->ram->speed*.2f && nose<-.4f){c->ram->thud=1;memcpy(c->ram->thud_at,hit->contact.point,12);}
+    }
+    return RF_OK;
+}
+/* 49bb70: every sphere of the hull goes from where the hull stands and faces to
+ * where it will stand and face, and the first to meet something counts. */
+static int scene_vehicle_collision_sweep(const scene_vehicle_collision *c,const rf_vehicle_rigid_state *current,
+    const rf_vehicle_rigid_proposal *next,rf_vehicle_rigid_hit *out,uint32_t *found)
+{
+    rf_geometry_body_hit best={0};float limit=1,n2=0,deepest=0;uint32_t i,j,k,any=0;int status;
+    if(!current || !next || !out || !found)return RF_RANGE;
+    *found=0;status=scene_vehicle_collision_valid(c);if(status)return status;
+    status=scene_vehicle_crush_collect(c,current,next->position);if(status)return status;
+    if(!memcmp(current->orientation,next->orientation,36) && !memcmp(current->position,next->position,12))return RF_OK;
+    for(j=0;j<c->count;++j) {
+        rf_collision_body_sphere sphere={{0,0,0},0};rf_collision_body_query q={0};rf_geometry_body_hit h={0};uint32_t hit=0;
+        sphere.radius=c->spheres[j].radius;q.spheres=&sphere;q.count=1;q.radius=sphere.radius;q.flags=c->flags;q.limit=limit;
+        for(i=0;i<3;++i){q.matrix[i][i]=1;q.start[i]=current->position[i];q.end[i]=next->position[i];
+            for(k=0;k<3;++k){q.start[i]+=c->spheres[j].center[k]*current->orientation[k*3+i];
+                q.end[i]+=c->spheres[j].center[k]*next->orientation[k*3+i];}}
+        status=scene_vehicle_collision_query(c,&q,&h,&hit);if(status)return status;
+        if(!hit)continue;
+        /* A sphere that starts in a face meets it at its own center's foot,
+         * less than a radius away. Of several such the deepest counts. */
+        if(h.contact.fraction<=0) {
+            float away=0,depth;
+            for(i=0;i<3;++i)away+=(q.start[i]-h.contact.point[i])*(q.start[i]-h.contact.point[i]);
+            depth=fmaxf(0,sphere.radius-sqrtf(away));
+            if(!any || limit>0 || depth>deepest){best=h;best.sphere=j;limit=0;deepest=depth;any=1;}
+        } else if(!any || h.contact.fraction<limit){best=h;best.sphere=j;limit=h.contact.fraction;any=1;}
+    }
+    if(!any)return RF_OK;
+    if(!isfinite(best.contact.fraction) || best.contact.fraction<0 || best.contact.fraction>1)return RF_FORMAT;
+    for(i=0;i<3;++i)n2+=best.contact.normal[i]*best.contact.normal[i];
+    if(!isfinite(n2) || n2<1e-12f)return RF_FORMAT;
+    out->fraction=best.contact.fraction;memcpy(out->point,best.contact.point,12);memcpy(out->velocity,best.contact.velocity,12);
+    for(i=0;i<3;++i)out->normal[i]=best.contact.normal[i]/sqrtf(n2);
+    out->depth=deepest;
+    *found=1;return scene_vehicle_collision_touch(c,current,&best,out->normal);
 }
 static int scene_vehicle_collision_resolve(void *context,const rf_vehicle_rigid_state *current,
     const rf_vehicle_rigid_proposal *proposed,rf_vehicle_rigid_proposal *resolved)
@@ -105,20 +163,7 @@ static int scene_vehicle_collision_resolve(void *context,const rf_vehicle_rigid_
         for(i=0;i<3;++i)n2+=hit.contact.normal[i]*hit.contact.normal[i];
         if(!isfinite(n2) || n2<1e-12f)return RF_FORMAT;
         for(i=0;i<3;++i)normal[i]=hit.contact.normal[i]/sqrtf(n2);
-        if(c->ram && !c->ram->route && hit.solid==UINT32_MAX && hit.room!=UINT32_MAX) {
-            rf_entity_contact_surface surface={0};uint32_t route;
-            surface.class_flags=c->ram->class_flags;surface.material=hit.contact.material;surface.speed=c->ram->speed;
-            memcpy(surface.velocity,current->velocity,12);memcpy(surface.forward,current->orientation+6,12);memcpy(surface.normal,normal,12);
-            status=rf_entity_contact_surface_route(&surface,&route);if(status)return status;
-            if(route==RF_CONTACT_SURFACE_APC || route==RF_CONTACT_SURFACE_DRILLER){c->ram->route=route;c->ram->hit=hit;memcpy(c->ram->hit.contact.normal,normal,12);}
-        }
-        if(c->ram && !c->ram->route && !c->ram->thud) {
-            /* 4278e0: the nose meets the level or a mover at over a fifth of
-             * its speed (squared). The sound waits for the step to end. */
-            float speed=0,nose=0;
-            for(i=0;i<3;++i){speed+=current->velocity[i]*current->velocity[i];nose+=current->orientation[6+i]*normal[i];}
-            if(speed>c->ram->speed*c->ram->speed*.2f && nose<-.4f){c->ram->thud=1;memcpy(c->ram->thud_at,hit.contact.point,12);}
-        }
+        status=scene_vehicle_collision_touch(c,current,&hit,normal);if(status)return status;
         /* One millimetre separation, explicit first-pass contact policy. */
         f=fmaxf(0,f-.001f/sqrtf(length));
         for(i=0;i<3;++i){at[i]+=remaining[i]*f;remaining[i]*=1-f;dot+=remaining[i]*normal[i];

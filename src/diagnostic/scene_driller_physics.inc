@@ -69,7 +69,7 @@ static int scene_driller_physics_initialize_accounted(const scene_driller_resour
      if(!isfinite(determinant)||determinant<=0)return RF_FORMAT;}
     status=rf_physics_tensor_inverse(generated.tensor,value.state.inverse_inertia);if(status)return status;
     status=rf_entity_body_open_accounted(&config,value.spheres,value.sphere_count,position,basis,0,4096,&body,memory);if(status)return status;
-    value.body_flags=body.state.flags;rf_physics_body_close(&body);
+    value.body_flags=body.state.flags;value.parameters.elasticity=body.state.coefficients[0];rf_physics_body_close(&body);
     memcpy(value.state.position,position,12);memcpy(value.state.orientation,basis,36);
     value.parameters.mass=config.authored.mass;value.parameters.gravity=gravity;
     value.parameters.maximum_speed=resource->movement.speed;value.parameters.acceleration=resource->movement.acceleration;

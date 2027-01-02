@@ -6,6 +6,7 @@
  * meets drillable rock at over 3 units a second blasts a crater twice its
  * size, takes 100 and shakes its driver (42772b, 42776a). The collision
  * solver records the contact; the tick applies it after the step. */
+uint32_t rf_scene_vehicle_crashes; /* hard landings */
 uint32_t rf_scene_vehicle_ram[6]; /* APC hits, Driller hits, craters, damaged handle, frame, status */
 static int scene_vehicle_ram_damage(uint32_t handle,const rf_damage_request *request,uint32_t frame)
 {
@@ -42,6 +43,12 @@ static int scene_vehicle_ram_flush(scene_stream *s,uint32_t frame,scene_vehicle_
     rf_weapon_flight_contact contact;rf_damage_request request={75,UINT32_MAX,-1,0,UINT32_MAX,0};
     rf_geomod_template *shape=&scene_vehicle_ram_shape;uint32_t route=ram->route,i,accepted=0;int status=RF_OK,post=0;
     status=scene_vehicle_thud(ram);if(status)return status;
+    if(ram->crash>0) {
+        /* 49cd80: landing on the hull hurts a vehicle twice as much as a person. */
+        rf_damage_request crash={0,UINT32_MAX,9,0,UINT32_MAX,0};uint32_t eligible;
+        status=rf_entity_impact_damage(ram->crash,1,0,1,0,&crash.amount,&eligible);ram->crash=0;if(status)return status;
+        if(eligible){++rf_scene_vehicle_crashes;status=scene_vehicle_ram_damage(handle,&crash,frame);if(status)return status;}
+    }
     if(!route)return RF_OK;
     ram->route=0;memset(&contact,0,sizeof(contact));rf_scene_vehicle_ram[3]=handle;rf_scene_vehicle_ram[4]=frame;
     memcpy(contact.hit.point,ram->hit.contact.point,12);memcpy(contact.hit.normal,ram->hit.contact.normal,12);

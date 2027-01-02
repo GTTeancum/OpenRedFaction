@@ -43,7 +43,7 @@ for case in range(8000):
     put(0x8c, mass*acc/top); put(0x98, mass); put(0x9c, *local); put(0xc0, *world); put(0xe4, *pos); put(0xfc, *o); put(0x144, *vel); put(0x15c, *mom); put(0x168, *force); put(0x174, *torque); put(0x1b0, dt); put(0x70c, steer); put(0x71c, throttle); put(0x8a0, *ground)
     u.mem_write(info+0x5c, f(acc, turn, twist)); u.mem_write(info+0x724, w(0x400000 if jeep else 0))
     call(0x49e180); call(0x49e9f0)
-    cases.append(f(*pos, *o, *vel, *mom, *local, *force, *torque)+w(frozen)+f(mass, top, acc, turn, twist, gravity)+f(throttle, steer)+w(control, jeep and player[0])+w(grounded)+f(traction, *ground, 0, 0, 0, 0, 0, 0)+f(dt))
+    cases.append(f(*pos, *o, *vel, *mom, *local, *force, *torque)+w(frozen)+f(mass, top, acc, turn, twist, gravity, 0)+f(throttle, steer)+w(control, jeep and player[0])+w(grounded)+f(traction, *ground, 0, 0, 0, 0, 0, 0)+f(dt))
     expect.append((rf(entity+0xf0, 3), rf(entity+0x120, 9), rf(entity+0x144, 3), rf(entity+0x15c, 3), rf(entity+0x150, 3), mass))
 out = subprocess.run([probe], input=b''.join(cases), capture_output=True, check=True).stdout; worst = 0
 assert len(out) == len(cases)*84

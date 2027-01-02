@@ -598,8 +598,9 @@ static int scene_passive_vehicle_player_rising_support(scene_stream *s,
 }
 static int scene_driller_runtime_support(void *context,const rf_vehicle_rigid_state *state,rf_vehicle_rigid_support *out)
 {return scene_driller_support_sample(&((scene_driller_runtime*)context)->support,state,out);}
-static int scene_driller_runtime_resolve(void *context,const rf_vehicle_rigid_state *state,const rf_vehicle_rigid_proposal *proposal,rf_vehicle_rigid_proposal *out)
-{return scene_vehicle_collision_resolve(&((scene_driller_runtime*)context)->collision,state,proposal,out);}
+static int scene_driller_runtime_sweep(void *context,const rf_vehicle_rigid_state *state,const rf_vehicle_rigid_proposal *proposal,rf_vehicle_rigid_hit *hit,uint32_t *found)
+{return scene_vehicle_collision_sweep(&((scene_driller_runtime*)context)->collision,state,proposal,hit,found);}
+static void scene_driller_runtime_crash(void *context,float speed){((scene_driller_runtime*)context)->ram.crash=speed;}
 /* Campaign vehicles initialize before terrain ownership. Switch their shared
  * collision gateway to the committed overlay once it replaces a room. */
 static void scene_driller_runtime_rebind_collision(scene_stream *s)
@@ -934,7 +935,7 @@ static int scene_driller_runtime_tick(scene_stream *s,uint32_t frame)
     if(controls&&rf_scene_vehicle_enabled==2&&!r->entry.session.active&&!campaign_vehicle_route.active){
         status=scene_vehicle_ai_ground_steer(r->entry.host.handle,&r->physics.state,&command);if(status)goto fail;
     }
-    backend.context=r;backend.support=scene_driller_runtime_support;backend.resolve=scene_driller_runtime_resolve;
+    backend.context=r;backend.support=scene_driller_runtime_support;backend.resolve=NULL;backend.sweep=scene_driller_runtime_sweep;backend.crash=scene_driller_runtime_crash;
     r->physics.parameters.gravity=scene_gravity.acceleration;
     stage=2;if(frame&&!scene_vehicle_physics_frozen(s)){
         if(rf_scene_vehicle_enabled==4 || rf_scene_vehicle_enabled==5){
