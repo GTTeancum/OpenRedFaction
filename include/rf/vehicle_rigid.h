@@ -9,7 +9,8 @@ typedef struct rf_vehicle_rigid_state {
 typedef struct rf_vehicle_rigid_parameters {
     float mass,maximum_speed,acceleration,maximum_turn,turn_acceleration,gravity;
 } rf_vehicle_rigid_parameters;
-typedef struct rf_vehicle_rigid_command {float throttle,turn;uint32_t controlled;} rf_vehicle_rigid_command;
+/* slow_turn: a Jeep under the player's hands turns only while it rolls. */
+typedef struct rf_vehicle_rigid_command {float throttle,turn;uint32_t controlled,slow_turn;} rf_vehicle_rigid_command;
 typedef struct rf_vehicle_rigid_support {
     uint32_t grounded;float material,velocity[3],force[3],torque[3];
 } rf_vehicle_rigid_support;
@@ -24,11 +25,12 @@ typedef struct rf_vehicle_rigid_backend {
     int (*support)(void *,const rf_vehicle_rigid_state *,rf_vehicle_rigid_support *);
     int (*resolve)(void *,const rf_vehicle_rigid_state *,const rf_vehicle_rigid_proposal *,rf_vehicle_rigid_proposal *);
 } rf_vehicle_rigid_backend;
-/* First-pass rigid integration, not an ordinary actor controller. Recovered
- *49e180 exponential steering/torque ownership and49e9f0 rest/coast/gravity
- * behavior guide it. Explicit policies: dt<=.1, authored speed cap, smooth
- * lateral damping, semi-implicit translation, axis-angle world rotation.
- * Terrain/spring fidelity and impact impulses belong to providers. */
+/* RF.exe 49e180 (steering, torque, rotation) and 49e9f0 (everything that moves
+ * the hull): sideways slip fades by half the surface's traction a second; an
+ * upright hull is pushed along its nose by acceleration x traction x uprightness,
+ * less the class drag (422f09: acceleration over top speed), so it nears its top
+ * speed instead of reaching it; a tilted one loses three times its speed a second.
+ * Port bounds: dt<=.1. Support forces and impact impulses belong to providers. */
 int rf_vehicle_rigid_propose(const rf_vehicle_rigid_state *,const rf_vehicle_rigid_parameters *,
     const rf_vehicle_rigid_command *,const rf_vehicle_rigid_support *,float,rf_vehicle_rigid_proposal *);
 /* Requires both providers; failed queries/resolution preserve the whole state.

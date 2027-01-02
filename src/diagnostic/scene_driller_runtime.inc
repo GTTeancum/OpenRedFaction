@@ -926,6 +926,7 @@ static int scene_driller_runtime_tick(scene_stream *s,uint32_t frame)
         (!apc_exit.deferred || campaign_player_damage.state.effects.health>0) &&
         (rf_scene_vehicle_enabled!=3 || scene_jeep_can_steer(&r->jeep_seat));command.throttle=command.controlled?player_input.move[2]:0;
     command.turn=command.controlled?player_input.move[0]:0;
+    command.slow_turn=command.controlled&&rf_scene_vehicle_enabled==3;
     if(controls && campaign_authored_vehicle_uid && r->entry.host.alive && rf_scene_vehicle_enabled!=5){
         status=scene_campaign_vehicle_route_command(r,&command);
         rf_scene_vehicle_route_state[7]=(uint32_t)status;if(status)goto fail;

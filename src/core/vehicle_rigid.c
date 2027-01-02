@@ -22,7 +22,7 @@ static int proposal_valid(const rf_vehicle_rigid_proposal *p)
 int rf_vehicle_rigid_propose(const rf_vehicle_rigid_state *s,const rf_vehicle_rigid_parameters *p,
     const rf_vehicle_rigid_command *c,const rf_vehicle_rigid_support *support,float dt,rf_vehicle_rigid_proposal *out)
 {
-    rf_vehicle_rigid_proposal n;float forward_speed,speed2,alignment,damping,accel,omega_up[3],response,inverse_up,target;
+    rf_vehicle_rigid_proposal n;float speed2,alignment,acceleration[3]={0,0,0},omega_up[3],response,inverse_up,target,turn;
     uint32_t i,j;
     if(!s||!p||!c||!support||!out||!isfinite(dt)||dt<0||dt>.1f)return RF_RANGE;
     if(!finite_array(s->position,3)||!finite_array(s->orientation,9)||!basis_valid(s->orientation)||
@@ -31,7 +31,7 @@ int rf_vehicle_rigid_propose(const rf_vehicle_rigid_state *s,const rf_vehicle_ri
        !isfinite(p->mass)||p->mass<=0||!isfinite(p->maximum_speed)||p->maximum_speed<=0||
        !isfinite(p->acceleration)||p->acceleration<0||!isfinite(p->maximum_turn)||p->maximum_turn<=0||
        !isfinite(p->turn_acceleration)||p->turn_acceleration<=0||!isfinite(p->gravity)||p->gravity<0||
-       !isfinite(c->throttle)||fabsf(c->throttle)>1||!isfinite(c->turn)||fabsf(c->turn)>1||c->controlled>1||
+       !isfinite(c->throttle)||fabsf(c->throttle)>1||!isfinite(c->turn)||fabsf(c->turn)>1||c->controlled>1||c->slow_turn>1||
        support->grounded>1||!isfinite(support->material)||support->material<0||
        !finite_array(support->velocity,3)||!finite_array(support->force,3)||!finite_array(support->torque,3))return RF_RANGE;
     memset(&n,0,sizeof(n));memcpy(n.velocity,s->velocity,12);memcpy(n.momentum,s->momentum,12);
@@ -39,30 +39,35 @@ int rf_vehicle_rigid_propose(const rf_vehicle_rigid_state *s,const rf_vehicle_ri
         if(c->controlled){
             inertia_apply(s,s->orientation+3,omega_up);inverse_up=dot(omega_up,s->orientation+3);
             if(!isfinite(inverse_up)||inverse_up<=0)return RF_RANGE;
-            response=1-expf(dt*logf(.05f)/(p->maximum_turn/p->turn_acceleration));
-            target=c->turn*p->maximum_turn/inverse_up;
+            turn=c->turn;
+            if(c->slow_turn){ /*49e1e4..49e248 */
+                float roll=fabsf(dot(s->velocity,s->orientation+6));
+                if(roll<.5f)turn=0;else if(roll<2)turn*=roll*.5f;
+            }
+            response=(float)(1-exp(dt/((double)p->maximum_turn/p->turn_acceleration/log(.05))));
+            target=turn*p->maximum_turn/inverse_up;
             target=(target-dot(n.momentum,s->orientation+3))*response;
             for(i=0;i<3;i++)n.momentum[i]+=s->orientation[3+i]*target;
         }
         for(i=0;i<3;i++)n.momentum[i]+=(s->torque[i]+support->torque[i])*dt;
         if(support->grounded){
-            float throttle=c->controlled?c->throttle:0;
-            speed2=dot(n.velocity,n.velocity);forward_speed=dot(n.velocity,s->orientation+6);
-            alignment=speed2>0?forward_speed*throttle/sqrtf(speed2):0;
-            if(speed2>0 && alignment<=0){damping=fmaxf(0,1-(2-alignment)*dt);for(i=0;i<3;i++)n.velocity[i]*=damping;}
-            accel=throttle*(speed2==0?1:p->acceleration*support->material);
-            for(i=0;i<3;i++)n.velocity[i]+=s->orientation[6+i]*accel*dt;
-            /* First-pass lateral slip damping, independent of forward cap. */
-            damping=dot(n.velocity,s->orientation)*(1-expf(-4*dt));
-            for(i=0;i<3;i++)n.velocity[i]-=s->orientation[i]*damping;
-            forward_speed=dot(n.velocity,s->orientation+6);
-            accel=forward_speed>p->maximum_speed?forward_speed-p->maximum_speed:forward_speed< -p->maximum_speed?forward_speed+p->maximum_speed:0;
-            for(i=0;i<3;i++)n.velocity[i]-=s->orientation[6+i]*accel;
+            float throttle=c->controlled?c->throttle:0,up=s->orientation[4],slip=dot(n.velocity,s->orientation),traction=support->material;
+            for(i=0;i<3;i++)n.velocity[i]-=s->orientation[i]*slip*(traction*dt*.5f);
+            if(up>.85f){
+                for(i=0;i<3;i++)acceleration[i]=s->orientation[6+i]*throttle;
+                speed2=dot(n.velocity,n.velocity);
+                if(speed2>0){
+                    alignment=dot(n.velocity,acceleration)/sqrtf(speed2);
+                    if(alignment<=0)for(i=0;i<3;i++)n.velocity[i]*=1-(2-alignment)*dt;
+                    for(i=0;i<3;i++)acceleration[i]*=p->acceleration*up*traction;
+                }
+            }else for(i=0;i<3;i++)n.velocity[i]*=1-dt*3;
+            for(i=0;i<3;i++)acceleration[i]-=n.velocity[i]*(p->acceleration/p->maximum_speed);
         }
-        for(i=0;i<3;i++)n.velocity[i]+=(s->force[i]+support->force[i])/p->mass*dt;
-        n.velocity[1]-=p->gravity*dt;
+        acceleration[1]-=p->gravity;
+        for(i=0;i<3;i++){acceleration[i]=(acceleration[i]+(s->force[i]+support->force[i])/p->mass)*dt;n.velocity[i]+=acceleration[i];}
     }
-    for(i=0;i<3;i++)n.position[i]=s->position[i]+(n.velocity[i]+support->velocity[i])*dt;
+    for(i=0;i<3;i++)n.position[i]=s->position[i]+(n.velocity[i]+support->velocity[i])*dt-acceleration[i]*(dt*dt*.5f);
     inertia_apply(s,n.momentum,n.angular_velocity);
     {float length=sqrtf(dot(n.angular_velocity,n.angular_velocity)),axis[3],angle=length*dt;
      if(!isfinite(length)||!isfinite(angle))return RF_RANGE;
