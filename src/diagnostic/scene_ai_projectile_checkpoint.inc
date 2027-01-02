@@ -94,7 +94,7 @@ static uint32_t scene_player_grenade_pending(void)
 static uint32_t scene_player_grenade_save_blocked(void)
 {
     return scene_grenade_throw.phase||scene_grenade_throw.ticks||
-        scene_grenade_throw.cooldown>180||scene_grenade_throw.held>3||
+        scene_grenade_throw.cooldown>RF_GRENADE_THROW_WAIT_MAX||scene_grenade_throw.held>3||
         scene_grenade_throw.alternate>1;
 }
 static void scene_ai_projectile_put_throw(unsigned char *p,const rf_grenade_throw *throwing)
@@ -108,7 +108,7 @@ static int scene_ai_projectile_read_throw(const unsigned char *p,rf_grenade_thro
     throwing->phase=checkpoint_u32(p);throwing->ticks=checkpoint_u32(p+4);
     throwing->cooldown=checkpoint_u32(p+8);throwing->held=checkpoint_u32(p+12);
     throwing->alternate=checkpoint_u32(p+16);
-    return throwing->phase||throwing->ticks||throwing->cooldown>180||
+    return throwing->phase||throwing->ticks||throwing->cooldown>RF_GRENADE_THROW_WAIT_MAX||
         throwing->held>3||throwing->alternate>1?RF_FORMAT:RF_OK;
 }
 static void scene_ai_projectile_put_double(unsigned char *p,double v)

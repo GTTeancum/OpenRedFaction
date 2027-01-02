@@ -72,7 +72,7 @@ static int scene_grenade_detonate(scene_stream *s,uint32_t frame,
 static int scene_grenades_tick(scene_stream *s,uint32_t frame,const float position[3],
     const float forward[3],uint32_t selected,uint32_t trigger_bits,uint32_t *released)
 {
-    rf_grenade_throw_event action;int status;uint32_t i,k;int32_t ammo,*reserve;
+    rf_grenade_throw_event action;int status;uint32_t i;int32_t ammo,*reserve;
     if(released)*released=0;
     if(!frame){scene_projectile_flight_audio_stop_family(SCENE_FLIGHT_AUDIO_PLAYER_GRENADE);memset(scene_grenades,0,sizeof(scene_grenades));memset(&scene_grenade_throw,0,sizeof(scene_grenade_throw));memset(rf_scene_grenades,0,sizeof(rf_scene_grenades));}
     if(!frame)memset(rf_scene_grenade_contact_trace,0,sizeof(rf_scene_grenade_contact_trace));
@@ -117,7 +117,9 @@ static int scene_grenades_tick(scene_stream *s,uint32_t frame,const float positi
     ammo=campaign_weapon_supply.definitions[campaign_grenade_id].ammo_type;
     if(ammo<0 || ammo>=32)return RF_RANGE;
     reserve=campaign_player_inventory.reserve+ammo;
-    status=rf_grenade_throw_step(&scene_grenade_throw,trigger_bits,selected,*reserve,&action);if(status)return status;
+    {rf_grenade_throw_rules rules={{scene_throw_release[SCENE_THROW_GRENADE][0],scene_throw_release[SCENE_THROW_GRENADE][1]},
+        {scene_throw_wait(campaign_primary[5].fire_seconds),scene_throw_wait(campaign_primary[5].alt_fire_seconds)},!!campaign_primary[5].semi_automatic};
+     status=rf_grenade_throw_step(&scene_grenade_throw,&rules,trigger_bits,selected,*reserve,&action);if(status)return status;}
     if(action.kind==RF_GRENADE_THROW_START){
         ++rf_scene_combat[0];campaign_last_alt=action.alternate;++rf_scene_grenades[0];
         combat_sound(action.alternate?"grenade twist throw":"grenade pinpull toss",position);
@@ -126,11 +128,10 @@ static int scene_grenades_tick(scene_stream *s,uint32_t frame,const float positi
         scene_grenade_projectile pending={0};uint32_t spawned=0;
         for(i=0;i<SCENE_GRENADE_CAPACITY && scene_grenades[i].flight.lifecycle.active;i++){}
         if(i<SCENE_GRENADE_CAPACITY && *reserve>0){
-            /* Launch at the eye; first full sweep prevents spawning through walls. */
-            status=rf_grenade_flight_launch(&pending.flight,position,forward,campaign_grenade.speed,
+            float from[3];status=scene_throw_point(s,position,forward,from);if(status)return status;
+            status=rf_grenade_flight_launch(&pending.flight,from,forward,campaign_grenade.speed,
                 campaign_grenade.collision_radius,campaign_grenade.lifetime,0,action.alternate?0x10u:0);
             if(status)return status;
-            for(k=0;k<3;k++)pending.flight.velocity[k]+=scene_actor_body.state.velocity[k];
             spawned=1;
         }else if(i==SCENE_GRENADE_CAPACITY)++rf_scene_grenades[5];
         status=rf_grenade_throw_resolve(&scene_grenade_throw,spawned,reserve);if(status)return status;
@@ -138,7 +139,7 @@ static int scene_grenades_tick(scene_stream *s,uint32_t frame,const float positi
             scene_grenades[i]=pending;scene_grenade_human[i]=(uint8_t)scene_pass_human();
             scene_projectile_flight_audio_start(SCENE_FLIGHT_AUDIO_PLAYER_GRENADE,i,scene_grenades[i].flight.position);
             if(released)*released=1;++rf_scene_grenades[1];++rf_scene_grenades[4];
-            if(rf_scene_combat_trace)printf("GRENADE_RELEASE %u %u %u %d %.9g %.9g %.9g\n",frame,i,action.alternate,*reserve,position[0],position[1],position[2]);}
+            if(rf_scene_combat_trace)printf("GRENADE_RELEASE %u %u %u %d %.9g %.9g %.9g\n",frame,i,action.alternate,*reserve,pending.flight.position[0],pending.flight.position[1],pending.flight.position[2]);}
         campaign_ammo_publish();
     }
     return RF_OK;

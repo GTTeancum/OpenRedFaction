@@ -1,6 +1,7 @@
 #include "rf/entity_assets.h"
 #include "rf/grenade_flight.h"
 #include "rf/collision.h"
+#include "rf/frame_clock.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -14,6 +15,7 @@ static struct {rf_weapon_acquire_definition definitions[64];} campaign_weapon_su
 static float scene_flame_gas_remainder;
 static uint32_t rf_scene_combat[8],campaign_last_alt,rf_scene_combat_trace,blasts,impacts;
 static int collide;
+static uint32_t scene_follow_primary=1;static int32_t campaign_flame_id=2;
 static void campaign_ammo_publish(void){}
 static void combat_sound(const char *s,const float *p){(void)s;(void)p;}
 static void scene_impact_sound(const float *p,uint32_t f){(void)p;(void)f;}
@@ -27,6 +29,12 @@ static int scene_grenade_sweep(void *c,const float *p,const float *d,float r,rf_
 static int test_locate(const void *w,const float *p,rf_collision_room_location *r)
 {(void)w;(void)p;memset(r,0,sizeof(*r));return RF_OK;}
 #define rf_geometry_collision_world_locate test_locate
+enum {SCENE_THROW_CANISTER=2};static uint32_t scene_throw_release[3][2]={{0,0},{0,0},{1,108}};
+static uint32_t scene_pass_human(void){return 0;}
+static int scene_glass_flight(scene_stream *s,int32_t w,const float *a,const float *b){(void)s;(void)w;(void)a;(void)b;return RF_OK;}
+static int scene_water_flight(scene_stream *s,int32_t w,const float *a,const float *b){(void)s;(void)w;(void)a;(void)b;return RF_OK;}
+static int scene_throw_point(scene_stream *s,const float *eye,const float *forward,float *out)
+{uint32_t i;(void)s;for(i=0;i<3;i++)out[i]=eye[i]+forward[i];return RF_OK;}
 #include "../src/diagnostic/scene_flame_canister.inc"
 int main(void)
 {
@@ -43,7 +51,7 @@ int main(void)
     CHECK(!scene_flame_canister_tick(&s,108,p,f,2,&d,1,0,1));
     CHECK(campaign_player_inventory.loaded[2]==100 && campaign_player_inventory.reserve[3]==150 && rf_scene_flame_canister[1]==1 && rf_scene_flame_canister[3]==1);
     CHECK(scene_flame_canister_save_pending());
-    CHECK(scene_flame_canisters[0].flight.velocity[2]==10 && scene_flame_canisters[0].flight.radius==.051f);
+    CHECK(scene_flame_canisters[0].flight.position[2]==1 && scene_flame_canisters[0].flight.velocity[2]==10 && scene_flame_canisters[0].flight.radius==.051f);
     collide=1;CHECK(!scene_flame_canister_tick(&s,109,p,f,2,&d,0,0,0));CHECK(!blasts);
     CHECK(!scene_flame_canister_tick(&s,110,p,f,2,&d,0,0,0));CHECK(blasts==1 && impacts==1 && !rf_scene_flame_canister[3]);
     CHECK(!scene_flame_canister_save_pending());

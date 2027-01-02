@@ -40,7 +40,7 @@ static int scene_flame_canister_tick(scene_stream *s,uint32_t frame,const float 
     const float forward[3],int32_t weapon,const rf_weapon_primary_definition *definition,
     uint32_t selected,uint32_t blocked,uint32_t alternate)
 {
-    uint32_t i,k,edge;int status;int32_t ammo;const rf_weapon_acquire_definition *supply;
+    uint32_t i,edge;int status;int32_t ammo;const rf_weapon_acquire_definition *supply;
     if(!s || !position || !forward || !definition || weapon<0 || weapon>=64 || selected>1 || blocked>1 || alternate>1 ||
        !isfinite(definition->alt_damage) || definition->alt_damage<=0 || !isfinite(definition->alt_fire_seconds) ||
        definition->alt_fire_seconds<=0 || definition->alt_fire_seconds>60)return RF_RANGE;
@@ -69,16 +69,16 @@ static int scene_flame_canister_tick(scene_stream *s,uint32_t frame,const float 
     }
     if(!selected || blocked || !campaign_player_inventory.owned[weapon]){scene_flame_canister_pending=0;return RF_OK;}
     if(scene_flame_canister_pending){
-        if(--scene_flame_canister_pending)return RF_OK;
+        RF_TICK_DOWN(scene_flame_canister_pending);if(scene_flame_canister_pending)return RF_OK;
         /* Original delayed debit assumes admission. This extra port guard
          * declines a changed/legacy underfunded throw without losing gas. */
         if(campaign_player_inventory.loaded[weapon]<=0 ||
            campaign_player_inventory.reserve[ammo]<supply->magazine)return RF_OK;
         for(i=0;i<SCENE_FLAME_CANISTER_CAPACITY && scene_flame_canisters[i].flight.lifecycle.active;i++){}
         if(i==SCENE_FLAME_CANISTER_CAPACITY){++rf_scene_flame_canister[4];return RF_OK;}
-        {scene_grenade_projectile pending={0};
-         status=rf_grenade_flight_launch(&pending.flight,position,forward,10.f,.051f,10.f,0,0x10u);if(status)return status;
-         for(k=0;k<3;k++)pending.flight.velocity[k]+=scene_actor_body.state.velocity[k];
+        {scene_grenade_projectile pending={0};float from[3];
+         status=scene_throw_point(s,position,forward,from);if(status)return status;
+         status=rf_grenade_flight_launch(&pending.flight,from,forward,10.f,.051f,10.f,0,0x10u);if(status)return status;
          scene_flame_canisters[i]=pending;scene_flame_canister_human[i]=(uint8_t)scene_pass_human();}
         campaign_player_inventory.loaded[weapon]=supply->magazine;
         campaign_player_inventory.reserve[ammo]-=supply->magazine;
@@ -87,7 +87,7 @@ static int scene_flame_canister_tick(scene_stream *s,uint32_t frame,const float 
         if(rf_scene_combat_trace)printf("FLAME_CANISTER_RELEASE %u %u\n",frame,i);
     }else if(edge && !scene_flame_canister_cooldown && campaign_player_inventory.loaded[weapon]>0 &&
         campaign_player_inventory.reserve[ammo]>=supply->magazine){
-        scene_flame_canister_pending=108;scene_flame_canister_cooldown=(uint32_t)ceilf(definition->alt_fire_seconds*60);
+        scene_flame_canister_pending=scene_throw_release[SCENE_THROW_CANISTER][1];scene_flame_canister_cooldown=(uint32_t)ceilf(definition->alt_fire_seconds*60);
         ++rf_scene_flame_canister[0];++rf_scene_combat[0];campaign_last_alt=1;
         combat_sound("Flame Alt Fire",position);
     }

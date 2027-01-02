@@ -41,7 +41,7 @@ static int remote_charge_valid(const rf_remote_charge *c,uint32_t owner_key,uint
     return 1;
 }
 static int remote_scheduler_valid(uint32_t held,uint32_t pending,uint32_t delay,uint32_t cooldown)
-{return held<=3 && pending<=2 && delay<=21 && cooldown<=45 && (pending || !delay) && (pending!=2 || delay<=15);}
+{return held<=3 && pending<=2 && delay<=600 && cooldown<=3600 && (pending || !delay);}
 static int remote_followup_valid(uint32_t selected,uint32_t pending,uint32_t delay,uint32_t target,uint32_t ticks)
 {
     if(!target)return !ticks;

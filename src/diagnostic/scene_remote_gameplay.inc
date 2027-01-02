@@ -56,16 +56,16 @@ static int scene_remote_host(scene_stream *s,uint32_t tag,uint32_t expected,rf_r
 }
 static int scene_remote_launch(scene_stream *s,uint32_t frame,const float position[3],const float forward[3],uint32_t place,uint32_t *spawned)
 {
-    rf_remote_charge pending={0};uint32_t i,k;int32_t ammo;int status;
+    rf_remote_charge pending={0};float from[3];uint32_t i;int32_t ammo;int status;
     if(!s || !spawned || campaign_remote_id<0 || campaign_remote_id>=64 || place>1)return RF_RANGE;*spawned=0;
     ammo=campaign_weapon_supply.definitions[campaign_remote_id].ammo_type;if(ammo<0 || ammo>=32)return RF_RANGE;
     if(campaign_player_inventory.reserve[ammo]<=0)return RF_OK;
     for(i=0;i<RF_REMOTE_CHARGE_CAPACITY && scene_remote_charges[i].flight.lifecycle.active;i++){}
     if(i==RF_REMOTE_CHARGE_CAPACITY){++rf_scene_remote[5];return RF_OK;}
-    /* Place uses a slower short toss until full authored hand placement exists. */
-    status=rf_remote_charge_launch(&pending,campaign_player_object.handle,(uint32_t)campaign_remote_id,position,forward,
-        place?2.0f:campaign_remote.speed,campaign_remote.collision_radius,campaign_remote.lifetime);if(status)return status;
-    for(k=0;k<3;k++)pending.flight.velocity[k]+=scene_actor_body.state.velocity[k];
+    /* Placing differs only in the movement of the hands and the moment of release. */
+    status=scene_throw_point(s,position,forward,from);if(status)return status;
+    status=rf_remote_charge_launch(&pending,campaign_player_object.handle,(uint32_t)campaign_remote_id,from,forward,
+        campaign_remote.speed,campaign_remote.collision_radius,campaign_remote.lifetime);if(status)return status;
     scene_remote_charges[i]=pending;scene_remote_host_tags[i]=UINT32_MAX;
     --campaign_player_inventory.reserve[ammo];++rf_scene_remote[1];++rf_scene_remote[4];*spawned=1;campaign_ammo_publish();
     if(rf_scene_combat_trace)printf("REMOTE_RELEASE %u %u %u %d\n",frame,i,place,campaign_player_inventory.reserve[ammo]);return RF_OK;
@@ -174,11 +174,14 @@ static int scene_remote_input(scene_stream *s,uint32_t frame,const float positio
     if(scene_remote_pending){
         RF_TICK_DOWN(scene_remote_delay);
         if(!scene_remote_delay){status=scene_remote_launch(s,frame,position,forward,scene_remote_pending==2,&spawned);if(status)return status;
-            scene_remote_pending=0;if(spawned)scene_remote_cooldown=45;
-            else scene_remote_selection_cancel();}
+            scene_remote_pending=0;if(!spawned)scene_remote_selection_cancel();}
     }else if(edges && !scene_remote_cooldown && !scene_remote_followup_target && campaign_player_inventory.reserve[ammo]>0){
+        uint32_t near_wall;status=scene_throw_wall_near(s,position,forward,&near_wall);if(status)return status;
+        if(near_wall)edges|=2u;
         status=scene_remote_selection_prepare(s,2,!!(edges&2u),&followup_ticks);if(status)return status;
-        scene_remote_pending=edges&2?2:1;scene_remote_delay=scene_remote_pending==2?15:21;
+        scene_remote_pending=edges&2?2:1;scene_remote_delay=scene_throw_release[SCENE_THROW_REMOTE][scene_remote_pending==2];
+        /*4a5791: the fire wait runs from the press, not from the release. */
+        scene_remote_cooldown=scene_throw_wait(scene_remote_pending==2?campaign_primary[8].alt_fire_seconds:campaign_primary[8].fire_seconds);
         scene_remote_selection_arm(2,followup_ticks);
         ++rf_scene_remote[0];++rf_scene_combat[0];campaign_last_alt=scene_remote_pending==2;
         combat_sound(campaign_last_alt?"Remote Charge Alt Launch":"Remote Charge Launch",position);

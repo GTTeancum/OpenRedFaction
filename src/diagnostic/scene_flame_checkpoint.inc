@@ -59,7 +59,7 @@ static int scene_flame_checkpoint_read(scene_flame_checkpoint_stage *stage,const
         for(k=0;k<12;k++)v[k]=checkpoint_u32(r+16+k*4);
         for(k=64;k<112;k++)if(r[k])return RF_FORMAT;
         if(v[0]>2||v[1]>6||v[2]>3600||v[3]>3600||v[4]>1||v[5]>=(uint32_t)ceilf(drain*60)||
-           v[6]>1||v[7]>3600||v[8]>1||v[9]>1||v[10]>108||v[11]>3600||
+           v[6]>1||v[7]>3600||v[8]>1||v[9]>1||v[10]>SCENE_THROW_RELEASE_MAX||v[11]>3600||
            (!v[0]&&v[1])||(v[0]==2&&v[1])||(!v[2]&&(v[3]||v[4]))||
            (v[2]&&(v[0]||v[10]))||(v[6]!=(v[7]!=0))||(v[8]&&v[0]!=2)||
            (v[10]&&!v[11]))return RF_FORMAT;

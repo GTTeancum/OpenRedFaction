@@ -2939,6 +2939,7 @@ static void scene_weapon_camera_load(rf_vpp *);
 static void scene_weapon_camera_after_mounted_shot(scene_stream *,uint32_t,uint32_t,uint32_t,int32_t);
 static rf_weapon_explosive_definition campaign_rocket,campaign_grenade,campaign_remote,campaign_fusion,campaign_tankbot_missile,campaign_drone_missile;
 static rf_weapon_primary_definition campaign_tankbot_missile_primary,campaign_drone_missile_primary;
+#include "scene_throw_timing.inc"
 #define campaign_remote_primary campaign_primary[8]
 static rf_explosion_definition campaign_rocket_impact;
 static int32_t campaign_rocket_impact_sound=-1;
@@ -5410,6 +5411,7 @@ static int campaign_clutter_open(const char *tables_path,const rf_level *level)
     if(!status && rf_scene_dev_room_enabled)status=rf_weapon_explosive_load(&tables,"Grenade",128*1024,&campaign_grenade);
     if(!status && rf_scene_dev_room_enabled)status=rf_weapon_primary_load(&tables,"Remote Charge",128*1024,&campaign_primary[8]);
     if(!status && rf_scene_dev_room_enabled)status=rf_weapon_primary_load(&tables,"Remote Charge Detonator",128*1024,&campaign_primary[9]);
+    if(!status && rf_scene_dev_room_enabled)status=scene_throw_timing_load(&tables);
     if(!status && rf_scene_dev_room_enabled)status=rf_weapon_explosive_load(&tables,"Remote Charge",128*1024,&campaign_remote);
     if(!status && rf_scene_dev_room_enabled)status=rf_weapon_primary_load(&tables,"Flamethrower",128*1024,&campaign_primary[10]);
     if(!status && rf_scene_dev_room_enabled && rf_scene_fusion_enabled)status=rf_weapon_primary_load(&tables,"shoulder_cannon",128*1024,&campaign_primary[12]);
@@ -18556,6 +18558,7 @@ static int campaign_inventory_initialize(void)
 #include "scene_ai_hearing.inc"
 static int scene_civilian_hear_player_shot(scene_stream *,const float[3],float,uint32_t,uint32_t,uint64_t);
 #include "scene_ai_projectile_collision.inc"
+#include "scene_throw_point.inc"
 #include "scene_grenade_gameplay.inc"
 #include "scene_grenade_empty_selection.inc"
 #include "scene_armed_pickup_selection.inc"
@@ -25778,6 +25781,7 @@ static int scene_miner(const rf_level *level,int32_t uid,const char *meshes_path
                   if(!status)status=(rf_scene_campaign_load_detail=__LINE__,scene_tracers_load(&tables));
                   if(!status)status=(rf_scene_campaign_load_detail=__LINE__,scene_sounds_classes_load(&tables));
                   scene_player_rounds_reset();scene_precision_rounds_reset();
+                  if(!status && (scene_remote_resources || scene_grenade_resources || scene_flame_resources))status=(rf_scene_campaign_load_detail=__LINE__,scene_throw_timing_load(&tables));
                   if(!status && scene_remote_resources)status=(rf_scene_campaign_load_detail=__LINE__,rf_weapon_explosive_load(&tables,"Remote Charge",128*1024,&campaign_remote));
                   if(!status && scene_grenade_resources)status=(rf_scene_campaign_load_detail=__LINE__,rf_weapon_explosive_load(&tables,"Grenade",128*1024,&campaign_grenade));
                   scene_fusion_resources=!!((demand.mask|npc_projectiles)&(1u<<12)) || (rf_scene_dev_room_enabled && rf_scene_fusion_enabled);

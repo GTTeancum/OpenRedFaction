@@ -50,7 +50,7 @@ static int scene_remote_selection_prepare(scene_stream *s,uint32_t target,
     milliseconds=(uint32_t)(seconds*1000.0+0.5);
     result=(milliseconds*60u+999u)/1000u;if(!result)result=1;
     if(result>RF_REMOTE_FOLLOWUP_MAX_TICKS ||
-       (target==2 && result<=(alternate?15u:21u)))return RF_FORMAT;
+       (target==2 && result<=scene_throw_release[SCENE_THROW_REMOTE][alternate]))return RF_FORMAT;
     *ticks=result;return RF_OK;
 }
 
