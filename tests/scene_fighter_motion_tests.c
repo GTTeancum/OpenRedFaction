@@ -42,7 +42,7 @@ int main(void)
     CHECK(!rf_liquid_rooms_open(&g,65536,&liquids));
     {
         scene_fighter_motion motion={0};rf_vehicle_submersible_backend backend;
-        rf_vehicle_submersible_parameters parameters={1500,20,10,4,4,2};
+        rf_vehicle_submersible_parameters parameters={1500,20,10,4,4};
         rf_vehicle_submersible_command command={0};rf_vehicle_submersible_result result;
         rf_vehicle_rigid_state state=body.state;rf_vehicle_rigid_proposal proposal={0},resolved;
         uint32_t allowed=0,accepted=0,j,k;int y;

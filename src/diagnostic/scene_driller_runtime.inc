@@ -677,7 +677,7 @@ static int scene_driller_runtime_open(scene_stream *s)
         r->fighter.collision=r->collision;r->fighter.liquids=&r->submarine_liquids;
         r->submarine_parameters=(rf_vehicle_submersible_parameters){s->driller->physics.authored.mass,
             s->driller->movement.speed,s->driller->movement.acceleration,s->driller->rotation.maximum_velocity,
-            s->driller->rotation.acceleration,2};
+            s->driller->rotation.acceleration};
     }else{status=scene_driller_support_initialize(&r->support,s,&r->collision,&r->physics);if(status)goto fail;}
     stage=3;status=scene_driller_entry_exit_open(&r->entry,&campaign_registry,&campaign_entities,&campaign_player_view,
         &scene_actor_body,s->driller,&r->physics,&r->collision,scene_driller_player_eye_offset());if(status)goto fail;
@@ -943,6 +943,7 @@ static int scene_driller_runtime_tick(scene_stream *s,uint32_t frame)
             rf_vehicle_submersible_backend wet_backend={&r->submarine,scene_submarine_motion_water_path,scene_submarine_motion_resolve};
             if(rf_scene_vehicle_enabled==5){wet_backend.context=&r->fighter;wet_backend.water_path=scene_fighter_motion_air_path;wet_backend.resolve=scene_fighter_motion_resolve;}
             sub.controlled=controls && r->entry.session.active && r->entry.host.alive;
+            sub.rise_local=campaign_modes[rf_scene_vehicle_enabled==5?9:7].translation[1]==2||campaign_modes[rf_scene_vehicle_enabled==5?9:7].translation[1]==1;
             if(sub.controlled){sub.throttle=player_input.move[2];sub.strafe=player_input.move[0];
                 sub.rise=(float)player_input.jump-(float)player_input.crouch;
                 sub.yaw=player_input.look[1];sub.pitch=player_input.look[0];}

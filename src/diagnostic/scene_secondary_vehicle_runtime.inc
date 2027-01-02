@@ -252,7 +252,7 @@ static int scene_secondary_vehicle_prepare_accounted(scene_stream *stream,uint32
         owner->pose.input_matrix,scene_gravity.acceleration,&value.physics,memory);if(status)return status;
     if(scene_secondary_vehicle_flight_profile(value.profile))value.flight_parameters=(rf_vehicle_submersible_parameters){resource->physics.authored.mass,
         resource->movement.speed,resource->movement.acceleration,resource->rotation.maximum_velocity,
-        resource->rotation.acceleration,2};
+        resource->rotation.acceleration};
     memcpy(value.physics.state.velocity,owner->velocity,12);
     value.scripted_physics=owner->scripted_physics;
     if(value.scripted_physics)value.physics.body_flags=owner->physics_body_flags;

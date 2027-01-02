@@ -23,22 +23,27 @@ static void initialize(rf_vehicle_rigid_state *s)
 }
 int main(void)
 {
-    rf_vehicle_rigid_state s,before;rf_vehicle_submersible_parameters p={2500,6,8,4,2,2};
+    rf_vehicle_rigid_state s,before;rf_vehicle_submersible_parameters p={2500,6,8,4,2};
     rf_vehicle_submersible_command c={0};rf_vehicle_submersible_result result,untouched;
     fixture f={0};rf_vehicle_submersible_backend backend={&f,water,collision};uint32_t i;float speed;
     f.water_top=100;initialize(&s);c.throttle=1;c.controlled=1;
     for(i=0;i<120;i++)CHECK(!rf_vehicle_submersible_step(&s,&p,&c,1.f/60,&backend,&result));
-    CHECK(result.wet&&result.moved&&!result.water_blocked&&fabsf(s.velocity[2]-6)<.001f&&s.position[2]>9);
+    CHECK(result.wet&&result.moved&&!result.water_blocked&&fabsf(s.velocity[2]-6*(1-expf(-2*8/6.f)))<.03f&&s.position[2]>7);
+    for(i=0;i<600;i++)CHECK(!rf_vehicle_submersible_step(&s,&p,&c,1.f/60,&backend,&result));
+    CHECK(fabsf(s.velocity[2]-6)<.001f); /* Drag alone sets the top speed. */
     CHECK(s.position[1]==0); /* neutral buoyancy; no fake floor */
     c.throttle=0;speed=s.velocity[2];CHECK(!rf_vehicle_submersible_step(&s,&p,&c,.1f,&backend,&result));
     CHECK(s.velocity[2]<speed&&s.velocity[2]>0);
     initialize(&s);c.throttle=c.strafe=c.rise=1;
-    for(i=0;i<120;i++)CHECK(!rf_vehicle_submersible_step(&s,&p,&c,1.f/60,&backend,&result));
+    for(i=0;i<720;i++)CHECK(!rf_vehicle_submersible_step(&s,&p,&c,1.f/60,&backend,&result));
     speed=sqrtf(s.velocity[0]*s.velocity[0]+s.velocity[1]*s.velocity[1]+s.velocity[2]*s.velocity[2]);
     CHECK(fabsf(speed-6)<.001f&&s.position[0]>0&&s.position[1]>0&&s.position[2]>0);
     initialize(&s);memset(&c,0,sizeof(c));c.controlled=1;c.yaw=1;
     for(i=0;i<60;i++)CHECK(!rf_vehicle_submersible_step(&s,&p,&c,1.f/60,&backend,&result));
-    CHECK(fabsf(s.momentum[1]*.25f-2)<.002f&&fabsf(s.orientation[2])>.1f);
+    /* Nineteen twentieths of the way to the asked rate in rate/acceleration = 2 s. */
+    CHECK(fabsf(s.momentum[1]*.25f-4*(1-sqrtf(.05f)))<.002f&&fabsf(s.orientation[2])>.1f);
+    speed=s.momentum[1];c.controlled=0;CHECK(!rf_vehicle_submersible_step(&s,&p,&c,.1f,&backend,&result));
+    CHECK(fabsf(s.momentum[1]-speed*.91f)<.002f);c.controlled=1;
     /* Real pitch input and provider rejection preserve a last accepted pose. */
     initialize(&s);c.yaw=0;c.pitch=1;CHECK(!rf_vehicle_submersible_step(&s,&p,&c,.1f,&backend,&result));
     CHECK(s.momentum[0]>0&&s.orientation[5]!=0);
@@ -48,7 +53,10 @@ int main(void)
     f.dry=1;s.velocity[2]=3;before=s;
     CHECK(!rf_vehicle_submersible_step(&s,&p,&c,.1f,&backend,&result));
     CHECK(!result.wet&&result.water_blocked&&s.velocity[2]==0&&!memcmp(s.position,before.position,12));
-    f.dry=0;f.water_top=100;f.wall=1;initialize(&s);c.rise=0;c.throttle=1;
+    /* The hull's own up where the mode says so. */
+    f.dry=0;f.water_top=100;initialize(&s);s.orientation[4]=s.orientation[8]=0;s.orientation[5]=1;s.orientation[7]=-1;c.rise_local=1;
+    CHECK(!rf_vehicle_submersible_step(&s,&p,&c,.1f,&backend,&result));CHECK(s.velocity[2]>.5f&&fabsf(s.velocity[1])<1e-6f);c.rise_local=0;
+    f.wall=1;initialize(&s);c.rise=0;c.throttle=1;
     for(i=0;i<120;i++)CHECK(!rf_vehicle_submersible_step(&s,&p,&c,1.f/60,&backend,&result));
     CHECK(s.position[2]==1&&s.velocity[2]==0&&f.collision_calls>0);
     before=s;memset(&untouched,0xa5,sizeof(untouched));result=untouched;f.error=RF_IO;

@@ -39,7 +39,7 @@ static int scene_vehicle_profile_pack_fighter_open(scene_vehicle_profile_pack *p
     p->fighter_rocket_reserve=(int32_t)p->fighter_rocket.capacity;
     p->fighter_parameters=(rf_vehicle_submersible_parameters){p->chassis->physics.authored.mass,
         p->chassis->movement.speed,p->chassis->movement.acceleration,p->chassis->rotation.maximum_velocity,
-        p->chassis->rotation.acceleration,2};
+        p->chassis->rotation.acceleration};
     return RF_OK;
 }
 static int scene_vehicle_profile_pack_open(uint32_t profile,const scene_driller_resources *chassis,
@@ -105,7 +105,7 @@ static int scene_vehicle_profile_pack_open(uint32_t profile,const scene_driller_
         p->submarine_reserve=(int32_t)weapon.definition.capacity;
         p->submarine_parameters=(rf_vehicle_submersible_parameters){chassis->physics.authored.mass,
             chassis->movement.speed,chassis->movement.acceleration,chassis->rotation.maximum_velocity,
-            chassis->rotation.acceleration,2};
+            chassis->rotation.acceleration};
         cap=scene_vehicle_profile_pack_cap(budget,p->resident_bytes,512*1024);
         st=scene_submarine_weapon_model_open(archive,maps,map_count,cap,&p->torpedo);if(st)goto fail;
         scene_vehicle_profile_pack_account(p,p->torpedo->resident_bytes,p->torpedo->peak_bytes);
@@ -224,7 +224,7 @@ static int scene_vehicle_profile_pack_adopt(scene_stream *s,uint32_t profile,con
         p->submarine_reserve=(int32_t)p->submarine_definition.capacity;
         p->submarine_parameters=(rf_vehicle_submersible_parameters){p->chassis->physics.authored.mass,
             p->chassis->movement.speed,p->chassis->movement.acceleration,p->chassis->rotation.maximum_velocity,
-            p->chassis->rotation.acceleration,2};
+            p->chassis->rotation.acceleration};
     }
     if(profile==5){
         p->fighter_primary=s->fighter_weapon.primary;p->fighter_rocket=s->fighter_weapon.rocket;
@@ -232,7 +232,7 @@ static int scene_vehicle_profile_pack_adopt(scene_stream *s,uint32_t profile,con
         p->fighter_primary_reserve=(int32_t)p->fighter_primary.capacity;p->fighter_rocket_reserve=(int32_t)p->fighter_rocket.capacity;
         p->fighter_parameters=(rf_vehicle_submersible_parameters){p->chassis->physics.authored.mass,
             p->chassis->movement.speed,p->chassis->movement.acceleration,p->chassis->rotation.maximum_velocity,
-            p->chassis->rotation.acceleration,2};
+            p->chassis->rotation.acceleration};
     }
     p->primary_reserve=(int32_t)p->primary.capacity;p->secondary_reserve=(int32_t)p->secondary.capacity;p->primary_random.value=1;
     resident=sizeof(*p)+(uint64_t)p->cockpit->resident_bytes;

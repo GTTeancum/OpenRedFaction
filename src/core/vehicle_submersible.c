@@ -33,14 +33,6 @@ static void transform_tensor(const float *basis,const float *tensor,const float 
     for(i=0;i<3;i++)value[i]=dot(tensor+3*i,local);
     for(i=0;i<3;i++){out[i]=0;for(j=0;j<3;j++)out[i]+=basis[j*3+i]*value[j];}
 }
-static void approach(float *value,const float *target,float amount)
-{
-    float delta[3],length;uint32_t i;
-    for(i=0;i<3;i++)delta[i]=target[i]-value[i];
-    length=sqrtf(dot(delta,delta));
-    if(length>amount&&length>0)for(i=0;i<3;i++)delta[i]*=amount/length;
-    for(i=0;i<3;i++)value[i]+=delta[i];
-}
 static int proposal_valid(const rf_vehicle_rigid_proposal *p)
 {return finite_values(p->position,3)&&basis_valid(p->orientation)&&finite_values(p->velocity,3)&&finite_values(p->momentum,3)&&finite_values(p->angular_velocity,3);}
 int rf_vehicle_submersible_step(rf_vehicle_rigid_state *state,const rf_vehicle_submersible_parameters *p,
@@ -53,7 +45,7 @@ int rf_vehicle_submersible_step(rf_vehicle_rigid_state *state,const rf_vehicle_s
        !finite_values(state->momentum,3)||!finite_values(state->force,3)||!finite_values(state->torque,3)||state->skip_forces>1||
        !isfinite(p->mass)||p->mass<=0||!isfinite(p->maximum_speed)||p->maximum_speed<=0||
        !isfinite(p->acceleration)||p->acceleration<=0||!isfinite(p->maximum_rotation)||p->maximum_rotation<=0||
-       !isfinite(p->rotation_acceleration)||p->rotation_acceleration<=0||!isfinite(p->drag)||p->drag<0||
+       !isfinite(p->rotation_acceleration)||p->rotation_acceleration<=0||c->rise_local>1||
        !isfinite(c->throttle)||fabsf(c->throttle)>1||!isfinite(c->strafe)||fabsf(c->strafe)>1||
        !isfinite(c->rise)||fabsf(c->rise)>1||!isfinite(c->yaw)||fabsf(c->yaw)>1||!isfinite(c->pitch)||fabsf(c->pitch)>1||c->controlled>1)return RF_RANGE;
     status=inertia(state->inverse_inertia,tensor);if(status)return status;
@@ -67,25 +59,27 @@ int rf_vehicle_submersible_step(rf_vehicle_rigid_state *state,const rf_vehicle_s
     if(!allowed){result.water_blocked=1;goto park;}
     proposal=initial;
     if(!state->skip_forces){
-        if(c->controlled)for(i=0;i<3;i++)target[i]=c->throttle*state->orientation[6+i]+c->strafe*state->orientation[i]+(i==1?c->rise:0);
+        float drag=fmaxf(.5f,p->acceleration/p->maximum_speed),push[3];
+        if(c->controlled)for(i=0;i<3;i++)target[i]=p->acceleration*(c->throttle*state->orientation[6+i]+c->strafe*state->orientation[i]+
+            c->rise*(c->rise_local?state->orientation[3+i]:i==1));
         length=sqrtf(dot(target,target));
-        if(length>0){
-            float scale=p->maximum_speed/fmaxf(1,length);
-            for(i=0;i<3;i++)target[i]*=scale;
-            approach(proposal.velocity,target,p->acceleration*dt);
-        }else for(i=0;i<3;i++)proposal.velocity[i]*=expf(-p->drag*dt);
-        for(i=0;i<3;i++)proposal.velocity[i]+=state->force[i]/p->mass*dt;
-        length=sqrtf(dot(proposal.velocity,proposal.velocity));
-        if(length>p->maximum_speed)for(i=0;i<3;i++)proposal.velocity[i]*=p->maximum_speed/length;
-        for(i=0;i<3;i++)target[i]=c->controlled?p->maximum_rotation*(c->pitch*state->orientation[i]+(i==1?c->yaw:0)):0;
-        length=sqrtf(dot(target,target));
-        if(length>p->maximum_rotation)for(i=0;i<3;i++)target[i]*=p->maximum_rotation/length;
-        approach(proposal.angular_velocity,target,p->rotation_acceleration*dt);
+        if(length>p->acceleration)for(i=0;i<3;i++)target[i]*=p->acceleration/length;
+        for(i=0;i<3;i++){
+            push[i]=target[i]-proposal.velocity[i]*drag+state->force[i]/p->mass;
+            proposal.velocity[i]+=push[i]*dt;proposal.position[i]+=push[i]*(dt*dt*.5f);
+        }
+        if(c->controlled) {
+            float response=(float)(1-exp(dt/((double)p->maximum_rotation/p->rotation_acceleration/log(.05))));
+            for(i=0;i<3;i++){
+                target[i]=p->maximum_rotation*(c->pitch*state->orientation[i]+(i==1?c->yaw:0));
+                proposal.angular_velocity[i]+=(target[i]-proposal.angular_velocity[i])*response;
+            }
+        } else for(i=0;i<3;i++)proposal.angular_velocity[i]*=1-dt*.9f;
         transform_tensor(state->orientation,tensor,proposal.angular_velocity,proposal.momentum);
         for(i=0;i<3;i++)proposal.momentum[i]+=state->torque[i]*dt;
         transform_tensor(state->orientation,state->inverse_inertia,proposal.momentum,proposal.angular_velocity);
     }
-    for(i=0;i<3;i++)proposal.position[i]=state->position[i]+proposal.velocity[i]*dt;
+    for(i=0;i<3;i++)proposal.position[i]+=proposal.velocity[i]*dt;
     memcpy(omega,proposal.angular_velocity,12);length=sqrtf(dot(omega,omega));
     if(length>0&&dt>0){float axis[3],co=cosf(length*dt),si=sinf(length*dt);
         for(i=0;i<3;i++)axis[i]=omega[i]/length;
