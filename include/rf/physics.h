@@ -143,6 +143,9 @@ typedef struct rf_physics_body {
  * No allocation. This is gameplay scaffolding, not a recovered retail wrapper. */
 int rf_physics_body_segment(const rf_physics_body *body,const float start[3],
     const float delta[3],float limit,float *fraction);
+/* The same for a moving ball: its radius widens each sphere (49a420). */
+int rf_physics_body_swept(const rf_physics_body *body,const float start[3],
+    const float delta[3],float radius,float limit,float *fraction);
 /* Fresh 49f010 setup (third argument zero), with pre-resolved coefficients and
  * already prepared mass/local inverse tensor. Sphere flags 0x70 select the
  * source list; otherwise it is ignored. Positive sphere parameter_10 sets

@@ -49,7 +49,15 @@ static float scene_npc_round_player_eye[3];static uint32_t scene_npc_round_playe
 static scene_rocket_visual *scene_tracer_visual;static float scene_tracer_loop_frames;
 /* impact_delay: a character's round leaves this long after it attacks (4261a5). */
 /* speed: tracer flight (0.275 x $Velocity); velocity/lifetime: the round itself. */
-static struct {uint8_t enabled,bullet,pierces,pierces_all;float power,ricochet;int32_t frequency;float speed,velocity,lifetime,impact_delay;} scene_tracer_weapons[64];
+static struct {uint8_t enabled,bullet,pierces,pierces_all;float power,ricochet;int32_t frequency;float speed,velocity,lifetime,impact_delay,radius;} scene_tracer_weapons[64];
+/* 4c7ee3: a blow is a ball that covers its whole flight at once. */
+static float scene_melee_reach(int32_t weapon,float otherwise)
+{
+    float reach=weapon>=0 && weapon<64?scene_tracer_weapons[weapon].velocity*scene_tracer_weapons[weapon].lifetime:0;
+    return reach>0 && reach<=100?reach:otherwise;
+}
+static float scene_melee_radius(int32_t weapon)
+{float radius=weapon>=0 && weapon<64?scene_tracer_weapons[weapon].radius:0;return radius>0 && radius<=10?radius:0;}
 /* Where the round being resolved in parts left its barrel; NULL: at the part's own start. */
 static const float *scene_shot_origin;
 static char scene_near_miss_sounds[64][2][64]; /* info+1f0, +1f4: scene_near_miss.inc */
@@ -105,6 +113,7 @@ static int scene_tracers_load(rf_vpp *tables)
         else if(!strncmp(p,"$Damage Type:",13))scene_tracer_weapons[weapon].bullet=strstr(value,"bullet")!=NULL; /* info+52c 1 or 2 */
         else if(scene_decal_weapon_line(weapon,p,value) || scene_near_miss_line(weapon,p,value) || scene_sound_weapon_line(weapon,p,value) || scene_light_weapon_line(weapon,p,value) || scene_slug_weapon_line(weapon,p,value)){}
         else if(!strncmp(p,"$Impact Delay:",14))scene_tracer_weapons[weapon].impact_delay=scene_tracer_number(value);
+        else if(!strncmp(p,"$Collision Radius:",18))scene_tracer_weapons[weapon].radius=scene_tracer_number(value);
         else if(!strncmp(p,"$Lifetime:",10))scene_tracer_weapons[weapon].lifetime=scene_tracer_number(value);
     }
     free(text);return RF_OK;

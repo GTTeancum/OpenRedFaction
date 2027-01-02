@@ -111,13 +111,13 @@ static uint32_t scene_ai_melee_contact_valid(const scene_ai_melee_pair *pair,
  * A rejected shield's optional body fallback therefore cannot double-damage
  * rubble or props, although it may need a second, longer cover query. */
 static int scene_ai_melee_actor_cover(scene_stream *stream,const scene_ai_melee_pair *pair,
-    const float start[3],const float ray[3],float fraction,float damage,int32_t kind,
+    const float start[3],const float ray[3],float radius,float fraction,float damage,int32_t kind,
     scene_ai_melee_valid_fn valid,void *context,uint32_t *consumed)
 {
     rf_clutter_base_owner *prop=NULL;float prop_fraction;uint32_t prop_slot,prop_handle=UINT32_MAX,blocked;int status;
     *consumed=1;
     if(!scene_ai_melee_contact_valid(pair,valid,context))return RF_OK;
-    status=campaign_clutter_firearm_select(start,ray,fraction,&prop_slot,&prop_fraction);if(status)return status;
+    status=campaign_clutter_swept_select(start,ray,radius,fraction,&prop_slot,&prop_fraction);if(status)return status;
     if(prop_slot!=UINT32_MAX) {
         if(!campaign_clutter_bodies || prop_slot>=campaign_clutter_records.count ||
            !(prop=campaign_clutter_bodies[prop_slot]) || !scene_clutter_damage_identity(&campaign_registry,prop))return RF_OK;
@@ -136,7 +136,7 @@ static int scene_ai_melee_actor_cover(scene_stream *stream,const scene_ai_melee_
     *consumed=0;return RF_OK;
 }
 static int campaign_enemy_melee_actor_contact(scene_stream *stream,const scene_ai_melee_pair *pair,
-    const float start[3],const float target_delta[3],float reach,const float player_eye[3],
+    const float start[3],const float target_delta[3],float reach,float radius,const float player_eye[3],
     float damage,int32_t kind,scene_ai_melee_valid_fn valid,void *context,uint32_t *contact,float *contact_point)
 {
     campaign_npc_body *source,*victim;const rf_physics_body *body;
@@ -155,7 +155,7 @@ static int campaign_enemy_melee_actor_contact(scene_stream *stream,const scene_a
         ray[i]=target_delta[i]*(reach/sqrtf(squared));end[i]=start[i]+ray[i];
         if(!isfinite(ray[i]) || !isfinite(end[i]))return RF_RANGE;
     }
-    body_hit=combat_body(start,ray,body,1,&body_fraction);if(!body_hit)body_fraction=1;
+    body_hit=combat_body_swept(start,ray,body,radius,1,&body_fraction);if(!body_hit)body_fraction=1;
     fraction=body_fraction;
     if(victim) {
         /* Placement reads pose->matrices, whereas exact-body ordering demand-
@@ -176,7 +176,7 @@ static int campaign_enemy_melee_actor_contact(scene_stream *stream,const scene_a
         if(player_hit)fraction=player_shield.hit.time;
     }
     shield_hit=player_hit || npc_shield.kind==SCENE_AI_SHIELD_RAY_SHIELD;
-    status=scene_ai_melee_actor_cover(stream,pair,start,ray,fraction,damage,kind,valid,context,&consumed);
+    status=scene_ai_melee_actor_cover(stream,pair,start,ray,radius,fraction,damage,kind,valid,context,&consumed);
     if(status || consumed)return status;
     if(shield_hit) {
         uint32_t accepted,broken;
@@ -195,7 +195,7 @@ static int campaign_enemy_melee_actor_contact(scene_stream *stream,const scene_a
          * Retain the original body/ray and re-arbitrate props/world/rubble over
          * that full body limit. No per-impact retarget or second shield query. */
         if(!body_hit || !scene_ai_melee_contact_valid(pair,valid,context))return RF_OK;
-        status=scene_ai_melee_actor_cover(stream,pair,start,ray,body_fraction,damage,kind,valid,context,&consumed);
+        status=scene_ai_melee_actor_cover(stream,pair,start,ray,radius,body_fraction,damage,kind,valid,context,&consumed);
         if(status || consumed)return status;
     }
     if(scene_ai_melee_contact_valid(pair,valid,context)) {

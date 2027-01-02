@@ -23,13 +23,16 @@ int rf_physics_set_enabled(rf_physics_body_state *state,uint32_t *object_flags,u
 }
 int rf_physics_body_segment(const rf_physics_body *body,const float start[3],
     const float delta[3],float limit,float *fraction)
+{return rf_physics_body_swept(body,start,delta,0,limit,fraction);}
+int rf_physics_body_swept(const rf_physics_body *body,const float start[3],
+    const float delta[3],float radius,float limit,float *fraction)
 {
     double a=0,nearest=limit;uint32_t i,k;int hit=0;
-    if(!body || !start || !delta || !fraction || !isfinite(limit) || limit<0 || limit>1 ||
+    if(!body || !start || !delta || !fraction || !isfinite(radius) || radius<0 || !isfinite(limit) || limit<0 || limit>1 ||
         (body->spheres.count && !body->spheres.items))return 0;
     for(k=0;k<3;k++){if(!isfinite(start[k]) || !isfinite(delta[k]))return 0;a+=(double)delta[k]*delta[k];}
     for(i=0;i<body->spheres.count;i++) {
-        const rf_physics_sphere *s=body->spheres.items+i;double b=0,c=-(double)s->radius*s->radius,t;
+        const rf_physics_sphere *s=body->spheres.items+i;double b=0,reach=(double)s->radius+radius,c=-reach*reach,t;
         for(k=0;k<3;k++) {
             float center=(float)((double)body->state.position[k]+(double)s->center[0]*body->state.orientation[k]+
                 (double)s->center[1]*body->state.orientation[3+k]+(double)s->center[2]*body->state.orientation[6+k]);

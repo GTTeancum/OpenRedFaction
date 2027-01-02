@@ -231,6 +231,20 @@ static uint32_t scene_ai_drone_smash_geometry(const campaign_npc_body *source,
     } else if(!campaign_enemy_aim_aligned(source,delta))return 0;
     *distance=squared;return 1;
 }
+/* 4c77a0: when a blow lands it goes where its owner looks, whoever is there. */
+static uint32_t scene_ai_melee_swing(const campaign_npc_body *source,const float target_eye[3],float delta[3])
+{
+    float flat=0,facing=0;uint32_t k;
+    for(k=0;k<3;k++) {
+        if(!isfinite(source->eye_position[k]) || !isfinite(target_eye[k]) || !isfinite(source->look.orientation[6+k]))return 0;
+        delta[k]=target_eye[k]-source->eye_position[k];
+        if(k!=1){flat+=delta[k]*delta[k];facing+=source->look.orientation[6+k]*source->look.orientation[6+k];}
+    }
+    if(!isfinite(flat) || !(facing>1e-6f))return 0;
+    flat=sqrtf(flat/facing);
+    for(k=0;k<3;k+=2)delta[k]=source->look.orientation[6+k]*flat;
+    return delta[0]*delta[0]+delta[1]*delta[1]+delta[2]*delta[2]>=.0001f;
+}
 static int scene_ai_drone_smash_begin(scene_stream *stream,uint32_t source_slot,
     uint32_t target,uint32_t frame,const float player_eye[3],uint32_t *started)
 {
@@ -310,7 +324,7 @@ static int scene_ai_drone_smash_impact(scene_stream *stream,uint32_t frame,
     scene_ai_melee_pair pair={strike->source_slot,strike->source,
         strike->target_slot,strike->target};
     scene_ai_melee_delayed_guard guard={0};
-    float delta[3],distance,amount=0,seconds=(float)frame/60,nano_point[3];
+    float delta[3],amount=0,seconds=(float)frame/60,nano_point[3];
     float source_eye[3],source_basis[9],target_eye[3];rf_physics_body_state target_state;
     uint32_t contact,clock_bits,*stats=scene_ai_delayed_melee_stats(strike->weapon);int status;
     int32_t now=(int32_t)(((uint64_t)frame*1000/60)%RF_TIMER_PERIOD);
@@ -320,7 +334,7 @@ static int scene_ai_drone_smash_impact(scene_stream *stream,uint32_t frame,
     rf_damage_request request={0};
     if(slot->ticket!=strike->ticket || slot->phase!=3 ||
        !scene_ai_drone_smash_live(strike,player_eye,&owner,&victim,&eye,&body,&primary) ||
-       !scene_ai_drone_smash_geometry(owner,eye,primary,delta,&distance)){++stats[6];return RF_OK;}
+       !scene_ai_melee_swing(owner,eye,delta)){++stats[6];return RF_OK;}
     /* Every authored contact gets the unchanged primary amount and existing
      * AI scaling. Two impact times do not split damage or double fire cadence. */
     request.amount=combat_enemy_primary_damage(primary);request.source=strike->source;
@@ -332,7 +346,7 @@ static int scene_ai_drone_smash_impact(scene_stream *stream,uint32_t frame,
     }
     guard.slot=slot;guard.strike=strike;
     status=campaign_enemy_melee_actor_contact(stream,&pair,source_eye,delta,
-        primary->ai_attack_range,player_eye,request.amount,request.kind,
+        scene_melee_reach(strike->weapon,primary->ai_attack_range),scene_melee_radius(strike->weapon),player_eye,request.amount,request.kind,
         scene_ai_melee_delayed_valid,&guard,&contact,nano_point);
     if(status)return status;
     if(!contact){++stats[6];return RF_OK;}
@@ -341,7 +355,7 @@ static int scene_ai_drone_smash_impact(scene_stream *stream,uint32_t frame,
      * A changed transform is a miss, never a second damaging contact query. */
     if(slot->ticket!=strike->ticket || slot->phase!=3 ||
        !scene_ai_drone_smash_live(strike,player_eye,&owner,&victim,&eye,&body,&primary) ||
-       !scene_ai_drone_smash_geometry(owner,eye,primary,delta,&distance) ||
+       !scene_ai_melee_swing(owner,eye,delta) ||
        memcmp(source_eye,owner->eye_position,12) || memcmp(source_basis,owner->look.orientation,36) ||
        memcmp(target_eye,eye,12) || memcmp(&target_state,&body->state,sizeof(target_state))) {
         ++stats[6];return RF_OK;

@@ -16,6 +16,15 @@ int main(void)
     CHECK(!campaign_enemy_melee_contact(&scene,start,delta,1,&target,6,0,&contact) && !contact);
     delta[2]=3;
     CHECK(!campaign_enemy_melee_contact(&scene,start,delta,2.6f,&target,6,0,&contact) && !contact);delta[2]=0;
+    /* 4c7ee3: the blow's own width reaches past the thin line (radius .5), and no further. */
+    {float aside[3]={2,0,.9f},ray[3]={-2.6f,0,0},time=1;
+     CHECK(!combat_body(aside,ray,&target,1,&time) && combat_body_swept(aside,ray,&target,.5f,1,&time) && time>0 && time<1);
+     aside[2]=1.01f;CHECK(!combat_body_swept(aside,ray,&target,.5f,1,&time));
+     scene_tracer_weapons[7].velocity=20;scene_tracer_weapons[7].lifetime=.15f;scene_tracer_weapons[7].radius=.5f;
+     CHECK(fabsf(scene_melee_reach(7,9)-3)<1e-5f && scene_melee_reach(8,9)==9 && scene_melee_radius(7)==.5f && !scene_melee_radius(8));}
+    /* 4c77a0: it goes where the attacker looks, not at whoever stepped aside. */
+    {campaign_npc_body owner={0};float eye[3]={3,-1,4},out[3];owner.look.orientation[8]=1;
+     CHECK(scene_ai_melee_swing(&owner,eye,out) && out[0]==0 && out[1]==-1 && fabsf(out[2]-5)<1e-5f);}
     face.vertices=vertices;face.count=4;face.plane[0]=1;face.plane[3]=-1;
     face.minimum[0]=face.maximum[0]=1;face.minimum[1]=face.minimum[2]=-2;face.maximum[1]=face.maximum[2]=2;
     mover.flat_faces=&face;mover.flat_count=1;

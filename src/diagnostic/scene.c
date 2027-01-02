@@ -1249,6 +1249,7 @@ static int scene_driller_damage_source(uint32_t,uint32_t *);
 #define SCENE_TURRET_PROJECTILE_OWNER 0x04000000u
 static int scene_driller_projectile_compose(uint32_t,const float *,const float *,float,rf_weapon_flight_contact *,uint32_t *,uint32_t *);
 static int scene_driller_firearm_select(uint32_t,const float *,const float *,float,rf_weapon_flight_contact *,uint32_t *);
+static float scene_melee_reach(int32_t weapon,float otherwise),scene_melee_radius(int32_t weapon);
 static uint32_t scene_driller_projectile_contact_live(const rf_weapon_flight_contact *,uint32_t);
 static uint32_t scene_driller_projectile_material(scene_stream *,const rf_weapon_flight_contact *,uint32_t,int32_t *);
 static int scene_driller_projectile_query(uint32_t,const float *,const float *,float,float,rf_weapon_flight_contact *,uint32_t *);
@@ -12768,30 +12769,36 @@ static int combat_box(const float start[3],const float delta[3],const rf_physics
     }
     *fraction=(float)lo;return 1;
 }
-static int combat_body(const float start[3],const float delta[3],const rf_physics_body *body,float limit,float *fraction)
+static int combat_body_swept(const float start[3],const float delta[3],const rf_physics_body *body,float radius,float limit,float *fraction)
 {
-    float broad;
-    return combat_box(start,delta,&body->state.bounds,limit,&broad) &&
-        rf_physics_body_segment(body,start,delta,limit,fraction);
+    float broad;rf_physics_bounds box=body->state.bounds;uint32_t j;
+    for(j=0;j<3;j++){box.minimum[j]-=radius;box.maximum[j]+=radius;}
+    return combat_box(start,delta,&box,limit,&broad) &&
+        rf_physics_body_swept(body,start,delta,radius,limit,fraction);
 }
+static int combat_body(const float start[3],const float delta[3],const rf_physics_body *body,float limit,float *fraction)
+{return combat_body_swept(start,delta,body,0,limit,fraction);}
 #include "scene_npc_hit_location.inc"
 /* Reuse retained moving/static geometry for line-of-sight obstruction. */
 /* Select actual prop model geometry before applying world/rubble cover. */
-static int campaign_clutter_firearm_select(const float start[3],const float delta[3],float limit,uint32_t *slot,float *fraction)
+static int campaign_clutter_swept_select(const float start[3],const float delta[3],float radius,float limit,uint32_t *slot,float *fraction)
 {
     uint32_t i,accepted;int status;*slot=UINT32_MAX;*fraction=limit;++rf_scene_clutter_damage[0];
     for(i=0;campaign_clutter_bodies && i<campaign_clutter_records.count;i++){
         rf_clutter_base_owner *owner=campaign_clutter_bodies[i];rf_collision_model_part_query query={0};
         rf_collision_model_response_hit hit={0};float broad;
         if(!owner || (owner->state.flags&(2u|0x4000u)) || !owner->state.definition || !(owner->state.definition->flags&6u))continue;
-        if(!combat_box(start,delta,&owner->body.state.bounds,*fraction,&broad))continue;
-        memcpy(query.input.start,start,12);memcpy(query.input.displacement,delta,12);
+        {rf_physics_bounds box=owner->body.state.bounds;uint32_t j;for(j=0;j<3;j++){box.minimum[j]-=radius;box.maximum[j]+=radius;}
+         if(!combat_box(start,delta,&box,*fraction,&broad))continue;}
+        query.input.radius=radius;memcpy(query.input.start,start,12);memcpy(query.input.displacement,delta,12);
         memcpy(query.input.origin,owner->state.position,12);memcpy(query.input.matrix,owner->matrix,36);
         status=rf_scene_clutter_collision_query(owner->state.handle,&query,&hit,1,&accepted);if(status)return status;
         if(accepted && hit.time>=0 && hit.time<*fraction){*slot=i;*fraction=hit.time;}
     }
     return RF_OK;
 }
+static int campaign_clutter_firearm_select(const float start[3],const float delta[3],float limit,uint32_t *slot,float *fraction)
+{return campaign_clutter_swept_select(start,delta,0,limit,slot,fraction);}
 static int campaign_clutter_firearm_damage(uint32_t slot,float damage,int32_t kind)
 {
     rf_clutter_base_owner *owner;scene_clutter_damage_live_result result;int status;
@@ -14528,7 +14535,7 @@ static int campaign_enemy_tick_body(scene_stream *stream,uint32_t frame,const fl
             if(vehicle_victim)goto enemy_shot_done;
             if(!melee_guarded)goto enemy_shot_done;
             status=campaign_enemy_melee_actor_contact(stream,&melee_guard.pair,
-                melee_start,melee_delta,attack_range,player_eye,melee_damage,melee_kind,
+                melee_start,melee_delta,scene_melee_reach(weapon,attack_range),scene_melee_radius(weapon),player_eye,melee_damage,melee_kind,
                 scene_ai_melee_guard_valid,&melee_guard,&contact,nano_point);
             if(status)return scene_enemy_failure(status,__LINE__,frame,i);
             if(!contact || !scene_ai_melee_guard_valid(&melee_guard))goto enemy_shot_done;

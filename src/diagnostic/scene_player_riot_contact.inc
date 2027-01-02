@@ -10,11 +10,6 @@ typedef struct scene_player_riot_contact_record {
     uint32_t (*current)(const void *);const void *context;
 } scene_player_riot_contact_record;
 /* 4c7ee3: a melee weapon's blow reaches as far as it would fly in its life. */
-static float scene_melee_reach(int32_t weapon,float otherwise)
-{
-    float reach=weapon>=0 && weapon<64?scene_tracer_weapons[weapon].velocity*scene_tracer_weapons[weapon].lifetime:0;
-    return reach>0 && reach<=100?reach:otherwise;
-}
 /* The riot stick's own sounds; the shield shares its contact, not those. */
 static void scene_player_riot_sound(const scene_player_riot_contact_record *contact,const char *name,const float point[3])
 {if(contact->weapon==campaign_riot_id)combat_sound(name,point);}
@@ -62,6 +57,7 @@ static int scene_player_riot_melee_contact(scene_stream *stream,
     const int32_t kind=contact?contact->kind:-1;
     const float reach=contact?scene_melee_reach(contact->weapon,contact->weapon==campaign_riot_id || campaign_equipped_slot<0?2.6f:
         campaign_primary[campaign_equipped_slot].ai_attack_range):0;
+    const float radius=contact?scene_melee_radius(contact->weapon):0;
     float eye[3],delta[3],end[3],nearest=1,amount;
     uint32_t i,target=UINT32_MAX,handle=UINT32_MAX,blocked;
     uint32_t shield_selected=0,vehicle_selected=0,clutter_selected=UINT32_MAX;
@@ -86,7 +82,7 @@ static int scene_player_riot_melee_contact(scene_stream *stream,
         uint32_t candidate_handle=npc->registration.handle;
         float fraction,actor_limit=nearest;
         if(!scene_player_riot_contact_npc_identity(npc,candidate_handle,1))continue;
-        if(combat_body(position,delta,&npc->body,nearest,&fraction) && fraction<nearest) {
+        if(combat_body_swept(position,delta,&npc->body,radius,nearest,&fraction) && fraction<nearest) {
             nearest=fraction;target=i;handle=candidate_handle;shield_selected=0;
         }
         if(scene_npc_shields.owners) {
@@ -111,7 +107,7 @@ static int scene_player_riot_melee_contact(scene_stream *stream,
         &vehicle_contact,&vehicle_selected);if(status)return status;
     if(!scene_player_riot_contact_current(contact))return RF_OK;
     if(vehicle_selected)nearest=vehicle_contact.hit.fraction;
-    status=campaign_clutter_firearm_select(position,delta,nearest,&clutter_selected,&nearest);
+    status=campaign_clutter_swept_select(position,delta,radius,nearest,&clutter_selected,&nearest);
     if(status)return status;
     if(!scene_player_riot_contact_current(contact))return RF_OK;
     if(clutter_selected!=UINT32_MAX) {
