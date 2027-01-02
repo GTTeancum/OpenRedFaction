@@ -149,6 +149,9 @@ int main(int argc,char **argv)
         for(i=0;i<30;i++)CHECK(rf_weapon_trigger_step(&state,&rules,0,0,41,&event)==RF_OK && !event);
         rules=(rf_weapon_trigger_rules){30,1,0,1};memset(&state,0,sizeof(state));
         for(i=0;i<90;i++){CHECK(rf_weapon_trigger_step(&state,&rules,1,0,16,&event)==RF_OK);CHECK(event==(i==0));}
+        /*4a50a8..4a50cf: each new press fires, whatever is left of the fire wait. */
+        memset(&state,0,sizeof(state));
+        for(i=0;i<40;i++){CHECK(rf_weapon_trigger_step(&state,&rules,i%4<2,0,16,&event)==RF_OK);CHECK(event==(i%4==0));}
         CHECK(rf_weapon_trigger_step(&state,&rules,0,0,15,&event)==RF_OK && !event);
         CHECK(rf_weapon_trigger_step(&state,&rules,1,1,15,&event)==RF_OK && !event);
         CHECK(rf_weapon_trigger_step(&state,&rules,1,0,15,&event)==RF_OK && !event); /* Blocked edge consumed. */

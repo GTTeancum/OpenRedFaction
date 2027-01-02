@@ -301,7 +301,9 @@ int rf_weapon_trigger_step(rf_weapon_trigger_state *state,const rf_weapon_trigge
         if(!loaded){state->remaining=0;*event=2;return RF_OK;}
         --state->remaining;state->delay=state->remaining?rules->burst_ticks:0;*event=1;return RF_OK;
     }
-    if(!pressed || state->cooldown)return RF_OK;
+    /*4a50a8..4a50cf: a fresh press of a semi-automatic weapon first expires the
+     * fire-wait timer (+4b8), so it fires as often as the trigger is pulled. */
+    if(!pressed || (state->cooldown && !rules->semi_automatic))return RF_OK;
     if(!loaded){*event=2;return RF_OK;}
     state->cooldown=rules->fire_ticks;state->remaining=rules->burst_count-1;
     state->delay=state->remaining?rules->burst_ticks:0;*event=1;return RF_OK;
