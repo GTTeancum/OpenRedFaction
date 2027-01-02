@@ -23500,6 +23500,7 @@ static int scene_player_weapon_advance(scene_stream *stream,uint32_t frame)
     if(campaign_equipped_slot==13 && campaign_machine_mode.pending)request=-1;
     if(campaign_equipped_slot==16 && stream->undercover && stream->undercover->mode.pending)request=-1;
     if(frame && rf_scene_combat[0]!=stream->player_shots)scene_muzzle_flash_player(stream);
+    if(frame){int noise=scene_sight_player_reload(stream,rf_scene_combat[6],frame);if(noise)return noise;}
     if(frame)scene_piece_player_step(stream,rf_scene_combat[0]!=stream->player_shots,rf_scene_combat[6],campaign_last_alt);
     stream->player_slot=campaign_view_slot();stream->player_shots=rf_scene_combat[0];stream->player_reload=rf_scene_combat[6];
     scene_view_motion_actions(stream,w,&request);walk=scene_view_motion_walk();

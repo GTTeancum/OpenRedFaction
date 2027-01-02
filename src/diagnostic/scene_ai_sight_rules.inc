@@ -346,4 +346,18 @@ static void scene_sight_startle(campaign_npc_body *owner,uint32_t frame)
     n=scene_sight_player_alert(owner,owner->body.state.position,10.f,frame);
     rf_scene_sight_noise[4]+=sample>=0;rf_scene_sight_noise[5]+=n;
 }
+/* 42560f..425640 and 4256a4: the player starting to reload is heard within
+ * twelve metres, and is that moment's noise for who only goes by ear. */
+static int scene_sight_player_reload(scene_stream *stream,uint32_t reload_left,uint32_t frame)
+{
+    static uint32_t before[2];uint32_t human=scene_pass_human(),started=reload_left>before[human],alerted;int status;
+    uint64_t epoch=scene_continuous_charge_runtime.epoch;
+    before[human]=reload_left;
+    if(!started||!stream||rf_scene_mp[0]||frame>UINT32_MAX-30||campaign_player_object.view!=&campaign_player_view)return RF_OK;
+    scene_sight_player_noise_mark(frame);
+    status=campaign_enemy_hear_player_shot(stream,scene_actor_body.state.position,12.f,frame,campaign_player_object.handle,epoch,&alerted);
+    if(!status)status=scene_civilian_hear_player_shot(stream,scene_actor_body.state.position,12.f,frame,campaign_player_object.handle,epoch);
+    if(!status)rf_scene_sight_noise[1]+=alerted;
+    return status;
+}
 #endif
